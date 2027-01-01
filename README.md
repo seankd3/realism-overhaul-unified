@@ -14,7 +14,11 @@ Realism Overhaul and RP-1 are the starting point for the simulation and the care
 
 The first milestone is a sounding rocket designed, built, flown and recovered in a new game. Development builds are for isolated installations only. Game files and third-party content are supplied separately.
 
-## Development build 0.2
+## Development build 0.3
+
+**Bring the air back.** Place a barometer on the section you plan to recover. Switch **Air sampler** to **Armed** in the editor. During atmospheric flight the instrument seals its first sample at or above 30 km above sea level. Bring the same barometer home. The first successful return gets a report in the stock message system with the measured altitude and pressure. Losing the instrument loses its sample.
+
+Start a new game for the report. The target is Earth. A Kerbin sandbox offers a separate practice run. The optional sampler is a passive instrument. It defaults to off, requires an active physics simulation and never pays science or funds. Existing barometer experiments work independently.
 
 The native plugin works inside KSP. Search for an engine by configuration, open its stock right-click menu and compare **Tank feed** with **Pressure and settling**. The first checks connected resources. The second comes from RealFuels. **Engine setup** opens the configuration table on request. **Engine details** folds secondary readings away. The Engineer’s Report identifies empty and disconnected feeds.
 

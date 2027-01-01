@@ -65,3 +65,27 @@ python3 tests/verify-pressurant.py run/retooled
 ```
 
 The vernier test specifically expects an installation with the broken RO links and the original retired stock DDS present. A profile with an upstream fix needs a separate noninterference test.
+
+### Sounding instrument and recovery
+
+Use the Retooled sandbox dependencies above. Keep each test instance at `instances/<profile>` and create a private `run/03` folder next to `instances`. Install the packaged plugin before starting the game. Run the fixture generator above, or copy only the generated `Propellant test.craft` from an identical test install. Use a new English standard sandbox with a unique name beginning with `rou-flight`. Finish the stock introduction. The harness writes a two-part capsule into this save, changes the vessel position and creates `sample.sfs` and `after-return.sfs`. Keep it out of player saves.
+
+From the space center, run these harness snippets in order.
+
+1. [World inventory](tests/world-inventory.csx) records actual bodies, parents and home dimensions. On RSS, check the resulting CSV with `python3 tests/verify-world-inventory.py run/03/<save>-bodies.csv`.
+2. [Launch](tests/sounding-flight.csx) mounts the armed barometer on a capsule and records the pad state.
+3. [Sample](tests/sounding-sample.csx) moves the capsule to 27.5 km, then 32 km with the game position tool. The instrument receives live physics values. The harness saves the falling capsule and reloads it to verify the measurement survives.
+4. [Return](tests/sounding-return.csx) places the capsule above water, waits for a splashdown and requests recovery through KSP. It checks for a single first-return notice and saves the result.
+
+Run the checks against the same installation, save and game log. Set `body` to `Earth` for RSS or `Kerbin` for a sandbox rehearsal.
+
+```sh
+python3 tests/check-patches.py "$KSP/GameData/ModuleManager.ConfigCache"
+python3 tests/verify-sounding.py run/03 "$KSP/saves/$save" "$KSP/KSP.log" "$body"
+```
+
+This isolates the sampler, save system and recovery event. A powered launch, parachute deployment, RP-1 simulation and program progression each require separate evidence.
+
+### Powered flight trial
+
+Use `python3 tests/check-sounding-vehicle.py --cache "$KSP/GameData/ModuleManager.ConfigCache"` after the first load. In a disposable instance generate the uncrewed vehicle with `python3 tests/make-sounding-vehicle.py > "$KSP/Ships/VAB/Sounding.craft"`. Reserve that filename for the fixture. From the space center run [sounding-powered.csx](tests/sounding-powered.csx) with a timeout of at least 465 seconds. This is a separate flight using ordinary physics and staging. The harness requests ignition, separation and RealChute activation and records actual canopy state, part count, pressure sample, altitude, speed and thrust to CSV. Review the trajectory, screenshots and recovery save before drawing conclusions. The generator is a test fixture, not an approved starter craft.

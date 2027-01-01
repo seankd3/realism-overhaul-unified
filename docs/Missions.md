@@ -1,6 +1,6 @@
 # From the Cape to the lunar surface
 
-**Career design proposal.** These four flights are acceptance scenarios for a fresh Retooled campaign. No contracts, flyable craft, payouts or flight results ship with this document. The targets are proposed tuning values. Prove them with the selected profile before publishing starter vehicles. See the [build notes](../README.md) for current behavior.
+**Career design proposal.** The [optional barometer sampler](../README.md) implements the pressure measurement and first-return report for the sounding objective. These four flights are acceptance scenarios for a fresh Retooled campaign. No contracts, flyable craft, payouts or flight results ship with this document. The targets are proposed tuning values. Prove them with the selected profile before publishing starter vehicles. See the [build notes](../README.md) for current behavior.
 
 ## One program, four flights
 

@@ -1,6 +1,6 @@
 # From a launch decision to a flight result
 
-These components are development tools and standalone logic. The [native plugin](../README.md) currently supplies the editor and catalog changes. The tests here use supplied observations. No flight or career reward is simulated by the checks themselves.
+The [native plugin](../README.md) includes the editor, catalog changes and an optional [barometer sampler](../plugin/Sounding.cs). The remaining components are development tools and standalone logic. The tests here use supplied observations. No flight or career reward is simulated by the checks themselves.
 
 ## Reproduce the first two mission scenarios
 

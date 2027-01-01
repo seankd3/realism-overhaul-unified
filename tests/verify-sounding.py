@@ -1,6 +1,7 @@
 """Check local flight evidence against both saves and the actual KSP log."""
 import argparse
 from pathlib import Path
+from runtime_profile import markers
 import re
 
 
@@ -50,7 +51,7 @@ def verify(folder, save, game, expected):
                 f'{filename} must contain a single matching {key}')
     require(re.search(r'^\s*notified = True$', data, re.M), 'Report delivery not saved')
     log = game.read_text(errors='replace')
-    for marker in ('1.13.0.11134', 'ROUnified v0.3.0.0', 'Firmament v', 'RealismOverhaul v'):
+    for marker in markers():
         require(marker in log, f'No log evidence for {marker}')
     for action in ('Sealed', 'Recovered'):
         require(log.count(f'[ROUnified] {action} atmospheric sample {sample}') == 1,
