@@ -27,8 +27,9 @@ namespace ROUnified
                 game.Parameters.preset == GameParameters.Preset.Custom ||
                 !Enabled() || OptionalType("RealFuels", "RealFuels.RFGameParameters") == null) return;
 
-            // KSP reloads the initial save after this notification. The object
-            // here is transient. Consume the flag once on entering the KSC.
+            // ClickThroughBlocker checks the transient game in its KSC Awake.
+            // KSP then reloads the initial save before players see the KSC.
+            SetPreference(game.Parameters, "ClickThroughBlocker", "ClickThroughFix.CTB", "showPopup");
             pending = true;
         }
 
@@ -98,18 +99,12 @@ namespace ROUnified
     [KSPAddon(KSPAddon.Startup.SpaceCentre, false)]
     public sealed class FirstVisit : MonoBehaviour
     {
-        bool fresh;
-
-        void Awake()
-        {
-            fresh = NewGame.ApplyDefaults();
-        }
-
         IEnumerator Start()
         {
-            if (!fresh) yield break;
+            // Wait for the initial game to replace the menu's temporary copy
+            // and for Toolbar Controller to finish its own Start method.
             yield return null;
-            NewGame.DismissIntro();
+            if (NewGame.ApplyDefaults()) NewGame.DismissIntro();
         }
     }
 }

@@ -26,8 +26,10 @@ for line in game.splitlines():
     if line.lstrip().startswith(('ROUnified.', 'at ROUnified.')):
         errors.append('Plugin exception '+line[:140])
 visit = (base/'first-visit.txt').read_text().splitlines()
-if "ToolbarControl_NS.IntroWindowClass showHelp = False" not in visit:
-    errors.append("No confirmation that the Toolbar Controller introduction stayed closed")
+for entry in ['ToolbarControl_NS.IntroWindowClass showHelp = False',
+              'autoOpenEngineGUI = False', 'showPopup = False']:
+    if entry not in visit:
+        errors.append("Missing confirmation at first visit for "+entry)
 for row in visit:
     if not row.endswith(' = False'):
         errors.append('Unexpected automatic tour at the space center '+row)

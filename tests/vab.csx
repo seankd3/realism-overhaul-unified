@@ -10,6 +10,12 @@ foreach (var obj in found) {
     var bits = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
     tours.Add(type.FullName+" "+key+" = "+type.GetField(key,bits).GetValue(obj));
 }
+foreach (var type in GameParameters.ParameterTypes) {
+    string setting = type.Name=="RFGameParameters" ? "autoOpenEngineGUI" : type.Name=="CTB" ? "showPopup" : null;
+    if (setting==null) continue;
+    var current = HighLogic.CurrentGame.Parameters.CustomParams(type);
+    tours.Add(setting+" = "+type.GetField(setting).GetValue(current));
+}
 var proof = KSPUtil.ApplicationRootPath+"../../run/retooled/";
 System.IO.File.WriteAllLines(proof+"first-visit.txt",tours);
 await Screenshot.Capture(proof+"first-visit.png");
