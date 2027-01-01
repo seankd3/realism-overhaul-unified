@@ -83,9 +83,10 @@ namespace ROUnified
             readout = Localizer.Format("#ROU_Sealed", sample.Metres.ToString("N0"));
         }
 
-        public override void OnFixedUpdate()
+        // The barometer is unstaged. Its passive sampler must run without activating stock science.
+        void FixedUpdate()
         {
-            if (!armed || !string.IsNullOrEmpty(sealedSample) || !HighLogic.LoadedSceneIsFlight ||
+            if (!isEnabled || !armed || !string.IsNullOrEmpty(sealedSample) || !HighLogic.LoadedSceneIsFlight ||
                 !FlightGlobals.ready || vessel == null || vessel.packed || vessel.situation != Vessel.Situations.FLYING ||
                 vessel.altitude < SoundingObjective.TargetMetresAsl) return;
             var body = vessel.mainBody;
@@ -148,7 +149,7 @@ namespace ROUnified
 
         void Deliver()
         {
-            if (MessageSystem.Instance == null) return;
+            if (!MessageSystem.Ready || MessageSystem.Instance == null) return;
             var home = FlightGlobals.GetHomeBody();
             AirSample sample;
             if (home == null || !AirSample.TryRestore(firstReturn, home.bodyName, SoundingProfile.Practice,

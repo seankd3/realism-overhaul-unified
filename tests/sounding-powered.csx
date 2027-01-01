@@ -1,8 +1,12 @@
 // Separate test from the position-tool rehearsal. Use only ordinary staging and physics.
 if (HighLogic.LoadedScene != GameScenes.SPACECENTER ||
+    !HighLogic.SaveFolder.EndsWith("-powered",StringComparison.Ordinal) ||
     !HighLogic.SaveFolder.StartsWith("rou-flight",StringComparison.Ordinal) ||
     HighLogic.CurrentGame.Mode != Game.Modes.SANDBOX) throw new InvalidOperationException("Expected test sandbox");
-var prefix = KSPUtil.ApplicationRootPath+"../../run/03/"+HighLogic.SaveFolder+"-powered";
+var prefix = KSPUtil.ApplicationRootPath+"../../run/03/"+HighLogic.SaveFolder;
+var prior = UnityEngine.Object.FindObjectsByType<ScenarioModule>().Single(x=>x.GetType().Name=="ROUSoundingReport");
+if (!string.IsNullOrEmpty((string)prior.Fields["firstReturn"].GetValue(prior)))
+    throw new Exception("Use a fresh save for powered flight");
 var path = KSPUtil.ApplicationRootPath+"Ships/VAB/Sounding.craft";
 var craft = ConfigNode.Load(path);
 if (craft==null || craft.GetValue("ship")!="Sounding") throw new Exception("Expected generated fixture");
@@ -33,7 +37,7 @@ record();
 await Screenshot.Capture(prefix+"-pad.png");
 if (KSP.UI.Screens.StageManager.CurrentStage!=3) throw new Exception("Unexpected staging order");
 KSP.UI.Screens.StageManager.ActivateNextStage();
-bool fired=false, released=false, deployed=false, coast=false;
+bool fired=false, released=false, deployed=false, coast=false, opened=false, separated=false;
 double peak=0;
 for (int tick=0;tick<800;tick++) {
     await Wait.RealSeconds(0.5);
@@ -41,6 +45,8 @@ for (int tick=0;tick<800;tick++) {
         throw new Exception("Lost the instrument or control of the probe");
     peak=Math.Max(peak,ship.altitude);
     record();
+    if (released && motor!=null && motor.vessel!=ship && !ship.parts.Contains(motor.part)) separated=true;
+    if (deployed && state.GetValue(canopies[0],null).ToString()=="DEPLOYED") opened=true;
     if (tick==5) await Screenshot.Capture(prefix+"-launch.png");
     if (motor!=null && motor.finalThrust>0) fired=true;
     if (tick>20 && !fired) throw new Exception("Booster did not ignite");
@@ -62,11 +68,15 @@ for (int tick=0;tick<800;tick++) {
     }
     if (fired && tick>10 && ship.LandedOrSplashed && ship.srfSpeed<1) {
         await Screenshot.Capture(prefix+"-landed.png");
-        string result = "Peak = "+peak+" / Sample = "+sensor.Fields["sealedSample"].GetValue(sensor);
+        string sealedId = (string)sensor.Fields["sealedSample"].GetValue(sensor);
+        string result = "Peak = "+peak+" / Sample = "+sealedId+" / Separated = "+separated+" / Canopy open = "+opened;
         GameEvents.OnVesselRecoveryRequested.Fire(ship);
         await Wait.Scene(GameScenes.SPACECENTER);
         await Wait.RealSeconds(3);
         GamePersistence.SaveGame("after-powered",HighLogic.SaveFolder,SaveMode.OVERWRITE);
+        var report = UnityEngine.Object.FindObjectsByType<ScenarioModule>().Single(x=>x.GetType().Name=="ROUSoundingReport");
+        if (!opened || !separated || string.IsNullOrEmpty(sealedId) ||
+            (string)report.Fields["firstReturn"].GetValue(report)!=sealedId) throw new Exception(result);
         return result;
     }
 }

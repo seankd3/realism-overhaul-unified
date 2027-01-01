@@ -44,7 +44,7 @@ def verify(folder, save, game, expected):
             'Invalid sealed measurement')
     require(one('Landing').split(' / ')[0] in ('LANDED', 'SPLASHED'), 'No landing')
     title = 'Bring the air back' if body == 'Earth' else 'Practice sample recovered'
-    require(one('Reports') == '1' and one('Title') == title, 'Unexpected recovery report')
+    require(one('Reports') == one('Reports after reload') == '1' and one('Title') == title, 'Unexpected recovery report')
     for filename, key in [('sample', 'sealedSample'), ('after-return', 'firstReturn')]:
         data = (save / (filename+'.sfs')).read_text(errors='replace')
         require(re.findall(r'^\s*'+key+r' = (.+)$', data, re.M) == [sample],

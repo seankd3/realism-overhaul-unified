@@ -76,6 +76,7 @@ From the space center, run these harness snippets in order.
 2. [Launch](tests/sounding-flight.csx) mounts the armed barometer on a capsule and records the pad state.
 3. [Sample](tests/sounding-sample.csx) moves the capsule to 27.5 km, then 32 km with the game position tool. The instrument receives live physics values. The harness saves the falling capsule and reloads it to verify the measurement survives.
 4. [Return](tests/sounding-return.csx) places the capsule above water, waits for a splashdown and requests recovery through KSP. It checks for a single first-return notice and saves the result.
+5. [Reload](tests/sounding-reload.csx) reopens the completed save and verifies the same receipt and a single inbox entry.
 
 Run the checks against the same installation, save and game log. Set `body` to `Earth` for RSS or `Kerbin` for a sandbox rehearsal.
 
@@ -88,4 +89,4 @@ This isolates the sampler, save system and recovery event. A powered launch, par
 
 ### Powered flight trial
 
-Use `python3 tests/check-sounding-vehicle.py --cache "$KSP/GameData/ModuleManager.ConfigCache"` after the first load. In a disposable instance generate the uncrewed vehicle with `python3 tests/make-sounding-vehicle.py > "$KSP/Ships/VAB/Sounding.craft"`. Reserve that filename for the fixture. From the space center run [sounding-powered.csx](tests/sounding-powered.csx) with a timeout of at least 465 seconds. This is a separate flight using ordinary physics and staging. The harness requests ignition, separation and RealChute activation and records actual canopy state, part count, pressure sample, altitude, speed and thrust to CSV. Review the trajectory, screenshots and recovery save before drawing conclusions. The generator is a test fixture, not an approved starter craft.
+Use `python3 tests/check-sounding-vehicle.py --cache "$KSP/GameData/ModuleManager.ConfigCache"` after the first load. In a disposable instance generate the uncrewed vehicle with `python3 tests/make-sounding-vehicle.py > "$KSP/Ships/VAB/Sounding.craft"`. Reserve that filename for the fixture. Use a separate, new sandbox with a name beginning in `rou-flight` and ending in `-powered`. From the space center run [sounding-powered.csx](tests/sounding-powered.csx) with a timeout of at least 465 seconds. This is a separate flight using ordinary physics and staging. The harness requests ignition, separation and RealChute activation and records actual canopy state, part count, pressure sample, altitude, speed and thrust to CSV. Review the trajectory, screenshots and recovery save before drawing conclusions. The generator is a test fixture, not an approved starter craft.
