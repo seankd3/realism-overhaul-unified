@@ -19,6 +19,8 @@ class SunVisibilityTests
     static void Contacts()
     {
         const double r = 1.0 / 256;
+        Near(Fraction(2.3852447794681098e-18, .0078125, .007812500000000002),
+             .9181, "partial contact with extreme radius ratio", .0001);
         Check(Fraction(r, 0, 0) == 1, "zero occultor");
         Check(Fraction(r, r, Math.PI) == 1, "opposite directions");
         Check(Fraction(r, r, 0) == 0, "coincident discs");

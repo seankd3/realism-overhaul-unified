@@ -1,0 +1,45 @@
+RF engines: RO-LR-89
+Engine: RO-LR-89 fuels = Ethanol90, LqdOxygen
+RO-KTDU5A stock verniers = 4
+RO-KTDU417 stock verniers = 2
+RO_KVD1 stock verniers = 2
+Catalog dockingPort2 = NASA Docking System, End Port
+Catalog dockingPortLateral = NASA Docking System, Side Port
+Catalog ServiceModule25 = Service Bay [4m], Jettison Panels
+Catalog kv2Pod = KV-2 Reentry Vehicle (2 seats)
+Catalog kv3Pod = KV-3 Reentry Vehicle (3 seats)
+showPopup = False
+autoOpenEngineGUI = False
+Registered supply checks = 1
+Auto-opened setup = False
+Feed label = Tank feed
+Condition label = Pressure and settling
+Selector = Engine setup
+Toolbar tour = False
+Focus tour = False
+Supply group = ModuleEnginesRF
+autoCutoff group = ModuleEnginesRF
+tags group = ROUEngineDetails
+propellantStatus group = ModuleEnginesRF
+dispMass group = ROUEngineDetails
+sThrust group = ModuleEnginesRF
+sISP group = ModuleEnginesRF
+predictedMaximumResidualsGUI group = ROUEngineDetails
+sIgnitions group = ModuleEnginesRF
+_minThrottle group = ModuleEnginesRF
+effectiveSpoolUpTime group = ROUEngineDetails
+independentThrottle group =
+Engine collapsed = False
+Details collapsed = True
+initial = Check manually / highlighted = False / PAW rows = 1
+full = Connected / highlighted = False / PAW rows = 1
+half = Ethanol90 runs out first / highlighted = False / PAW rows = 1
+empty = Ethanol90 empty / highlighted = True / PAW rows = 1
+locked = No Ethanol90 feed / highlighted = True / PAW rows = 1
+refilled = Connected / highlighted = False / PAW rows = 1
+Details open = True
+expanded = Connected / highlighted = False / PAW rows = 1
+Manual setup = True
+Editor search xlr43-na-3 = True
+Editor search xlr43na3 = True
+Editor search unrelatednomatch991 = False

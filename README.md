@@ -37,3 +37,5 @@ The catalog pass distinguishes mounting, chamber count, separation and crew capa
 The family mappings, four missions and world rendering plan are design targets. The current build does not include an RSS installation, replacement career, new planetary artwork or a complete vehicle paint system.
 
 [First flight engineering tests](docs/First-flights.md) connect the mixture preview and warning logic to synthetic recovery and orbital scenarios. The same guide covers the offline fairing picker, material capture, planetary tile cache and eclipse model.
+
+[Retooled 0.2.0 test results](evidence/retooled-0.2/README.md) include the observed engine, part and texture checks, and what remains untested.

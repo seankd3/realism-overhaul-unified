@@ -24,12 +24,12 @@ namespace ROUnified.Terrain
             double d = separationRadians;
             // When small is below the precision of large, d == large still
             // means the limb runs through the centre of the smaller disc.
-            if (small == 0 || (d > large && d >= large + small)) return 1;
+            if (small == 0 || d - large >= small) return 1;
 
             double ratio = small / large;
             double annulus = ratio < 0.5 ? 1 - ratio * ratio : (large - small) / large * (1 + ratio);
             bool transit = occultorRadiusRadians < sunRadiusRadians;
-            if (d < large && d <= large - small) return transit ? annulus : 0;
+            if (d < small ? d <= large - small : large - d >= small) return transit ? annulus : 0;
 
             // Work in units of the smaller radius. The chord lies at x towards
             // the larger centre and has half-length y. Factor the difference

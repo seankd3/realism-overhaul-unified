@@ -25,8 +25,11 @@ class SoundingObjectiveTests
         o.Launch(Flight);
         o.Record(Flight, "Earth", 41000, "air", true);
         o.Record(Flight, "Earth", 42000, "later", true);
-        Check(o.State.Phase == SoundingPhase.Recorded && o.State.MetresAsl == 30000 &&
-              o.State.SampleId == "air", "retain first qualifying measurement at threshold");
+        Check(o.State.Phase == SoundingPhase.Recorded && o.State.Samples["air"] == 30000 &&
+              o.State.Samples.Count == 2, "deduplicate sample IDs without losing another sample");
+        var later = new SoundingObjective(o.State);
+        Check(later.Recover(Flight, "Earth", "later"), "second sample alone qualifies after reload");
+        Check(saved.Samples.Count == 1, "later samples do not change a snapshot");
         o = new SoundingObjective(saved);
         Check(!o.Recover(Other, "Earth", "air"), "wrong recorder");
         Check(!o.Recover(Flight, "Moon", "air"), "wrong recovery body");
@@ -78,7 +81,7 @@ class SoundingObjectiveTests
         o.Lost(Flight);
         o = new SoundingObjective(o.State);
         o.Launch(Flight);
-        Check(o.State.Phase == SoundingPhase.Failed && o.State.SampleId == null &&
+        Check(o.State.Phase == SoundingPhase.Failed && o.State.Samples == null &&
               !o.Recover(Flight, "Earth", "air"), "lost recorder cannot be replayed");
         o.Launch(Retry);
         o.Record(Flight, "Earth", 31000, "air", true);

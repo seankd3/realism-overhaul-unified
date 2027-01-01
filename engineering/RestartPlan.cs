@@ -67,12 +67,13 @@ namespace ROUnified
             }
         }
 
-        public static Result Check(IReadOnlyDictionary<string, Engine> engines, IEnumerable<Event> plan)
+        public static Result Check(Dictionary<string, Engine> engines, IEnumerable<Event> plan)
         {
             var result = new Result(Status.NoPlan);
             if (plan == null) return result;
-            var projected = new Dictionary<string, Engine>();
-            var lastStart = new Dictionary<string, string>();
+            if (engines == null) throw new ArgumentNullException(nameof(engines));
+            var projected = new Dictionary<string, Engine>(engines.Comparer);
+            var lastStart = new Dictionary<string, string>(engines.Comparer);
             foreach (var e in plan)
             {
                 Engine engine;

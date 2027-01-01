@@ -16,6 +16,9 @@ class RestartPlanTests
         var engines = new Dictionary<string, Engine> { { "L", Engine.Limited(1) }, { "R", Engine.Limited(1) } };
         var first = Event.Burn("L", "ascent");
         var cut = Event.Shutdown("L");
+        var aliases = new Dictionary<string, Engine>(engines, StringComparer.OrdinalIgnoreCase);
+        Expect(Check(aliases, new[] { first, cut, Event.Burn("l", "insertion") }),
+               Status.Insufficient, "l", "insertion", "ascent");
         var second = Event.Burn("L", "insertion");
         var other = Event.Burn("R", "insertion");
         var coast = new[] { first, cut, second };

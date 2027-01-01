@@ -1,6 +1,6 @@
 # Planetary tile selection
 
-This standalone CPU prototype covers one surface sample in the [world plan](../docs/Worlds.md). It has no game dependencies, assets, cache, streaming, blending or rendering. It leaves terrain and collision unchanged.
+This standalone CPU prototype covers one surface sample in the [world plan](../docs/Worlds.md). It has no game dependencies, assets, streaming, blending or rendering. The adjacent [in-memory cache](TileCache.cs) stores available payloads. Neither component changes terrain or collision.
 
 `TileSelection.Select` takes a spherical radius in metres, latitude and east longitude in degrees, camera-to-sample range in metres, vertical field of view in degrees, viewport height in pixels, square tile width in texels and the highest available level (0 through 29). Supply the actual radius and level limit for the body and layer at this location. All measurements must be finite. Dimensions, range and radius must be positive. Latitude includes both poles, and field of view excludes 0 and 180 degrees.
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace ROUnified.Missions
 {
@@ -8,8 +9,15 @@ namespace ROUnified.Missions
     {
         public SoundingPhase Phase;
         public long Attempt;
-        public string RecorderId, SampleId;
-        public double MetresAsl;
+        public string RecorderId;
+        public Dictionary<string, double> Samples;
+
+        internal SoundingState Snapshot()
+        {
+            var copy = this;
+            if (Samples != null) copy.Samples = new Dictionary<string, double>(Samples, StringComparer.Ordinal);
+            return copy;
+        }
     }
 
     // Tag each observation with the launch sequence and persistent part ID, even after staging.
@@ -31,7 +39,7 @@ namespace ROUnified.Missions
     {
         public const double TargetMetresAsl = 30000;
         SoundingState state;
-        public SoundingState State { get { return state; } }
+        public SoundingState State { get { return state.Snapshot(); } }
 
         public SoundingObjective() { }
 
@@ -42,10 +50,13 @@ namespace ROUnified.Missions
             if (!Enum.IsDefined(typeof(SoundingPhase), saved.Phase) ||
                 (ready ? saved.Attempt != 0 || saved.RecorderId != null :
                     saved.Attempt <= 0 || string.IsNullOrWhiteSpace(saved.RecorderId)) ||
-                (recorded ? !Qualifies(saved.SampleId, saved.MetresAsl) :
-                    saved.SampleId != null || saved.MetresAsl != 0))
+                recorded != (saved.Samples != null && saved.Samples.Count > 0))
                 throw new ArgumentException("Inconsistent sounding objective", "saved");
-            state = saved;
+            if (recorded)
+                foreach (var sample in saved.Samples)
+                    if (!Qualifies(sample.Key, sample.Value))
+                        throw new ArgumentException("Invalid saved measurement", "saved");
+            state = saved.Snapshot();
         }
 
         static bool Qualifies(string sampleId, double metresAsl)
@@ -68,29 +79,28 @@ namespace ROUnified.Missions
                    (state.Phase == SoundingPhase.Flying || state.Phase == SoundingPhase.Recorded);
         }
 
-        // Only a confirmed atmospheric measurement can pin the sample. Altitude telemetry alone cannot.
+        // Retain each distinct qualifying atmospheric sample until recovery. Altitude telemetry alone cannot.
         public void Record(SoundingFlight flight, string body, double metresAsl, string sampleId, bool atmospheric)
         {
-            if (!Active(flight) || state.Phase != SoundingPhase.Flying || body != "Earth" ||
+            if (!Active(flight) || body != "Earth" ||
                 !atmospheric || !Qualifies(sampleId, metresAsl)) return;
             state.Phase = SoundingPhase.Recorded;
-            state.SampleId = sampleId;
-            state.MetresAsl = metresAsl;
+            if (state.Samples == null) state.Samples = new Dictionary<string, double>(StringComparer.Ordinal);
+            if (!state.Samples.ContainsKey(sampleId)) state.Samples.Add(sampleId, metresAsl);
         }
 
         public void Lost(SoundingFlight flight)
         {
             if (!Active(flight)) return;
             state.Phase = SoundingPhase.Failed;
-            state.SampleId = null;
-            state.MetresAsl = 0;
+            state.Samples = null;
         }
 
         // Supply the recorder's entire recovery manifest. Only the transition to Complete returns true.
         public bool Recover(SoundingFlight flight, string body, params string[] sampleIds)
         {
             if (!Active(flight) || body != "Earth" || sampleIds == null) return false;
-            if (state.Phase != SoundingPhase.Recorded || Array.IndexOf(sampleIds, state.SampleId) < 0)
+            if (state.Phase != SoundingPhase.Recorded || !Array.Exists(sampleIds, id => id != null && state.Samples.ContainsKey(id)))
             {
                 Lost(flight);
                 return false;
