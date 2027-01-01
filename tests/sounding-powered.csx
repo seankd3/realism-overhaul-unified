@@ -5,7 +5,7 @@ if (HighLogic.LoadedScene != GameScenes.SPACECENTER ||
     HighLogic.CurrentGame.Mode != Game.Modes.SANDBOX) throw new InvalidOperationException("Expected test sandbox");
 var prefix = KSPUtil.ApplicationRootPath+"../../run/03/"+HighLogic.SaveFolder;
 var prior = UnityEngine.Object.FindObjectsByType<ScenarioModule>().Single(x=>x.GetType().Name=="ROUSoundingReport");
-if (!string.IsNullOrEmpty((string)prior.Fields["firstReturn"].GetValue(prior)))
+if (HighLogic.CurrentGame.launchID != 1 || !string.IsNullOrEmpty((string)prior.Fields["firstReturn"].GetValue(prior)))
     throw new Exception("Use a fresh save for powered flight");
 var path = KSPUtil.ApplicationRootPath+"Ships/VAB/Sounding.craft";
 var craft = ConfigNode.Load(path);
