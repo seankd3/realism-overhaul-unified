@@ -51,3 +51,17 @@ python3 tools/audit-worlds.py "$RSS/GameData" /tmp/rou-review/world-maps.csv
 Describe what changes for the player and what should stay the same. Include the tested game version, profile, scene, steps and observed results. Report unsupported combinations and separate synthetic checks from live flights. For art changes include the same viewpoint, sun angle and exposure before and after. For timing runs report machine, graphics settings, game time and frame distribution.
 
 Keep game assemblies, saved games, full logs, proprietary assets, private paths and third-party downloads out of commits. Link upstream projects and record origin, author, permissions and attribution before any redistribution. This project currently ships original plugin source, configuration, tests and design data.
+
+### Retooled sandbox scenario
+
+Use a private working directory with the test installation under `instances/retooled` and an empty `run/retooled` directory. `python3 tests/make-ro-fixture.py` creates two three-part fixtures from the local Kerbal X example. It writes only the two named test craft in that instance. Use the KSP harness to enter a new standard sandbox named `rou-sandbox`. Complete the stock welcome tutorial. Leave the mod dialogs alone.
+
+Run `tests/vab.csx`, `tests/check.csx` and `tests/pressurant.csx` in that order. The first records the space center visit. The next examines an LR-89 with synthetic tank states, then the last loads a WAC-Corporal to exercise nitrogen. These fixtures test editor feedback, not vehicle fit, actual plumbing or flight. Run the checks on the resulting logs and captures.
+
+```sh
+python3 tests/verify-editor.py run/retooled instances/retooled/KSP.log
+python3 tests/verify-verniers.py run/retooled instances/retooled/KSP.log
+python3 tests/verify-pressurant.py run/retooled
+```
+
+The vernier test specifically expects an installation with the broken RO links and the original retired stock DDS present. A profile with an upstream fix needs a separate noninterference test.

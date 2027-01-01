@@ -9,3 +9,5 @@ mcs -out:"$work/search.exe" plugin/EngineSearch.cs tests/SearchTests.cs
 mono "$work/search.exe"
 mcs -out:"$work/hardware.exe" plugin/Hardware.cs tests/HardwareTests.cs
 mono "$work/hardware.exe"
+mcs -out:"$work/terrain.exe" terrain/TileSelection.cs tests/TileSelectionTests.cs
+mono "$work/terrain.exe"

@@ -1,8 +1,20 @@
 if (HighLogic.SaveFolder != "rou-sandbox" || HighLogic.LoadedScene != GameScenes.SPACECENTER) throw new InvalidOperationException("Use the disposable test save");
-var isRO = System.IO.Directory.Exists(KSPUtil.ApplicationRootPath+"GameData/RealismOverhaul");
-var path = KSPUtil.ApplicationRootPath + "Ships/VAB/" + (isRO ? "Propellant test.craft" : "Kerbal X.craft");
+await Wait.RealSeconds(1);
+var found = UnityEngine.Object.FindObjectsOfType<MonoBehaviour>();
+var tours = new List<string>();
+foreach (var obj in found) {
+    var type = obj.GetType();
+    var key = type.FullName=="ToolbarControl_NS.IntroWindowClass" ? "showHelp" :
+        type.FullName=="ClickThroughFix.OneTimePopup" ? "visible" : null;
+    if (key==null) continue;
+    var bits = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+    tours.Add(type.FullName+" "+key+" = "+type.GetField(key,bits).GetValue(obj));
+}
+var proof = KSPUtil.ApplicationRootPath+"../../run/retooled/";
+System.IO.File.WriteAllLines(proof+"first-visit.txt",tours);
+await Screenshot.Capture(proof+"first-visit.png");
+var path = KSPUtil.ApplicationRootPath + "Ships/VAB/Propellant test.craft";
 EditorDriver.StartAndLoadVessel(path, EditorFacility.VAB);
 await Wait.Scene(GameScenes.EDITOR);
-await Wait.RealSeconds(4);
-await Wait.RealSeconds(2);
+await Wait.RealSeconds(6);
 return EditorLogic.fetch.ship.shipName + " parts = " + EditorLogic.fetch.ship.parts.Count;

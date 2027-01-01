@@ -19,6 +19,7 @@ The [local DDS inventory](../evidence/world-maps.csv) records 144 distinct refer
 | Mars | 4096 × 2048 | 5.18 km | Preserve escarpments and valley floors through the descent into wind streaks, regolith and rocks. |
 
 A single global upgrade cannot supply runway detail everywhere. Stream nested regional and local tiles, retain the coarser parent until the child is resident and fade by projected error. Prioritize high contrast shorelines, ridge silhouettes and the predicted landing ellipse. Drop fine scatter before losing coastline continuity. Record cold-cache pop-in, warm-cache reuse, memory peaks and missing tiles on the same route. Ten references use `Flat_NRM`. Separate gas giants from solid bodies before commissioning detail. A gas belt needs motion and cloud structure, while a solid moon needs relief.
+The [tile selector prototype](../terrain/README.md) uses camera range and the active body radius to select a detail level and remap texture coordinates to a resident parent. The game renderer does not yet load these tiles.
 
 ## Phase 0. Establish the world before replacing any pixels
 
