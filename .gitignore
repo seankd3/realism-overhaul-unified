@@ -1,0 +1,17 @@
+.research/
+__pycache__/
+node_modules/
+run/
+instances/
+dist/
+GameData/ROUnified/Plugins/*.dll
+build/
+*.dll
+*.exe
+*.cache
+*.log
+*.sfs
+*.craft
+*.zip
+.env*
+.harness/

@@ -1,0 +1,41 @@
+mission,phase,action,expected,evidence
+sounding,brief,Accept the first survey at the Cape and pin it in the VAB,The recorder requirement appears once and the initial budget covers a failed attempt and a replacement,Program ledger and two build quotes
+sounding,design,Cancel a matching fill then apply undo redo and reopen the craft,Only the committed mixture persists and reserved contents stay intact,Tank amounts mass cost and undo history
+sounding,simulate,Rehearse the five assemblies and return to the editor,The same design returns with no career flight or experiment credit,Revision and career snapshots
+sounding,schedule,Submit one rocket and cancel a larger diameter quote,One original build remains with no tooling charge for the rejected size,Tooling receipt and queue before and after
+sounding,flight,Record above the target and recover the recorder by parachute,The actual sample altitude and returned instrument meet the pinned objective,Altitude trace sample record and recovery manifest
+sounding,fault,Close the valve on a full compatible supply in rehearsal,The engine has no feed and the proven closed path is highlighted once,Valve flow and engine state with report
+sounding,retry,Open the valve without refilling and repeat ignition,Feed returns and the flight can start with unchanged prestart quantities,Paired feed and thrust traces
+sounding,reload,Reload after rollout,The same revision occupies one pad and the launch time is unchanged,Pad queue and clock snapshots
+sounding,art,Follow launch from the Cape through the cloud layer,One plume tracks the nozzle and clamps clear the rocket without terrain jumps,Matched dawn launch clips
+sounding,close,Compare an empty recovery with a returned sample and reopen each summary,Only the sample earns its science once and the next guidance purchase shows its real cost,Recovery ledger and R&D quote
+orbit,brief,Pin the beacon objective and inspect a locked engine revision,Research and purchase requirements are distinct and returning preserves the selected part,Node and VAB captures
+orbit,design,Add a second planned burn to a one-start upper stage then remove the plan,Only the explicit two-burn plan produces a start shortage,Plan and report pair
+orbit,simulate,Compare direct insertion with a restartable two-burn revision,Each run uses its chosen stage and leaves the real program unchanged,Tagged stage traces and career snapshots
+orbit,schedule,Buy one revision and edit a copy during construction,The order retains its hardware and shows the limiting research or pad date,Order revision cost and schedule
+orbit,flight,Separate the beacon and receive a packet after a full revolution in the target orbit,The orbit bounds and packet belong to the detached beacon,Payload orbit history and receive time
+orbit,fault,Attempt the planned second ignition with the one-start engine after its first burn,The exhausted engine produces no second burn and the log records the actual reason,Start counter thrust and F3 events
+orbit,retry,Refly with independent avionics and settle a restartable stage before the second burn,Control survives separation and a confirmed restart completes insertion,Control mass settling and ignition telemetry
+orbit,reload,Switch vessels through eclipse and reload before reacquisition,Power and packet progress match a focused run at the same time with no duplicate receipt,Paired power link and data histories
+orbit,art,Switch from map to flight at orbital sunrise,Coastline and sun direction agree and the beacon remains legible,Matched transition clips
+orbit,close,Compare an in-range spent stage alone with a qualifying beacon and reopen the report,Only the beacon earns payment once and an uncrewed lunar route is offered,Contract ledger and available programs
+return,brief,Compare first-pass and delayed recovery with a pilot assigned,The later pass includes extra crew consumption and shows the limiting reserve,Recovery windows and consumables estimate
+return,design,Inspect the capsule after planned service module separation,The report counts only retained entry power and control,Stage graph and retained loads
+return,simulate,Rehearse a full orbit and entry with the assigned crew,Flight is labeled as simulation and the real roster and reliability remain unchanged,Map and flight captures with career snapshots
+return,schedule,Roll out the capsule while the beacon is operating,One crew assignment and one vehicle charge persist while beacon time advances,Roster ledger and beacon clock
+return,flight,Complete a revolution then deorbit before separation and recover the pilot alive,The returning pilot matches the launch roster and the orbit precedes recovery,Orbit burn separation and crew recovery records
+return,fault,Rehearse entry with a chute set to deploy below the landing surface,The missed deployment condition precedes impact and the log distinguishes the events,Chute state altitude and F3 timeline
+return,retry,Correct deployment conditions and repeat from equivalent entry conditions,The canopy inflates before contact and the pilot survives,Paired descent speeds and crew states
+return,reload,Reload before the deorbit burn,Remaining consumables crew and burn capability match the saved state,Service module and capsule snapshots
+return,art,Follow shield heating through splashdown in IVA and external view,Heating and canopy cues track measured states without obscuring controls,Synchronized entry clips and telemetry
+return,close,Compare orbit alone with live recovery and reopen the result,Only a recovered pilot closes the return objective and the roster updates once,Crew and payment records
+lunar,brief,Select the survey after the beacon without flying a capsule,The survey is offered and outstanding hardware requirements remain visible,Program list and technology state
+lunar,design,Compare a plain and a rim with different sunlight and visibility,Site details distinguish terrain clearance from available transmission time,Map frame terrain and link estimates
+lunar,simulate,Rehearse departure capture and descent then repeat with no window prediction,Coast losses and starts follow telemetry and missing timing stays unknown without blocking manual planning,Burn history tank levels and map captures
+lunar,schedule,Delay rollout beyond a candidate departure window,The clock shows the next feasible opportunity or an explicit unknown without duplicate alarms,Queue dates and alarm list
+lunar,flight,Capture into lunar orbit and land the same probe before sampling and sending,Bound orbit precedes intact contact and the complete surface result is received,Probe history contact state and experiment receipt
+lunar,fault,Miss the selected descent opportunity then rehearse an impact on a separate branch,Orbit alone and impact both leave the surface delivery open,Orbit state impact log and objective flags
+lunar,retry,Wait in orbit within reserves then land and store the sample through a link gap,The stored result survives and completes only after contact returns,Reserve trace stored bytes and ground receipt
+lunar,reload,Reload the landed probe with a partial transmission and switch vessels,The remaining data and power match focused operation through reconnection,Paired battery and transfer histories
+lunar,art,Track the chosen crater from orbit to engine cutoff and touchdown,Relief stays registered and leg contact agrees with terrain through dust,Matched approach clips and contact trace
+lunar,close,Compare orbital data and a partial packet against complete surface delivery then reopen the report,Only complete surface delivery closes the survey and credit appears once,Experiment origin receipt and program ledger
