@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 # surface here, even while the integration assemblies are unavailable in CI.
 mcs -target:library -out:"$work/UnifiedCore.dll" \
     plugin/{Supply,EngineSearch,Hardware}.cs terrain/*.cs engineering/*.cs missions/*.cs
-for suite in Supply Search Hardware TileSelection TileCache SunVisibility FillPreview RestartPlan SoundingObjective BeaconObjective FirstFlights; do
+for suite in Supply Search Hardware TileSelection TileCache SunVisibility FillPreview RestartPlan SoundingObjective AirSample BeaconObjective FirstFlights; do
     mcs -r:"$work/UnifiedCore.dll" -out:"$work/$suite.exe" "tests/${suite}Tests.cs"
     mono "$work/$suite.exe"
 done

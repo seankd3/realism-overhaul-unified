@@ -24,6 +24,10 @@ def check(cache):
     issues = []
     for part, modules in records(cache):
         counts['parts'] += 1
+        samplers = modules.count('ROUAirSampler')
+        counts['air samplers'] += samplers
+        if samplers != int(part == 'sensorBarometer'):
+            issues.append(f'{part} has {samplers} air samplers')
         engines = {n for n in modules if n.startswith('ModuleEngines')}
         copies = modules.count('ROUPropellant')
         if engines:
@@ -35,6 +39,8 @@ def check(cache):
         if copies != int(bool(engines)):
             issues.append(f'{part} has {copies} readout modules and engine types {sorted(engines)}')
     print('\n'.join(f'{n} {k}' for k,n in counts.items()))
+    if counts['air samplers'] != 1:
+        issues.append('Expected one physical barometer with a sampler')
     if not counts['engine parts'] or not counts['RealFuels engine parts']:
         issues.append('Expected an engine set with RealFuels present')
     if issues:

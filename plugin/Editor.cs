@@ -5,8 +5,8 @@ using KSP.UI.Screens;
 using PreFlightTests;
 using UnityEngine;
 
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: KSPAssembly("ROUnified", 0, 2)]
+[assembly: AssemblyVersion("0.3.0.0")]
+[assembly: KSPAssembly("ROUnified", 0, 3)]
 
 namespace ROUnified
 {

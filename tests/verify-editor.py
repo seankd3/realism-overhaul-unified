@@ -18,7 +18,7 @@ expected = ['Engine: RO-LR-89 fuels = Ethanol90, LqdOxygen',
             'Feed label = Tank feed','Condition label = Pressure and settling','Selector = Engine setup',
             'Engine collapsed = False','Details collapsed = True','Details open = True']
 errors = ['Missing '+entry for entry in expected if entry not in log]
-for entry in ['1.13.0.11134','ROUnified v0.2.0.0','Firmament v','RealismOverhaul v',
+for entry in ['1.13.0.11134','ROUnified v0.3.0.0','Firmament v','RealismOverhaul v',
               'Game State Saved to saves/rou-sandbox','[ROUnified] Catalog labels']:
     if entry not in game:
         errors.append('No game log evidence for '+entry)

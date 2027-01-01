@@ -12,4 +12,4 @@ out=build/retooled/GameData/ROUnified/Plugins
 standard=netstandard.dll
 extra=(-r:UnityEngine.ManagedKernelModule.dll)
 mkdir -p "$out"
-mcs "${extra[@]}" -sdk:4.7.2 -optimize+ -target:library -lib:"$managed" -r:Assembly-CSharp.dll -r:Assembly-CSharp-firstpass.dll -r:UnityEngine.dll -r:UnityEngine.CoreModule.dll -r:UnityEngine.UI.dll -r:"$standard" -out:"$out/ROUnified.dll" plugin/*.cs
+mcs "${extra[@]}" -sdk:4.7.2 -optimize+ -target:library -lib:"$managed" -r:Assembly-CSharp.dll -r:Assembly-CSharp-firstpass.dll -r:UnityEngine.dll -r:UnityEngine.CoreModule.dll -r:UnityEngine.UI.dll -r:"$standard" -out:"$out/ROUnified.dll" plugin/*.cs missions/SoundingObjective.cs missions/AirSample.cs

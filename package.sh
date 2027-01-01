@@ -9,7 +9,7 @@ dll=build/retooled/GameData/ROUnified/Plugins/ROUnified.dll
 mkdir -p dist
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-files=(GameData/ROUnified/Plugins/ROUnified.dll GameData/ROUnified/Localization/en-us.cfg GameData/ROUnified/Propellant.cfg)
+files=(GameData/ROUnified/Plugins/ROUnified.dll GameData/ROUnified/Localization/en-us.cfg GameData/ROUnified/Propellant.cfg GameData/ROUnified/Sounding.cfg)
 for file in "$dll" "${files[@]:1}"; do test -s "$file"; done
 mkdir -p "$work/GameData/ROUnified/"{Plugins,Localization}
 cp "$dll" "$work/${files[0]}"
