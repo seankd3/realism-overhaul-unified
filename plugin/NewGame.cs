@@ -10,11 +10,11 @@ namespace ROUnified
     [KSPAddon(KSPAddon.Startup.MainMenu, false)]
     public sealed class NewGame : MonoBehaviour
     {
-        static Game pending;
+        static bool pending;
 
         void Awake()
         {
-            pending = null;
+            pending = false;
             GameEvents.onGameNewStart.Add(Initialize);
         }
 
@@ -27,9 +27,21 @@ namespace ROUnified
                 game.Parameters.preset == GameParameters.Preset.Custom ||
                 !Enabled() || OptionalType("RealFuels", "RealFuels.RFGameParameters") == null) return;
 
+            // KSP reloads the initial save after this notification. The object
+            // here is transient. Consume the flag once on entering the KSC.
+            pending = true;
+        }
+
+        internal static bool ApplyDefaults()
+        {
+            if (!pending) return false;
+            pending = false;
+            var game = HighLogic.CurrentGame;
+            if (game == null || game.Parameters == null ||
+                game.Parameters.preset == GameParameters.Preset.Custom) return false;
             SetPreference(game.Parameters, "RealFuels", "RealFuels.RFGameParameters", "autoOpenEngineGUI");
             SetPreference(game.Parameters, "ClickThroughBlocker", "ClickThroughFix.CTB", "showPopup");
-            pending = game;
+            return true;
         }
 
         static bool Enabled()
@@ -66,10 +78,6 @@ namespace ROUnified
 
         internal static void DismissIntro()
         {
-            var game = pending;
-            pending = null;
-            if (game == null || game != HighLogic.CurrentGame) return;
-
             // This version opens an informational tour in Start. Only dismiss
             // the current tour. Preserve its persisted preference and Help action.
             var intro = OptionalType("ToolbarControl", "ToolbarControl_NS.IntroWindowClass");
@@ -90,8 +98,16 @@ namespace ROUnified
     [KSPAddon(KSPAddon.Startup.SpaceCentre, false)]
     public sealed class FirstVisit : MonoBehaviour
     {
+        bool fresh;
+
+        void Awake()
+        {
+            fresh = NewGame.ApplyDefaults();
+        }
+
         IEnumerator Start()
         {
+            if (!fresh) yield break;
             yield return null;
             NewGame.DismissIntro();
         }

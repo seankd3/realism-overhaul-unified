@@ -54,7 +54,7 @@ Keep game assemblies, saved games, full logs, proprietary assets, private paths 
 
 ### Retooled sandbox scenario
 
-Use a private working directory with the test installation under `instances/retooled` and an empty `run/retooled` directory. `python3 tests/make-ro-fixture.py` creates two three-part fixtures from the local Kerbal X example. It writes only the two named test craft in that instance. Use the KSP harness to enter a new standard sandbox named `rou-sandbox`. Complete the stock welcome tutorial. Leave the mod dialogs alone.
+The combined graphics and editor scenario expects Firmament 0.10.2, ClickThroughBlocker and Toolbar Controller 0.1.9.15 alongside the RO profile. These are test conditions. The standalone catalog checks do not require them. Use a private working directory with the test installation under `instances/retooled` and an empty `run/retooled` directory. `python3 tests/make-ro-fixture.py` creates two three-part fixtures from the local Kerbal X example. It writes only the two named test craft in that instance. Use the KSP harness to enter a new standard sandbox named `rou-sandbox`. Complete the stock welcome tutorial. Leave the mod dialogs alone.
 
 Run `tests/vab.csx`, `tests/check.csx` and `tests/pressurant.csx` in that order. The first records the space center visit. The next examines an LR-89 with synthetic tank states, then the last loads a WAC-Corporal to exercise nitrogen. These fixtures test editor feedback, not vehicle fit, actual plumbing or flight. Run the checks on the resulting logs and captures.
 

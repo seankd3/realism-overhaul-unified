@@ -25,7 +25,17 @@ for entry in ['1.13.0.11134','ROUnified v0.2.0.0','Firmament v','RealismOverhaul
 for line in game.splitlines():
     if line.lstrip().startswith(('ROUnified.', 'at ROUnified.')):
         errors.append('Plugin exception '+line[:140])
-for shot in ['first-open', 'full','empty','details','manual-setup']:
+visit = (base/'first-visit.txt').read_text().splitlines()
+if "ToolbarControl_NS.IntroWindowClass showHelp = False" not in visit:
+    errors.append("No confirmation that the Toolbar Controller introduction stayed closed")
+for row in visit:
+    if not row.endswith(' = False'):
+        errors.append('Unexpected automatic tour at the space center '+row)
+for entry in ['[ROUnified] New game default autoOpenEngineGUI = false',
+              '[ROUnified] New game default showPopup = false']:
+    if entry not in game:
+        errors.append('Missing initial preference '+entry)
+for shot in ['first-visit','first-open', 'full','empty','details','manual-setup']:
     file = base/(shot+'.png')
     if not file.exists() or file.stat().st_size < 5000:
         errors.append('Missing screenshot '+shot)
