@@ -1,0 +1,3 @@
+ToolbarControl_NS.IntroWindowClass showHelp = False
+showPopup = False
+autoOpenEngineGUI = False

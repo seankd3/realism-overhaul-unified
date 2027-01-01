@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-set -eu
+set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mcs -out:"$work/test.exe" plugin/Supply.cs tests/SupplyTests.cs
-mono "$work/test.exe"
-mcs -out:"$work/search.exe" plugin/EngineSearch.cs tests/SearchTests.cs
-mono "$work/search.exe"
-mcs -out:"$work/hardware.exe" plugin/Hardware.cs tests/HardwareTests.cs
-mono "$work/hardware.exe"
-mcs -out:"$work/terrain.exe" terrain/TileSelection.cs tests/TileSelectionTests.cs
-mono "$work/terrain.exe"
+# Compile the game-independent code together so name and dependency conflicts
+# surface here, even while the integration assemblies are unavailable in CI.
+mcs -target:library -out:"$work/UnifiedCore.dll" \
+    plugin/{Supply,EngineSearch,Hardware}.cs terrain/*.cs engineering/*.cs missions/*.cs
+for suite in Supply Search Hardware TileSelection TileCache SunVisibility FillPreview RestartPlan SoundingObjective BeaconObjective FirstFlights; do
+    mcs -r:"$work/UnifiedCore.dll" -out:"$work/$suite.exe" "tests/${suite}Tests.cs"
+    mono "$work/$suite.exe"
+done
