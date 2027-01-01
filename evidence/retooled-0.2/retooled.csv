@@ -1,0 +1,17 @@
+id,original,display
+probeCoreSphere_v2,Sputnik PS-1,"Sputnik PS-1, Satellite"
+microEngine,1.1/1.78kN Thruster,"1.1/1.78kN Thruster, OMS-L Model"
+ROAJ10-137,AJ10-137 (Service Propulsion System),"AJ10-137 (Service Propulsion System), Standard"
+RD0410MID,RD-0410,"RD-0410, Nerv Model"
+RO-RSRM,RSRM,"RSRM, Kickback Model"
+Size3AdvancedEngine,F-1,"F-1, Standard"
+dockingPort2,NASA Docking System,"NASA Docking System, End Port"
+dockingPortLateral,NASA Docking System,"NASA Docking System, Side Port"
+ServiceBay_250_v2,Service Bay [4m],"Service Bay [4m], Doors"
+RO_ServiceBay_300,Service Bay [3m],"Service Bay [3m], Doors"
+LiquidEngineKE-1,F-1,"F-1, Mount Options"
+LiquidEngineRE-J10,AJ10-137 (Service Propulsion System),"AJ10-137 (Service Propulsion System), Optional Shroud"
+ServiceModule18,Service Bay [3m],"Service Bay [3m], Jettison Panels"
+ServiceModule25,Service Bay [4m],"Service Bay [4m], Jettison Panels"
+kv2Pod,KV-3 Rentry Vehicle,KV-2 Reentry Vehicle (2 seats)
+kv3Pod,KV-3 Rentry Vehicle,KV-3 Reentry Vehicle (3 seats)

@@ -13,3 +13,25 @@ Realism Overhaul and RP-1 are the starting point for the simulation and the care
 - **Ship complete missions.** Prove a design in a running game from the first part placed to the recovery report.
 
 The first milestone is a sounding rocket designed, built, flown and recovered in a new game. Development builds are for isolated installations only. Game files and third-party content are supplied separately.
+
+## Development build 0.2
+
+The native plugin works inside KSP. Search for an engine by configuration, open its stock right-click menu and compare **Tank feed** with **Pressure and settling**. The first checks connected resources. The second comes from RealFuels. **Engine setup** opens the configuration table on request. **Engine details** folds secondary readings away. The Engineer’s Report identifies empty and disconnected feeds.
+
+A feed check covers the connected craft in the editor. It cannot guarantee ignition, predict sharing after staging, subtract residuals or certify a restart. Pressurants with positive density are checked for availability separately from the main mixture. Intake and alternate supply modes require manual checks. Mixture differences over 2% are advisory.
+
+On standard presets new games default to manual engine setup and skip two redundant mod introductions where supported. Set `quietNewGames = false` in `GameData/ROUnified/Propellant.cfg` before startup to opt out. Custom presets retain their preferences.
+
+The catalog pass distinguishes mounting, chamber count, separation and crew capacity on known English records. It also preserves author credit in quieter part descriptions. Three RO engines can use a missing diffuse map from the player's own stock installation. The plugin adds no texture files.
+
+## Follow the expansion
+
+| Player goal | Design and verification |
+|---|---|
+| Fly a complete mission | [Four flights from the Cape to the Moon](docs/Missions.md) and [planned acceptance cases](missions/acceptance.csv) |
+| Build a vehicle with consistent hardware | [Catalog and materials](docs/Parts.md), [family and finish mappings](catalog/README.md) and [reference title audit](evidence/retooled-0.2/career.csv) |
+| Visit real worlds | [Planet art direction](docs/Worlds.md), [body coverage](worlds/coverage.csv) and [measured texture sizes](evidence/world-maps.csv) |
+| Fly without a wall of windows | [Stock controls and interaction design](docs/Player-experience.md) |
+| Help build Unified | [Roadmap](docs/Expansion.md), [integration map](docs/Integration.md) and [build and test instructions](CONTRIBUTING.md) |
+
+The family mappings, four missions and world rendering plan are design targets. The current build does not include an RSS installation, replacement career, new planetary artwork or a complete vehicle paint system.

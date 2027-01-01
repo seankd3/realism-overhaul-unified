@@ -1,0 +1,41 @@
+{
+  "family": "procedural-fairing",
+  "label": "Procedural Fairing",
+  "status": "candidate",
+  "modes": {
+    "original": {
+      "label": "Original",
+      "source": "KzProcFairingSide1",
+      "requires": ["ModulePartVariants"]
+    },
+    "custom": {
+      "label": "Custom colors",
+      "source": "KzProcFairingSide1_TU",
+      "requires": ["ModulePartVariants", "TUPartVariant", "SSTURecolorGUI"],
+      "shader": "TU/Metallic",
+      "mesh": "model",
+      "mask": "_MaskTex",
+      "verifiedZones": []
+    }
+  },
+  "patterns": {
+    "white":          {"label": "White",           "original": "White"},
+    "gray-white":     {"label": "Gray and White",  "original": "GrayAndWhite"},
+    "dark":           {"label": "Dark",            "original": "Dark"},
+    "gray-orange":    {"label": "Gray and Orange", "original": "GrayAndOrange"},
+    "angara":         {"label": "Angara",          "original": "Angara",     "custom": "AngaraTU",     "textureSet": "Angara_recolor"},
+    "atlas":          {"label": "Atlas",           "original": "Atlas",      "custom": "AtlasTU",      "textureSet": "Atlas_recolor"},
+    "black-arrow":    {"label": "Black Arrow",     "original": "BlackArrow", "custom": "BlackArrowTU", "textureSet": "BlackArrow_recolor"},
+    "checkers":       {"label": "Checkers",        "original": "Checkers",   "custom": "CheckersTU",   "textureSet": "Checkers_recolor"},
+    "fuselage":       {"label": "Fuselage",        "original": "Fuselage",   "custom": "FuselageTU",   "textureSet": "Fuselage_recolor"},
+    "gamma":          {"label": "Gamma",           "original": "Gamma",      "custom": "GammaTU",      "textureSet": "Gamma_recolor"},
+    "kslo":           {"label": "KSLO",            "original": "KSLO",       "custom": "KSLOTU",       "textureSet": "KSLO_recolor"},
+    "kw":             {"label": "KW",              "original": "KW"},
+    "long-march":     {"label": "Long March",      "original": "LongMarch",  "custom": "LongMarchTU",  "textureSet": "LongMarch_recolor"},
+    "saturn-stringer":{"label": "Saturn Stringer", "original": "SNstringer", "custom": "SNstringerTU", "textureSet": "SNstringer_recolor"},
+    "soyuz":          {"label": "Soyuz",           "original": "Soyuz",      "custom": "SoyuzTU",      "textureSet": "Soyuz_recolor"},
+    "titan":          {"label": "Titan",           "original": "Titan",      "custom": "TitanTU",      "textureSet": "Titan_recolor"},
+    "tsyklon":        {"label": "Tskylon",         "original": "Tsyklon",    "custom": "TsyklonTU",    "textureSet": "Tsyklon_recolor"},
+    "custom":         {"label": "Custom",                                    "custom": "TexturesUnlimited", "textureSet": "KzProcFairingSide_recolor"}
+  }
+}

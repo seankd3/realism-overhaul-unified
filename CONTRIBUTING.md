@@ -1,0 +1,53 @@
+# Building Unified
+
+Start with an isolated copy of KSP Retooled and a new game. The current development target is 1.13.0.11134 on Unity 6000.7.0b11, Direct3D 11. A new design can replace a part identifier or workflow. A player must be able to save, quit and resume within the same build.
+
+## Work together on one flight
+
+For the first flight, recover a recorder that reached 30 km above Earth sea level. See [Missions](docs/Missions.md) for the exact proposed test. A feature earns a place in the game by contributing to a playable journey. A passing data check is useful well before a feature is playable. Report those results separately.
+
+| Workstream | First deliverable | Prove it with |
+|---|---|---|
+| Runtime and distribution | One Retooled profile with a repeatable fresh install | Two cold starts, dependency inventory and a successful new save |
+| Parts and materials | One fairing with fixed and recolorable patterns | Change livery, compare cost and mass, reload and separate |
+| Vehicle engineering | One engine configuration and tank fill workflow | Empty, locked and incompatible feed cases, then undo and redo |
+| Program and research | Recovery objective, new guidance research and a second build quote | No duplicate award on reload, simulation or repeated recovery |
+| Flight and recovery | One staged warning, one recovery report and return to the editor | An intentional failure followed by a corrected flight |
+| Planet data | Matched elevation, land cover and coast for the Cape | Ground, low air and orbital captures at the same coordinates |
+| Rendering and effects | One owner each for light, clouds, water, terrain, exhaust and entry | Moving ascent and a separate matched-camera quality comparison |
+| Interfaces and learning | Stock part menus, report, staging and KSPedia | New player can locate a feed fault, fix it and launch without rearranging windows |
+| Performance and verification | Reproducible mission fixtures, timings and review | A repeatable baseline, a failed case and independent reproduction of the fix |
+
+Begin independent work in separate branches with explicit file ownership. Keep a single integrator for shared plugin lifecycle, data formats and releases. A change to an engine or part contract includes the affected editor, mission and save checks. Serialize game launches on each graphics device. Keep the previous measurement when a new run fails.
+
+## Checks
+
+Run `./tests/run.sh` with Mono, then `./tests/check.sh` with Python 3.10 or newer. These checks work without game files. The plugin build uses Mono’s .NET Framework 4.7.2 references and the installed game assemblies.
+
+```sh
+./package.sh "/path/to/KSP Retooled"
+```
+
+Extract the ZIP at the root of a disposable Retooled instance with ModuleManager, Realism Overhaul and RealFuels already working. The plugin provides editor integration. It does not install its dependencies. After a complete startup, verify the effective configuration.
+
+```sh
+python3 tests/check-install.py "$KSP"
+python3 tests/check-patches.py "$KSP/GameData/ModuleManager.ConfigCache"
+./tests/audit.sh build/retooled/GameData/ROUnified/Plugins/ROUnified.dll "$KSP/GameData/ModuleManager.ConfigCache" changes.csv
+```
+
+The install check uses monodis. The catalog audit expects a supported English RO catalog. The game harness fixtures in tests target a throwaway sandbox named `rou-sandbox`. They edit resources and flow locks. Never use them on a player save.
+
+For the reference RP-1 and RSS analyses, use a local post-patch cache. Supply your own game and data. Keep generated comparison files outside the source tree until reviewed.
+
+```sh
+python3 tests/catalog-audit.py "$RSS/GameData/ModuleManager.ConfigCache" /tmp/rou-review
+python3 tests/finish-audit.py "$RSS/GameData/ModuleManager.ConfigCache" /tmp/rou-review/fairings.csv
+python3 tools/audit-worlds.py "$RSS/GameData" /tmp/rou-review/world-maps.csv
+```
+
+## A reviewable change
+
+Describe what changes for the player and what should stay the same. Include the tested game version, profile, scene, steps and observed results. Report unsupported combinations and separate synthetic checks from live flights. For art changes include the same viewpoint, sun angle and exposure before and after. For timing runs report machine, graphics settings, game time and frame distribution.
+
+Keep game assemblies, saved games, full logs, proprietary assets, private paths and third-party downloads out of commits. Link upstream projects and record origin, author, permissions and attribution before any redistribution. This project currently ships original plugin source, configuration, tests and design data.

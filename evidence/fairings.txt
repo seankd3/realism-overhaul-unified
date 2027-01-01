@@ -1,0 +1,3 @@
+Checked 14 shared fields, model and module records on KzProcFairingSide1 and KzProcFairingSide1_TU
+17 fixed finishes, 13 recolorable finishes, 12 pairs by key
+Candidate families only. Verify pattern alignment, tooling, hinge, decoupling and flight before grouping.
