@@ -28,7 +28,14 @@ class SoundingObjectiveTests
         Check(o.State.Phase == SoundingPhase.Recorded && o.State.Samples["air"] == 30000 &&
               o.State.Samples.Count == 2, "deduplicate sample IDs without losing another sample");
         var later = new SoundingObjective(o.State);
-        Check(later.Recover(Flight, "Earth", "later"), "second sample alone qualifies after reload");
+        Check(later.Recover(Flight, "Earth", null, "later", "later", "other"),
+              "second sample alone qualifies after reload");
+        var report = new SoundingObjective(later.State).State;
+        Check(report.Phase == SoundingPhase.Complete && report.Samples.Count == 1 &&
+              report.Samples["later"] == 42000, "report preserves only returned measurements after reload");
+        var both = new SoundingObjective(o.State);
+        Check(both.Recover(Flight, "Earth", "later", "air") && both.State.Samples.Count == 2,
+              "report keeps all returned qualifying samples");
         Check(saved.Samples.Count == 1, "later samples do not change a snapshot");
         o = new SoundingObjective(saved);
         Check(!o.Recover(Other, "Earth", "air"), "wrong recorder");

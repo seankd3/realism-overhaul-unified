@@ -100,11 +100,22 @@ namespace ROUnified.Missions
         public bool Recover(SoundingFlight flight, string body, params string[] sampleIds)
         {
             if (!Active(flight) || body != "Earth" || sampleIds == null) return false;
-            if (state.Phase != SoundingPhase.Recorded || !Array.Exists(sampleIds, id => id != null && state.Samples.ContainsKey(id)))
+            var returned = new Dictionary<string, double>(StringComparer.Ordinal);
+            if (state.Phase == SoundingPhase.Recorded)
+            {
+                foreach (string id in sampleIds)
+                {
+                    double altitude;
+                    if (id != null && state.Samples.TryGetValue(id, out altitude))
+                        returned[id] = altitude;
+                }
+            }
+            if (returned.Count == 0)
             {
                 Lost(flight);
                 return false;
             }
+            state.Samples = returned;
             state.Phase = SoundingPhase.Complete;
             return true;
         }
