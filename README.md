@@ -14,10 +14,33 @@
 
 ## Tech Stack
 
-- **Language & Shell:** TypeScript + Vite + HTML/CSS/SVG UI
-- **3D Engine & Shaders:** Three.js WebGPU (`WebGPURenderer` + WGSL/TSL compute shaders for streamed planetary terrain, Rayleigh/Mie atmosphere, volumetric clouds, and Mach-diamond exhaust plumes)
-- **Simulation Core:** Deterministic `Float64Array` Web Worker simulation + `@dimforge/rapier3d` (Rust WASM), with targeted Rust-WASM solvers where profiled
-- **Verification & Distribution:** Vitest (headless physics CI) + Playwright (automated visual playtests via direct `?scene=` jump URLs), packaged as a native desktop app via Tauri/Electron
+- **Language & Shell:** TypeScript (strict) + Vite + HTML/CSS/SVG UI
+- **3D Engine & Shaders:** Three.js WebGPU (`WebGPURenderer` + WGSL/TSL shaders with automatic WebGL2 fallback for planetary coastlines, orbital cloud deck, Rayleigh/Mie atmosphere, Mach-diamond exhaust plumes, and reentry bow-shock plasma)
+- **Simulation Core:** Deterministic 64-bit `Float64Array` simulation + `@dimforge/rapier3d-compat` (Rust WASM)
+- **Verification:** Vitest (55 headless physics & architecture test suites, 515 tests) + Playwright (automated WebGPU visual playtests across all playable scenes)
+
+## Quick Start
+
+```bash
+npm install
+npm run dev       # Launch Karman locally (opens the 3D Space Center)
+npm run check     # TypeScript strict check + full 515-test Vitest suite
+npm run build     # Production Vite bundle
+```
+
+### Playable Scenes (`?scene=`)
+
+Boot directly into any facility or mission via query parameter, or navigate from the Space Center dock (`BUILD | OPERATIONS | MISSIONS`):
+
+- **Build:** `?scene=spacecenter` (3D Space Center), `?scene=teststand` (3D Engine Test Stand, Injector/Igniter Architecture & Root-Cause Faults), `?scene=vab` (Multi-Stage VAB/Hangar, Wind Tunnel, Full-Burn CoM/CoT Sweeper & Blueprint Sim), `?scene=lab` (Two-Axis Engineering Mastery & Aerospace Factory Tooling), `?scene=workbench` (3D Cutaway Component Workbench & Spacecraft Power/Thermal/ECLSS/LES), `?scene=spaceport` (Freeform Cities-Style Spaceport Builder), `?scene=gallery` (Hardware & Engine Showroom)
+- **Operations:** `?scene=flight&craft=xplane-0&site=desert` (Mojave X-Plane Flight), `?scene=flight&craft=sounding-0&site=cape` (Coastal Sounding Launch), `?scene=flight&craft=orbiter-1&site=cape` (2-Stage PVG Orbital Launch & 3D Maneuver Nodes), `?scene=ops` (Seamless 3D Globe, Fog of Exploration, Living Weather, RO Comms & Launch Director Hold-Down), `?scene=contracts` (Sealed 3D Customer Payloads), `?scene=heritage` (Astronaut Corps, Serial-Numbered Fleet Continuity, Launch Pad GSE & Heritage Hall)
+- **Missions:** `?scene=frontier` (Frontier Aviation Regional Network & Proving Dispatch), `?scene=docking` (6-DOF Clohessy-Wiltshire Rendezvous & Magnetic Docking), `?scene=reentry` (64-Bit Atmospheric Reentry Plasma, Lifting Corridor & Parachutes), `?scene=recovery` (Multi-Era Booster Recovery & Propulsive Hoverslam), `?scene=lunar` (Twin Moon Cinder TLI & Powered Crater Landing), `?scene=alien&world=veridis` / `?scene=alien&world=kestrel` (Flyable Alien Worlds)
+
+### Flight & Docking Controls
+
+- **Attitude & Throttle:** `W`/`S` Pitch, `A`/`D` Roll, `Q`/`E` Yaw, `Shift`/`Ctrl` Throttle, `Z`/`X` Full/Cut, `Space` Stage, `G` Gear, `R` Reset
+- **Views & Flight Ops:** `C` Toggle Playable First-Person Cockpit IVA (era-gated: Steam Dials → DSKY → Glass MFD), `M` Toggle 3D Orbital Map & Maneuver Node Planner, `.` Toggle 8× Frontier Cruise Warp
+- **Orbital Docking RCS:** `I`/`K` Up/Down, `J`/`L` Left/Right, `H`/`N` Fore/Aft
 
 ## Build With Us (Building in Public)
 
