@@ -177,6 +177,7 @@ export class VabUi {
     this.machValue = el('b', '', 'M 0.60');
     machLabel.append(el('span', '', 'Mach Scrubber'), this.machValue);
     this.machSlider = el('input');
+    this.machSlider.dataset.windtunnel = 'mach';
     Object.assign(this.machSlider, { type: 'range', min: '0.2', max: '3.0', step: '0.05', value: '0.6' });
     this.machSlider.addEventListener('input', () => {
       this.callbacks.onWindTunnelChange({ mach: Number(this.machSlider.value) });

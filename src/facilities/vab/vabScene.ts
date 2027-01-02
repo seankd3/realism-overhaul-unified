@@ -1,7 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { VesselBlueprint } from '../../contracts/hardware.ts';
 import type { VabMode } from '../../contracts/scenes.ts';
-import { buildProceduralEngineMesh } from '../../hardware/engineMesh.ts';
 import { batchRigid, block, group } from '../../hardware/geometry.ts';
 import { buildVesselMesh, type VesselMesh } from '../../hardware/vesselBuilder.ts';
 import type { WindTunnelResult } from './windTunnel.ts';
@@ -232,14 +231,6 @@ export class VabScene {
     for (const part of blueprint.parts) {
       const node = vessel.getObjectByName(part.id);
       if (!node) continue;
-      if (part.kind === 'engine' && part.engineDesign) {
-        disposeObjectGeometries(node);
-        node.clear();
-        const proc = buildProceduralEngineMesh(part.engineDesign);
-        node.add(proc);
-        vessel.plumeAnchor.position.copy(node.position);
-        vessel.plumeAnchor.position.z -= proc.boundingLengthM / 2;
-      }
       node.traverse(child => { child.userData.partId = part.id; });
     }
     this.vessel = vessel;

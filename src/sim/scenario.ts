@@ -1,4 +1,4 @@
-import type { SceneRoute, SimCommand, SimSnapshot } from '../contracts/index.ts';
+import type { SceneRoute, SimCommand, SimSnapshot, VesselBlueprint } from '../contracts/index.ts';
 import { FixedClock, STEP_SECONDS } from './clock.ts';
 import { pilotCommand, type PilotInput } from '../contracts/pilot.ts';
 import { SimWorld } from './simWorld.ts';
@@ -23,8 +23,8 @@ export class FlightSession {
   groundTransitions = 0;
   private readonly clock = new FixedClock();
 
-  constructor(route: Pick<SceneRoute, 'site' | 'craft'>) {
-    this.sim = new SimWorld({ siteId: route.site, craftId: route.craft });
+  constructor(route: Pick<SceneRoute, 'site' | 'craft'> & { readonly blueprint?: VesselBlueprint }) {
+    this.sim = new SimWorld({ siteId: route.site, craftId: route.craft, blueprint: route.blueprint });
     this.snapshot = this.sim.getSnapshot();
   }
 

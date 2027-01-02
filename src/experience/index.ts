@@ -11,6 +11,7 @@ export interface ExperienceOptions {
   readonly canvas: HTMLCanvasElement;
   readonly camera: PerspectiveCamera;
   readonly route: SceneRoute;
+  readonly onRecover?: () => void;
 }
 
 /** Sample commands before stepping SimCore, then update once per rendered frame. */
@@ -27,7 +28,7 @@ export class ExperienceController {
       this.input = new FlightInputController();
       this.audio = new KarmanAudioEngine();
     }
-    this.hud = new FlightHud(root, route, muted => this.audio?.setMuted(muted));
+    this.hud = new FlightHud(root, route, muted => this.audio?.setMuted(muted), options.onRecover);
   }
 
   get pilotActive() { return this.input?.pilotActive ?? false; }

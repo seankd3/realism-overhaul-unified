@@ -40,6 +40,7 @@ import { WorldQuery } from './worldQuery.ts';
 
 export interface SimWorldConfig {
   readonly craftId: CraftId;
+  readonly blueprint?: VesselBlueprint;
   readonly siteId?: SiteId;
   readonly epochSec?: number;
   readonly worldQuery?: IWorldQuery;
@@ -106,7 +107,7 @@ export class SimWorld {
   private telemetry: TelemetryCache = emptyTelemetry();
 
   constructor(config: SimWorldConfig) {
-    this.blueprint = CRAFT_BLUEPRINTS[config.craftId];
+    this.blueprint = config.blueprint ?? CRAFT_BLUEPRINTS[config.craftId];
     const engine = this.blueprint.parts.find((p) => p.engine !== undefined)?.engine;
     if (!engine) {
       throw new Error(`Blueprint ${this.blueprint.id} has no engine part`);
@@ -122,7 +123,7 @@ export class SimWorld {
     this.propellantCapacityKg = mass.propellantCapacityKg;
     this.initialEpochSec = config.epochSec ?? 0;
 
-    this.command = initialCommand(this.blueprint.id);
+    this.command = initialCommand(this.blueprint.initialOrientation === 'vertical-pad' ? 'sounding-0' : 'xplane-0');
     this.reset();
   }
 
@@ -160,7 +161,7 @@ export class SimWorld {
     this.clampsAttached = isPad;
     this.onGround = true;
     this.omegaBody = [0, 0, 0];
-    this.command = initialCommand(this.blueprint.id);
+    this.command = initialCommand(isPad ? 'sounding-0' : 'xplane-0');
     this.telemetry = emptyTelemetry();
 
     const headingRad = site.headingDeg * DEG_TO_RAD;
@@ -228,7 +229,7 @@ export class SimWorld {
       this.clampsAttached = false;
     }
 
-    const fill = (mass - this.dryMassKg) / this.propellantCapacityKg;
+    const fill = this.propellantCapacityKg > 0 ? (mass - this.dryMassKg) / this.propellantCapacityKg : 0;
     const { center, inertia } = massProperties(this.blueprint, fill);
     const pitchCmd = clamp(cmd.pitch + cmd.trim, -1, 1);
     const aero = this.aeroSolver.computeAero({

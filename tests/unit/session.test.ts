@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { EngineDesign, JetDesign, RocketDesign } from '../../src/contracts/engine.ts';
 import type { CustomCraftEntry } from '../../src/contracts/session.ts';
 import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
+import { resolveAppRoute, resolveFlightBlueprint, saveVabCraft } from '../../src/app/sessionHost.ts';
+import { VabEditor } from '../../src/facilities/vab/vabEditor.ts';
+import { ProceduralEngineMesh } from '../../src/hardware/engineMesh.ts';
+import { buildVesselMesh } from '../../src/hardware/vesselBuilder.ts';
 import { analyzeEngine, analyzeJet, analyzeRocket } from '../../src/program/engineArchitect.ts';
 import { tankDryMassKg } from '../../src/program/progression.ts';
 import {
@@ -10,6 +14,7 @@ import {
   STARTER_ENGINES,
 } from '../../src/program/session.ts';
 import { evaluateEngine } from '../../src/sim/propulsion.ts';
+import { SimWorld } from '../../src/sim/simWorld.ts';
 
 const CUSTOM_KEROLOX: RocketDesign = {
   kind: 'rocket',
@@ -258,5 +263,64 @@ describe('GameSession headless Slice 1 store', () => {
     expect(session.unlockTech('nonexistent:0').ok).toBe(false);
     expect(session.unlockTech('materials:3').ok).toBe(false);
     expect(session.unlockTech('aerothermodynamics').ok).toBe(false);
+  });
+
+  it('compiles a custom VAB blueprint with a Test-Stand-certified engineDesign in SimWorld and buildVesselMesh', () => {
+    const session = new GameSession();
+    const boosterDesign: RocketDesign = {
+      kind: 'rocket',
+      propellant: 'alcohol-lox',
+      cycle: 'pressure-fed',
+      cooling: 'film',
+      nozzleAlloy: 'stainless',
+      chamberPressureBar: 24,
+      throatDiameterM: 0.28,
+      expansionRatio: 8,
+      gimbalDeg: 4,
+      minThrottle: 0.6,
+    };
+    session.recordTestStandRun('K-2A Vanguard', boosterDesign, 30, 'nominal');
+    const certified = session.certifyEngine('K-2A Vanguard', boosterDesign, 30, 1);
+
+    const editor = new VabEditor({
+      initialCraft: SOUNDING_0,
+      mode: 'vab',
+      capabilities: session.getCapabilities(),
+    });
+    editor.setCraftName('Vanguard-1 Sounder');
+    expect(editor.swapEngine(certified)).toBe(true);
+
+    const saved = saveVabCraft(session, editor.getBlueprint(), editor.getMode());
+    expect(saved.site).toBe('cape');
+    expect(saved.craft).toBe('sounding-0');
+
+    // Empty search defaults to Space Center; custom route resolves our saved blueprint.
+    expect(resolveAppRoute('').scene).toBe('spacecenter');
+    const customRoute = resolveAppRoute(`?scene=flight&site=${saved.site}&craft=${saved.craft}&custom=${saved.id}`);
+    const resolved = resolveFlightBlueprint(customRoute, session);
+    expect(resolved.name).toBe('Vanguard-1 Sounder');
+    const enginePart = resolved.parts.find(p => p.kind === 'engine')!;
+    expect(enginePart.engineDesign).toEqual(boosterDesign);
+
+    // Build 3D hardware mesh using ProceduralEngineMesh and verify plume anchor alignment.
+    const vessel = buildVesselMesh(resolved);
+    expect(vessel.proceduralEngines).toHaveLength(1);
+    const proc = vessel.proceduralEngines[0]!;
+    expect(proc).toBeInstanceOf(ProceduralEngineMesh);
+    const expectedPlumeZ = enginePart.offsetBodyM[2] + (enginePart.lengthM - proc.boundingLengthM) / 2 - proc.boundingLengthM / 2;
+    expect(vessel.plumeAnchor.position.z).toBeCloseTo(expectedPlumeZ, 5);
+    vessel.setEngineVisual(1, 0.8);
+
+    // Compile and fly custom blueprint in SimWorld!
+    const sim = new SimWorld({ craftId: saved.craft, blueprint: resolved, siteId: saved.site });
+    const startSnap = sim.getSnapshot();
+    expect(startSnap.clampsAttached).toBe(true);
+    sim.applyCommand({ stage: true, throttle: 1, ignite: true, releaseClamps: true });
+    for (let i = 0; i < 60; i++) sim.step(0.05);
+    const flightSnap = sim.getSnapshot();
+    expect(flightSnap.clampsAttached).toBe(false);
+    expect(flightSnap.thrustN).toBeGreaterThan(150_000);
+    expect(flightSnap.propellantKg).toBeLessThan(startSnap.propellantKg);
+    expect(flightSnap.altitudeM).toBeGreaterThan(startSnap.altitudeM + 20);
   });
 });

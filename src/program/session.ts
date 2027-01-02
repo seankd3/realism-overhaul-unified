@@ -356,6 +356,12 @@ export class GameSession {
     return { ok: false, reason: failReason(candidate, `Need more hardware test or flight telemetry to reach ${node.mastery} ${discipline} mastery`) };
   }
 
+  investigatePendingAnomaly(anomaly: Anomaly): boolean {
+    const next = investigateAnomaly(this.programState, anomaly);
+    if (next === this.programState) return false;
+    this.programState = next; return true;
+  }
+
   toJSON(): string {
     return JSON.stringify({
       version: SCHEMA_VERSION, programState: this.programState, certifiedEngines: this.certifiedEngines,

@@ -1,4 +1,6 @@
-import type { FlightReply, FlightRequest, PilotInput, SceneRoute, SimSnapshot } from '../contracts/index.ts';
+import type {
+  FlightReply, FlightRequest, PilotInput, SceneRoute, SimSnapshot, VesselBlueprint,
+} from '../contracts/index.ts';
 import { FixedClock } from '../sim/clock.ts';
 
 interface Controls {
@@ -13,7 +15,7 @@ export interface Flight {
   dispose(): void;
 }
 
-export function createFlight(route: SceneRoute, controls: Controls): Flight {
+export function createFlight(route: SceneRoute, controls: Controls, blueprint?: VesselBlueprint): Flight {
   const worker = new Worker(new URL('../sim/worker.ts', import.meta.url), { type: 'module' });
   const clock = new FixedClock();
   let reply: FlightReply | null = null;
@@ -34,7 +36,7 @@ export function createFlight(route: SceneRoute, controls: Controls): Flight {
     const input = ticks && (!route.autostart || controls.pilotActive) ? controls.sample() : undefined;
     send({ type: 'advance', ticks, input }, resolve);
   }
-  send({ type: 'start', site: route.site, craft: route.craft });
+  send({ type: 'start', site: route.site, craft: route.craft, ...(blueprint ? { blueprint } : {}) });
   return {
     get reply() { return reply; },
     advance,

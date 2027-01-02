@@ -21,7 +21,7 @@ interface Piece {
 }
 
 const vec = ([x, y, z]: Vec3Tuple) => ({ x, y, z });
-const rigs = new Map<VesselBlueprint, ContactRig>();
+const rigs = new WeakMap<VesselBlueprint, ContactRig>();
 
 /** The two immutable reference blueprints share compiled WASM shapes. Queries
  * set every movable transform, and never retain a session's velocity or load. */

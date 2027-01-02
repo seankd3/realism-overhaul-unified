@@ -1,11 +1,8 @@
 import { WebGLRenderer } from 'three';
 import { ACESFilmicToneMapping, PerspectiveCamera, Scene, WebGPURenderer } from 'three/webgpu';
-import { parseSceneRoute, type FlightReply, type SceneRoute, type SimSnapshot } from '../contracts/index.ts';
-import { CRAFT_BLUEPRINTS } from '../data/craft.ts';
-import { ExperienceController } from '../experience/index.ts';
-import { buildGalleryStage, buildVesselMesh } from '../hardware/index.ts';
-import { createWorldScene } from '../world/index.ts';
-import { createFlight } from './flight.ts';
+import type { FlightReply, GameSessionSnapshot, SceneRoute, SimSnapshot } from '../contracts/index.ts';
+import { mountScene } from './scenes.ts';
+import { loadSession, resolveAppRoute } from './sessionHost.ts';
 
 interface Inspection {
   readonly route: SceneRoute;
@@ -15,6 +12,8 @@ interface Inspection {
   getWorkerFrame(): FlightReply | null;
   minimumClearanceM(): number;
   stepAutostart?: (seconds: number) => Promise<SimSnapshot>;
+  session(): GameSessionSnapshot;
+  readonly workspace: unknown;
 }
 
 declare global {
@@ -39,13 +38,16 @@ async function createRenderer() {
 
 async function boot() {
   const root = document.querySelector<HTMLElement>('#app')!;
-  const route = parseSceneRoute(location.search);
+  const route = resolveAppRoute(location.search);
+  let session = loadSession(route);
+
   const { renderer, backend } = await createRenderer();
-  console.info('[Karman] renderer', backend === 'webgpu' ? 'WebGPU' : 'WebGL2');
+  console.info('[Karman] renderer', backend === 'webgpu' ? 'WebGPU' : 'WebGL2', 'scene', route.scene);
   const canvas = renderer.domElement;
   root.append(canvas);
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
+
   const scene = new Scene();
   const camera = new PerspectiveCamera(48, 1, 0.15, 60_000);
   const resize = () => {
@@ -58,63 +60,55 @@ async function boot() {
   resize();
   window.addEventListener('resize', resize);
 
-  const world = createWorldScene(scene, route);
-  const experience = new ExperienceController({ root, canvas, camera, route });
-  const flight = route.scene === 'flight' ? createFlight(route, experience) : null;
-  const vessel = flight ? buildVesselMesh(CRAFT_BLUEPRINTS[route.craft]) : null;
-  if (vessel) world.craftFrame.add(vessel);
-  else scene.add(buildGalleryStage(route.time));
-  const updateFallback = backend === 'webgl'
-    ? (await import('../world/webgl.ts')).enableWebGL(world, route, camera) : undefined;
+  const mounted = await mountScene({
+    route,
+    backend,
+    root,
+    canvas,
+    scene,
+    camera,
+    getSession: () => session,
+    setSession: next => { session = next; },
+  });
+  if (!mounted.render3d) canvas.style.display = 'none';
 
   let frameCount = 0;
-  let rendered: FlightReply | null = null;
   window.__karman = {
-    route, backend,
+    route,
+    backend,
     get frameCount() { return frameCount; },
-    getSnapshot: () => rendered?.snapshot ?? null,
-    getWorkerFrame: () => rendered,
-    minimumClearanceM: () => rendered && vessel ? rendered.snapshot.heightAboveSurfaceM + vessel.minimumWorldY() : NaN,
-    ...(flight?.stepAutostart && { stepAutostart: flight.stepAutostart }),
+    getSnapshot: () => mounted.getSnapshot(),
+    getWorkerFrame: () => mounted.getWorkerFrame(),
+    minimumClearanceM: () => mounted.minimumClearanceM(),
+    session: () => session.getSnapshot(),
+    workspace: mounted.workspace,
+    ...(mounted.stepAutostart && { stepAutostart: mounted.stepAutostart }),
   };
 
-  let lastMs: number | undefined, lastSimTime = 0;
+  let lastMs: number | undefined;
   let frame = 0;
   function render(now: number) {
     const seconds = lastMs === undefined ? 0 : Math.min(0.25, Math.max(0, now - lastMs) / 1000);
     lastMs = now;
-    flight?.advance(seconds);
-    rendered = flight?.reply ?? null;
-    const snapshot = rendered?.snapshot ?? null;
-    if (snapshot && vessel) {
-      const elapsed = Math.max(0, snapshot.simTimeSec - lastSimTime);
-      lastSimTime = snapshot.simTimeSec;
-      world.updateWorld(snapshot, elapsed);
-      vessel.setControls(snapshot);
-      vessel.setGearDeployment(snapshot.gearDown ? 1 : 0);
-    }
-    if (!flight || snapshot) {
-      experience.update(snapshot, seconds);
-      updateFallback?.(snapshot);
-      renderer.render(scene, camera);
+    if (mounted.update(seconds)) {
+      if (mounted.render3d) renderer.render(scene, camera);
       frameCount++;
     }
     frame = requestAnimationFrame(render);
   }
   frame = requestAnimationFrame(render);
+
   document.addEventListener('visibilitychange', () => { lastMs = undefined; });
   window.addEventListener('pagehide', event => {
     if (event.persisted) return;
     cancelAnimationFrame(frame);
     window.removeEventListener('resize', resize);
-    flight?.dispose();
-    experience.dispose();
-    world.dispose();
+    mounted.dispose();
     renderer.dispose();
   });
 }
 
 void boot().catch(error => {
   console.error('Karman failed to start', error);
-  document.querySelector('#app')!.textContent = 'Unable to start the flight lab. Check WebGPU or WebGL2 support.';
+  document.querySelector('#app')!.textContent = 'Unable to start Karman. Check WebGPU or WebGL2 support.';
 });

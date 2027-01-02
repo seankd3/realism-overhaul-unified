@@ -1,5 +1,5 @@
 import type { SiteId } from './world.ts';
-import type { CraftId } from './hardware.ts';
+import type { CraftId, VesselBlueprint } from './hardware.ts';
 import { initialCommand, type SimCommand, type SimSnapshot } from './sim.ts';
 
 export type PilotAction = 'gear' | 'full' | 'cut' | 'stage' | 'reset';
@@ -37,7 +37,7 @@ export function pilotCommand(previous: SimCommand, craft: CraftId, input: PilotI
 }
 
 export type FlightRequest =
-  | { readonly type: 'start'; readonly site: SiteId; readonly craft: CraftId }
+  | { readonly type: 'start'; readonly site: SiteId; readonly craft: CraftId; readonly blueprint?: VesselBlueprint }
   | { readonly type: 'advance'; readonly ticks: number; readonly input?: PilotInput };
 
 export interface FlightReply {

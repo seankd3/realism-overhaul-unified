@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { VesselBlueprint } from '../contracts/hardware.ts';
 import type { ControlSurface } from './airfoils.ts';
+import { buildProceduralEngineMesh, type ProceduralEngineMesh } from './engineMesh.ts';
 import { group } from './geometry.ts';
 import {
   addAirfoil, addCockpit, addGear, addIntakes, addJetEngine, addNose, addRocketEngine, addSection,
@@ -12,6 +13,7 @@ export class VesselMesh extends THREE.Group {
   readonly plumeAnchor = group(this, 'plume-anchor');
   readonly controlSurfaces: ControlSurface[] = [];
   readonly gearStruts: THREE.Group[] = [];
+  readonly proceduralEngines: ProceduralEngineMesh[] = [];
 
   /** Lowest visible vertex in the rendered tangent frame, including moving
    * surfaces and wheel deployment. Only called for inspections. */
@@ -46,6 +48,12 @@ export class VesselMesh extends THREE.Group {
       const fold = (main ? -1 : 1) * stowed * Math.PI / 2;
       const inward = main ? -Math.sign(leg.position.x) * stowed * 0.68 : 0;
       leg.rotation.set(fold, inward, 0, 'YXZ');
+    }
+  }
+
+  setEngineVisual(throttle01: number, throatHeat01 = 0) {
+    for (const engine of this.proceduralEngines) {
+      engine.setThrottleVisual(throttle01, throatHeat01);
     }
   }
 }
@@ -85,11 +93,27 @@ export function buildVesselMesh(blueprint: VesselBlueprint): VesselMesh {
         root.gearStruts.push(...addGear(node, part, blueprint.gearHeightM));
         break;
       case 'engine':
-        if (part.engine?.kind === 'rocket') addRocketEngine(node, part, radius);
-        else if (part.engine?.kind === 'jet') addJetEngine(node, part, radius);
-        else throw new Error('Missing engine specification for ' + part.id);
-        root.plumeAnchor.position.copy(node.position);
-        root.plumeAnchor.position.z -= part.lengthM / 2;
+        if (part.engineDesign) {
+          const engineMesh = buildProceduralEngineMesh(part.engineDesign);
+          engineMesh.position.z = (part.lengthM - engineMesh.boundingLengthM) / 2;
+          node.add(engineMesh);
+          root.proceduralEngines.push(engineMesh);
+          root.plumeAnchor.position.set(
+            node.position.x,
+            node.position.y,
+            node.position.z + engineMesh.position.z - engineMesh.boundingLengthM / 2,
+          );
+        } else if (part.engine?.kind === 'rocket') {
+          addRocketEngine(node, part, radius);
+          root.plumeAnchor.position.copy(node.position);
+          root.plumeAnchor.position.z -= part.lengthM / 2;
+        } else if (part.engine?.kind === 'jet') {
+          addJetEngine(node, part, radius);
+          root.plumeAnchor.position.copy(node.position);
+          root.plumeAnchor.position.z -= part.lengthM / 2;
+        } else {
+          throw new Error('Missing engine specification for ' + part.id);
+        }
         break;
     }
   }

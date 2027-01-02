@@ -23,13 +23,15 @@ function routes(route: SceneRoute): string {
   const { time } = route;
   const otherTime = time === 'day' ? 'twilight' : 'day';
   const links: [string, SceneRoute][] = [
+    ['Space Center', { scene: 'spacecenter', site: route.site, craft: route.craft, time, autostart: false }],
     ['Gallery', { ...route, scene: 'gallery', autostart: false }],
     ['Desert X-Plane', { scene: 'flight', site: 'desert', craft: 'xplane-0', time, autostart: false }],
     ['Cape Sounding', { scene: 'flight', site: 'cape', craft: 'sounding-0', time, autostart: false }],
   ];
   return links.map(([label, jump]) => {
-    const selected = route.scene === jump.scene &&
-      (route.scene === 'gallery' || (route.craft === jump.craft && route.site === jump.site));
+    const selected = route.scene === jump.scene && (
+      route.scene !== 'flight' || (!route.customCraftId && route.craft === jump.craft && route.site === jump.site)
+    );
     return `<a href="${formatSceneRoute(jump)}" ${selected ? 'aria-current="page"' : ''}>${label}</a>`;
   }).join('') + `<a class="km-light" href="${formatSceneRoute({ ...route, time: otherTime })}"
     aria-label="Switch to ${otherTime}">${otherTime === 'day' ? '☀ Day' : '◒ Twilight'}</a>`;
@@ -71,7 +73,7 @@ export class FlightHud {
   private readonly throttle: HTMLElement | null;
   private readonly mute: HTMLButtonElement | null;
 
-  constructor(root: HTMLElement, route: SceneRoute, onMute: (muted: boolean) => void) {
+  constructor(root: HTMLElement, route: SceneRoute, onMute: (muted: boolean) => void, onRecover?: () => void) {
     const flight = route.scene === 'flight';
     const keys = flight ? [...flightHelp, ...cameraHelp] : cameraHelp;
     this.element.className = 'km-hud';
@@ -82,18 +84,20 @@ export class FlightHud {
           <dl class="km-panel">${keys.map(([key, action]) =>
             `<div><dt><kbd>${key}</kbd></dt><dd>${action}</dd></div>`).join('')}</dl>
         </details>
-        ${flight ? '<button type="button" aria-pressed="false">Mute</button>' : ''}
+        ${flight ? '<button type="button" data-action="mute" aria-pressed="false">Mute</button>' : ''}
+        ${flight && onRecover ? '<button type="button" class="km-recover" data-action="recover">Recover / Debrief</button>' : ''}
       </div>
       ${flight ? instruments() : ''}`;
     this.readouts = this.element.querySelectorAll('.km-strip dd');
     this.lever = this.element.querySelector('.km-track i');
     this.throttle = this.element.querySelector('.km-throttle b');
-    this.mute = this.element.querySelector('button');
+    this.mute = this.element.querySelector('button[data-action="mute"]');
     this.mute?.addEventListener('click', () => {
       const muted = this.mute?.getAttribute('aria-pressed') !== 'true';
       onMute(muted);
       this.setMuted(muted);
     });
+    this.element.querySelector('button[data-action="recover"]')?.addEventListener('click', () => onRecover?.());
     this.element.addEventListener('click', event => {
       // A pointer interaction should hand Space back to flight. Retain keyboard focus for Tab users.
       if (event.detail && event.target instanceof HTMLElement) event.target.blur();

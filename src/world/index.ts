@@ -1,4 +1,5 @@
 import { Group, InstancedMesh, Material, Mesh, Quaternion, Sprite, Vector3, type Scene } from 'three/webgpu';
+import type { VesselBlueprint } from '../contracts/hardware.ts';
 import type { SceneRoute } from '../contracts/scenes.ts';
 import type { SimSnapshot } from '../contracts/sim.ts';
 import { CRAFT_BLUEPRINTS } from '../data/craft.ts';
@@ -19,14 +20,14 @@ export class WorldScene {
   readonly site?: CapePadSite | DesertRunwaySite;
   readonly plume?: ExhaustPlume;
 
-  constructor(scene: Scene, route: SceneRoute) {
+  constructor(scene: Scene, route: SceneRoute, blueprint?: VesselBlueprint) {
     this.root.name = 'World';
     this.craftFrame.name = 'Vessel body frame';
     this.atmosphere = new Atmosphere(route.time);
     this.root.add(this.atmosphere);
     if (route.scene === 'flight') {
       const site = LAUNCH_SITES[route.site];
-      const craft = CRAFT_BLUEPRINTS[route.craft];
+      const craft = blueprint ?? CRAFT_BLUEPRINTS[route.craft];
       const part = craft.parts.find(p => p.engine);
       if (!part?.engine) throw new Error('Missing reference engine on ' + craft.id);
       this.plume = new ExhaustPlume(part.engine);
@@ -73,6 +74,6 @@ export class WorldScene {
   }
 }
 
-export function createWorldScene(scene: Scene, route: SceneRoute) {
-  return new WorldScene(scene, route);
+export function createWorldScene(scene: Scene, route: SceneRoute, blueprint?: VesselBlueprint) {
+  return new WorldScene(scene, route, blueprint);
 }
