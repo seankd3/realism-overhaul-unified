@@ -1,6 +1,6 @@
 import {
   AdditiveBlending, BackSide, BufferGeometry, DoubleSide, Float32BufferAttribute,
-  Group, Line, LineBasicMaterial, LineDashedMaterial, LineSegments, Mesh, MeshBasicMaterial,
+  Group, Line, LineBasicMaterial, LineSegments, Mesh, MeshBasicMaterial,
   MeshPhongMaterial, PerspectiveCamera, RingGeometry, SphereGeometry, Vector3,
   type Camera, type Object3D,
 } from 'three/webgpu';
@@ -79,11 +79,22 @@ function writeLine(line: Line, points: readonly Vector3[]) {
   }
 }
 
+function writeDashedSegments(line: LineSegments, points: readonly Vector3[]) {
+  const segs: Vector3[] = [];
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    segs.push(points[i]!, points[i + 1]!);
+  }
+  if (segs.length < 2) {
+    segs.push(points[0] ?? new Vector3(), points[points.length - 1] ?? new Vector3(0, 0.01, 0));
+  }
+  writeLine(line, segs);
+}
+
 /** Scaled 3D orbital map: 1 unit = 1000 km. ECI Z-up maps to Three Y-up. */
 export class OrbitMapScene extends Group {
   readonly planet: Mesh;
   private readonly trail: Line;
-  private readonly impact: Line;
+  private readonly impact: LineSegments;
   private readonly vessel: Mesh;
   private readonly prograde: Line;
   private readonly apoapsis: Mesh;
@@ -115,8 +126,8 @@ export class OrbitMapScene extends Group {
     }));
     equator.rotation.x = Math.PI / 2;
     this.trail = new Line(new BufferGeometry(), new LineBasicMaterial({ color: 0x5ce1ff }));
-    this.impact = new Line(new BufferGeometry(), new LineDashedMaterial({
-      color: 0xffb347, dashSize: 0.08, gapSize: 0.05,
+    this.impact = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
+      color: 0xffb347, transparent: true, opacity: 0.9,
     }));
     this.vessel = new Mesh(new SphereGeometry(0.045, 16, 12), new MeshPhongMaterial({
       color: 0xf2f4f7, emissive: 0x223044,
@@ -135,7 +146,7 @@ export class OrbitMapScene extends Group {
       this.prograde, this.apoapsis, this.periapsis, this.impactMark);
     writeLine(this.trail, [new Vector3(), new Vector3(0.01, 0, 0)]);
     writeLine(this.prograde, [new Vector3(), new Vector3(0.08, 0, 0)]);
-    writeLine(this.impact, [new Vector3(), new Vector3(0, 0.01, 0)]);
+    writeDashedSegments(this.impact, [new Vector3(), new Vector3(0, 0.01, 0)]);
   }
 
   update(
@@ -189,7 +200,7 @@ export class OrbitMapScene extends Group {
       const impactPoints = tailStart.distanceToSquared(surface) > 1e-10
         ? [...samples.slice(tailIndex), surface]
         : [surface.clone().multiplyScalar(1.02), surface];
-      writeLine(this.impact, impactPoints);
+      writeDashedSegments(this.impact, impactPoints);
     }
     return orbit;
   }
@@ -219,7 +230,7 @@ export class OrbitMapScene extends Group {
 
   dispose() {
     this.removeFromParent();
-    const materials = new Set<LineBasicMaterial | MeshPhongMaterial | MeshBasicMaterial | LineDashedMaterial>();
+    const materials = new Set<LineBasicMaterial | MeshPhongMaterial | MeshBasicMaterial>();
     this.traverse(object => {
       if (object instanceof Mesh || object instanceof Line || object instanceof LineSegments) {
         object.geometry.dispose();
