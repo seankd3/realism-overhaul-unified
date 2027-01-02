@@ -63,9 +63,9 @@ karman/
 
 ---
 
-## 3. Incremental Playable Roadmap (Slices 0 through 5)
+## 3. Incremental Playable Roadmap (Player-Experience Order, Slices 0 through 5)
 
-Every slice delivers a **complete, standalone fun playable build** with zero throwaway prototypes:
+**Player-Order Delivery Law:** Build strictly in the order a new player experiences the game from Minute 1. Never spend tokens writing invisible late-game backend systems ahead of what the player can click, see, and play. Every slice ships a **complete, standalone playable loop** with zero throwaway prototypes:
 
 ### Slice 0: The Clean Spine (Foundation & Playable Flight Sandbox)
 - **Standalone Fun Loop:** Boot directly into a sunlit coastal Cape pad or desert dry-lakebed runway on a real-scale curved WebGPU Earth; fly a sleek procedural test jet through real FAR aerodynamics or fire a test rocket upward toward the Karman line with real N-body physics and crisp telemetry.
