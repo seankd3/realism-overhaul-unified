@@ -132,7 +132,7 @@ describe('Space Center 3D complex', () => {
   it('resolves every facility ID and showroom to the exact SceneRoute', () => {
     const expected: Record<SpaceCenterFacilityId, string> = {
       teststand: '?scene=teststand&time=day',
-      vab: '?scene=vab&mode=hangar&time=day',
+      vab: '?scene=vab&time=day',
       lab: '?scene=lab&time=day',
       runway: '?scene=flight&site=desert&craft=xplane-0&time=day',
       pad: '?scene=flight&site=cape&craft=sounding-0&time=day',
@@ -145,6 +145,10 @@ describe('Space Center 3D complex', () => {
 
     expect(formatSceneRoute(resolveShowroomRoute('twilight'))).toBe('?scene=gallery&time=twilight');
 
+    // Space Center VAB route omits hardcoded mode so active custom VAB rockets are preserved (B5)
+    const vabRoute = resolveFacilityRoute('vab', 'day', makeSnapshot('custom-rkt-1'));
+    expect(vabRoute.mode).toBeUndefined();
+
     const jetRoute = resolveFacilityRoute('runway', 'day', makeSnapshot('custom-jet-1'));
     expect(jetRoute.site).toBe('desert');
     expect(jetRoute.customCraftId).toBe('custom-jet-1');
@@ -152,6 +156,22 @@ describe('Space Center 3D complex', () => {
     const rocketRoute = resolveFacilityRoute('pad', 'twilight', makeSnapshot('custom-rkt-1'));
     expect(rocketRoute.site).toBe('cape');
     expect(rocketRoute.customCraftId).toBe('custom-rkt-1');
+  });
+
+  it('replaces TSL NodeMaterial on SpaceCenterScene Atmosphere in WebGL2 fallback mode (B4)', () => {
+    const scene = new Scene();
+    const camera = makeCamera();
+    const complex = new SpaceCenterScene({ scene, camera, time: 'twilight', backend: 'webgl' });
+
+    complex.root.traverse(node => {
+      if (node instanceof Mesh) {
+        for (const mat of [node.material].flat()) {
+          expect('isNodeMaterial' in mat && Boolean((mat as { isNodeMaterial?: unknown }).isNodeMaterial)).toBe(false);
+        }
+      }
+    });
+
+    complex.dispose();
   });
 
   it('supports gentle drag orbit without firing click selection and selects on click', () => {

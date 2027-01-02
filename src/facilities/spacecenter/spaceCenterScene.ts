@@ -4,6 +4,7 @@ import {
 } from 'three/webgpu';
 import type { TimeOfDay } from '../../contracts/scenes.ts';
 import { Atmosphere, sunDirection } from '../../world/atmosphere.ts';
+import { adaptAtmosphereWebGL } from '../../world/webgl.ts';
 import {
   FACILITIES, FACILITY_IDS, resolveFacilityIdFromObject, type SpaceCenterFacilityId,
 } from './catalog.ts';
@@ -15,6 +16,7 @@ export interface SpaceCenterSceneOptions {
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
   readonly time: TimeOfDay;
+  readonly backend?: 'webgpu' | 'webgl';
   readonly canvas?: HTMLElement | null;
   readonly onHoverChange?: (facilityId: SpaceCenterFacilityId | null) => void;
   readonly onSelectFacility?: (facilityId: SpaceCenterFacilityId) => void;
@@ -76,6 +78,9 @@ export class SpaceCenterScene {
     this.root.name = 'SpaceCenterComplex';
 
     this.atmosphere = new Atmosphere(options.time);
+    if (options.backend === 'webgl') {
+      adaptAtmosphereWebGL(this.atmosphere, options.time, options.camera.far);
+    }
     this.atmosphere.sun.position.copy(sunDirection(options.time)).multiplyScalar(130);
     Object.assign(this.atmosphere.sun.shadow.camera, {
       left: -85, right: 85, bottom: -75, top: 75, near: 5, far: 260,

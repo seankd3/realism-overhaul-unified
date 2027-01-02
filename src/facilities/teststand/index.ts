@@ -7,17 +7,15 @@ import type { CertifiedEngineEntry } from '../../contracts/session.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
 import { EARTH_BODY } from '../../data/worlds.ts';
 import { KarmanAudioEngine } from '../../experience/audio.ts';
+import { designKey } from '../../program/engineArchitect.ts';
 import type { StaticFireRecord } from '../../program/progression.ts';
-import {
-  DEFAULT_ROCKET_DESIGN, analyzeForStand, computeMasteryPreview, designToEngineSpec,
-} from './testStandConfig.ts';
+import { engineDesignToSpec } from '../../program/session.ts';
+import { DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
 import { TestStandRunner, type TestStandRunnerSnapshot } from './testStandRunner.ts';
 import { TestStandScene } from './testStandScene.ts';
 import { TestStandUi } from './testStandUi.ts';
 
-export {
-  DEFAULT_JET_DESIGN, DEFAULT_ROCKET_DESIGN, analyzeForStand, designToEngineSpec,
-} from './testStandConfig.ts';
+export { DEFAULT_JET_DESIGN, DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
 export {
   TestStandRunner,
   type StandFailureKind,
@@ -44,6 +42,7 @@ export interface TestStandBurnResult {
 export interface TestStandBurnFeedback {
   readonly masteryEarned?: Readonly<Partial<Record<TechDisciplineId, number>>>;
   readonly qualifiedSeconds?: number;
+  readonly capabilities?: ProgramCapabilities;
 }
 
 export interface TestStandCertifyPayload {
@@ -61,8 +60,10 @@ export interface TestStandWorkspaceOptions {
   readonly root: HTMLElement;
   readonly canvas: HTMLElement;
   readonly time: TimeOfDay;
+  readonly backend?: 'webgpu' | 'webgl';
   readonly capabilities: ProgramCapabilities;
   readonly certifiedEngines: readonly CertifiedEngineEntry[];
+  readonly qualifiedSeconds?: Readonly<Record<string, number>>;
   readonly initialDesign?: EngineDesign;
   readonly onRecordBurn?: (event: TestStandBurnResult) => TestStandBurnFeedback | void;
   readonly onCertifyEngine?: (entry: TestStandCertifyPayload) => CertifiedEngineEntry | void;
@@ -75,43 +76,51 @@ export interface TestStandWorkspace {
   dispose(): void;
 }
 
-function designFingerprint(design: EngineDesign): string {
-  return JSON.stringify(design);
+function slugify(name: string): string {
+  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'engine';
 }
 
 export function createTestStandWorkspace(options: TestStandWorkspaceOptions): TestStandWorkspace {
   let design: EngineDesign = options.initialDesign ?? DEFAULT_ROCKET_DESIGN;
   let engineName = design.kind === 'rocket' ? 'K-1A Ethanol Sustainer' : 'K-12 Axial Turbojet';
+  let capabilities: ProgramCapabilities = options.capabilities;
   const certifiedList: CertifiedEngineEntry[] = [...options.certifiedEngines];
-  const testedRuns = new Map<string, { totalBurnSec: number; runs: number }>();
-  const certifiedKeys = new Set<string>(certifiedList.map(e => designFingerprint(e.design)));
+  const qualifiedMap = new Map<string, number>(Object.entries(options.qualifiedSeconds ?? {}));
+  const runCounts = new Map<string, number>();
+  for (const entry of certifiedList) {
+    runCounts.set(designKey(entry.design), entry.testRuns);
+  }
 
-  let analysis: EngineAnalysis = analyzeForStand(design, options.capabilities);
-  const runner = new TestStandRunner(design, analysis, options.capabilities, 30);
-  const standScene = new TestStandScene(options.scene, options.time);
+  const currentQualifiedSec = () => qualifiedMap.get(designKey(design)) ?? 0;
+  const currentRuns = () => runCounts.get(designKey(design)) ?? (currentQualifiedSec() > 0 ? 1 : 0);
+
+  let analysis: EngineAnalysis = analyzeForStand(design, capabilities, currentQualifiedSec());
+  const runner = new TestStandRunner(design, analysis, capabilities, 30);
+  const standScene = new TestStandScene(options.scene, options.time, options.backend ?? 'webgpu', options.camera.far);
   standScene.attachCamera(options.camera, options.canvas);
   standScene.setDesign(design, analysis, engineName);
 
   const audio = typeof window !== 'undefined' ? new KarmanAudioEngine(window) : null;
 
-  const currentStats = () => testedRuns.get(designFingerprint(design)) ?? { totalBurnSec: 0, runs: 0 };
-  const canCertifyCurrent = () => analysis.unlocked && currentStats().totalBurnSec >= 1;
-  const isAlreadyCertified = () => certifiedKeys.has(designFingerprint(design));
+  const canCertifyCurrent = () => analysis.unlocked && currentQualifiedSec() >= 1;
+  const isAlreadyCertified = () => certifiedList.some(e => designKey(e.design) === designKey(design));
 
   const ui = new TestStandUi(
     options.root,
     options.time,
-    options.capabilities,
+    capabilities,
     design,
     engineName,
     certifiedList.length,
     {
+      onNameChange(nextName) {
+        engineName = nextName;
+      },
       onDesignChange(nextDesign, nextName) {
         design = nextDesign;
         engineName = nextName;
-        const stats = currentStats();
-        analysis = analyzeForStand(design, options.capabilities, stats.totalBurnSec);
-        runner.configure(design, analysis, options.capabilities);
+        analysis = analyzeForStand(design, capabilities, currentQualifiedSec());
+        runner.configure(design, analysis, capabilities);
         standScene.setDesign(design, analysis, engineName);
         ui.showBanner(null);
         ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length);
@@ -148,40 +157,39 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
       },
       onCertify() {
         if (!canCertifyCurrent() || isAlreadyCertified()) return;
-        const stats = currentStats();
-        const spec = designToEngineSpec(engineName, design, analysis);
+        const totalBurnSec = currentQualifiedSec();
+        const runs = Math.max(1, currentRuns());
+        const id = `eng-${slugify(engineName)}`;
+        const spec = engineDesignToSpec(id, engineName, design, analysis);
         const created = options.onCertifyEngine?.({
           name: engineName,
           design,
           analysis,
           spec,
-          totalTestBurnSec: stats.totalBurnSec,
-          testRuns: stats.runs,
+          totalTestBurnSec: totalBurnSec,
+          testRuns: runs,
         });
-        const key = designFingerprint(design);
-        certifiedKeys.add(key);
-        if (created) {
-          certifiedList.push(created);
-        } else {
-          certifiedList.push({
-            id: spec.id,
-            name: engineName,
-            revision: 1,
-            qualification: stats.totalBurnSec >= 30 ? 'flight-certified' : 'prototype',
-            totalTestBurnSec: stats.totalBurnSec,
-            testRuns: stats.runs,
-            design,
-            analysis,
-            spec,
-          });
-        }
-        ui.updateAnalysis(analysis, canCertifyCurrent(), true, certifiedList.length);
+        const entry: CertifiedEngineEntry = created ?? {
+          id,
+          name: engineName,
+          revision: 1,
+          qualification: totalBurnSec >= 10 && analysis.designMargin >= 0 ? 'flight-certified' : 'prototype',
+          totalTestBurnSec: totalBurnSec,
+          testRuns: runs,
+          design: structuredClone(design),
+          analysis,
+          spec,
+        };
+        const idx = certifiedList.findIndex(e => e.id === entry.id);
+        if (idx >= 0) certifiedList[idx] = entry;
+        else certifiedList.push(entry);
+        ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length);
         ui.showBanner({
           tone: 'completed',
           title: `ENGINE CERTIFIED · ${engineName.toUpperCase()}`,
           detail: 'Registered in your Hangar / VAB engine catalog for immediate flight installation.',
           mastery: {},
-          burnSec: stats.totalBurnSec,
+          burnSec: totalBurnSec,
         });
       },
       onToggleMute() {
@@ -196,13 +204,10 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
   function finalizeBurn(outcome: 'completed' | 'aborted' | 'failed'): void {
     const state = runner.getState();
     const record = runner.buildStaticFireRecord();
-    const key = designFingerprint(design);
-    const prev = testedRuns.get(key) ?? { totalBurnSec: 0, runs: 0 };
-    const nextStats = {
-      totalBurnSec: prev.totalBurnSec + (outcome === 'failed' ? 0 : state.burnSec),
-      runs: prev.runs + 1,
-    };
-    testedRuns.set(key, nextStats);
+    const key = designKey(design);
+    if (outcome !== 'aborted' || state.burnSec > 0) {
+      runCounts.set(key, (runCounts.get(key) ?? 0) + 1);
+    }
 
     const feedback = options.onRecordBurn?.({
       engineName,
@@ -216,11 +221,19 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
       ...(state.anomalyCause ? { anomalyCause: state.anomalyCause } : {}),
     });
 
-    const mastery = feedback?.masteryEarned ?? computeMasteryPreview(record);
-    const qualifiedSec = feedback?.qualifiedSeconds ?? nextStats.totalBurnSec;
-    analysis = analyzeForStand(design, options.capabilities, qualifiedSec);
+    if (feedback?.capabilities) {
+      capabilities = feedback.capabilities;
+      ui.setCapabilities(capabilities);
+    }
+    const qualifiedSec = feedback?.qualifiedSeconds
+      ?? ((qualifiedMap.get(key) ?? 0) + (outcome === 'failed' ? 0 : state.burnSec));
+    qualifiedMap.set(key, qualifiedSec);
+
+    analysis = analyzeForStand(design, capabilities, qualifiedSec);
+    runner.updateCapabilities(analysis, capabilities);
     ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length);
 
+    const mastery = feedback?.masteryEarned ?? {};
     const title = outcome === 'completed'
       ? 'STATIC FIRE COMPLETE · QUALIFIED'
       : outcome === 'aborted'

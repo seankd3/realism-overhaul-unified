@@ -129,7 +129,7 @@ export function resolveFacilityRoute(
     case 'teststand':
       return { scene: 'teststand', site: 'desert', craft: 'xplane-0', time, autostart: false };
     case 'vab':
-      return { scene: 'vab', site: 'desert', craft: 'xplane-0', time, autostart: false, mode: 'hangar' };
+      return { scene: 'vab', site: 'desert', craft: 'xplane-0', time, autostart: false };
     case 'lab':
       return { scene: 'lab', site: 'desert', craft: 'xplane-0', time, autostart: false };
     case 'runway': {

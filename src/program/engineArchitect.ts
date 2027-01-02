@@ -37,7 +37,7 @@ export function analyzeJet(design: JetDesign, caps: ProgramCapabilities, qualifi
 
 // Only physical settings distinguish designs. Names, property order and omitted defaults
 // cannot reset or transfer qualification. Inlet Mach is a test condition.
-function designKey(d: EngineDesign): string {
+export function designKey(d: EngineDesign): string {
   if (d.kind === 'jet') {
     return JSON.stringify([d.cycle, d.airFlowKgS,
       ...(d.cycle === 'ramjet' ? [d.combustorTempK] : [d.pressureRatio, d.turbineInletTempK]),

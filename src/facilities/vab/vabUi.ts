@@ -51,6 +51,7 @@ export class VabUi {
   private readonly vabBtn: HTMLButtonElement;
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
+  private readonly launchBtn: HTMLButtonElement;
   private readonly saveToast: HTMLSpanElement;
   private readonly treeList: HTMLDivElement;
   private readonly statsGrid: HTMLDivElement;
@@ -115,13 +116,14 @@ export class VabUi {
       this.saveToast.textContent = 'Saved';
       setTimeout(() => { this.saveToast.textContent = ''; }, 1800);
     });
-    const launchBtn = mkBtn('LAUNCH', () => {
+    this.launchBtn = mkBtn('LAUNCH', () => {
+      if (this.editor.getFlightIssues().length > 0) return;
       this.callbacks.onLaunchCraft?.(this.editor.getBlueprint(), this.editor.getMode());
     }, 'km-vab-launch');
 
     top.append(
       mkBtn('← Space Center', () => this.callbacks.onNavigate?.('spacecenter')),
-      this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, launchBtn,
+      this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, this.launchBtn,
     );
 
     const left = el('aside', 'km-vab-left');
@@ -207,11 +209,17 @@ export class VabUi {
     const finishCard = el('section', 'km-vab-card');
     finishCard.append(el('h3', '', 'Stage-Wide Finish'));
     const swatches = el('div', 'km-vab-swatches');
+    const caps = this.editor.getCapabilities();
     for (const fin of STAGE_FINISHES) {
+      const unlocked = caps.materials.includes(fin.id);
       const b = mkBtn('', () => this.editor.applyStageFinish(fin.id as StageFinishId), 'km-vab-swatch');
-      b.title = `Apply ${MATERIALS[fin.id].name} to structural/tank parts (protects glass & nozzles)`;
+      b.disabled = !unlocked;
+      b.dataset.material = fin.id;
+      b.title = unlocked
+        ? `Apply ${MATERIALS[fin.id].name} to structural/tank parts (protects glass & nozzles)`
+        : `${MATERIALS[fin.id].name} — Locked (unlock in Engineering Lab)`;
       const chip = el('i'); chip.style.background = MATERIALS[fin.id].pbr.albedoHex;
-      b.append(chip, fin.label);
+      b.append(chip, unlocked ? fin.label : `${fin.label} 🔒`);
       swatches.append(b);
     }
     finishCard.append(swatches);
@@ -237,12 +245,15 @@ export class VabUi {
     const mode = this.editor.getMode();
     const selected = this.editor.getSelectedPart();
     const summary = this.editor.getSummary();
+    const flightIssues = this.editor.getFlightIssues();
 
     if (document.activeElement !== this.nameInput) this.nameInput.value = bp.name;
     this.hangarBtn.classList.toggle('is-active', mode === 'hangar');
     this.vabBtn.classList.toggle('is-active', mode === 'vab');
     this.undoBtn.disabled = !this.editor.canUndo();
     this.redoBtn.disabled = !this.editor.canRedo();
+    this.launchBtn.disabled = flightIssues.length > 0;
+    this.launchBtn.title = flightIssues.length > 0 ? flightIssues.join(' ') : 'Launch vehicle to pad or runway';
 
     this.treeList.replaceChildren(...bp.parts.map(part => {
       const row = el('div', 'km-vab-tree-row');
@@ -267,7 +278,8 @@ export class VabUi {
     this.statsGrid.replaceChildren(...stats.map(([k, v]) => {
       const box = el('div', 'km-vab-stat'); box.append(el('span', '', k), el('b', '', v)); return box;
     }));
-    this.mismatchWarn.textContent = summary.propellantMismatch ? 'Warning: Tank propellant does not match engine!' : '';
+    const warnings = [...flightIssues, ...(summary.propellantMismatch ? ['Warning: Tank propellant does not match engine!'] : [])];
+    this.mismatchWarn.textContent = warnings.join(' ');
 
     const wt = uiState.windTunnel;
     this.wtToggleBtn.dataset.on = uiState.showWindTunnel ? '1' : '0';
@@ -350,7 +362,7 @@ export class VabUi {
     }
 
     if (part.kind === 'tank' || part.kind === 'fuselage') {
-      const capMax = Math.max(part.propellantCapacityKg, maxTankPropellantKg(part.radiusM, part.lengthM, part.propellantType === 'none' ? 'kerolox' : part.propellantType));
+      const capMax = maxTankPropellantKg(part.radiusM, part.lengthM, part.propellantType === 'none' ? 'kerolox' : part.propellantType);
       addSlider(`Propellant (${part.propellantType})`, 0, capMax, 50, part.propellantCapacityKg, 'kg', propellantCapacityKg => {
         this.editor.updatePart(part.id, { propellantCapacityKg });
       });

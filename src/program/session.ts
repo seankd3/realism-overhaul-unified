@@ -5,11 +5,12 @@ import type {
   CertifiedEngineEntry, CustomCraftEntry, EngineQualification,
   FlightDebriefSummary, GameSessionSnapshot,
 } from '../contracts/session.ts';
+import type { FlightTelemetrySample } from '../contracts/sim.ts';
 import type { SiteId } from '../contracts/world.ts';
 import { SOUNDING_0, XPLANE_0 } from '../data/craft.ts';
 import { DISCIPLINES, TECH_TREE, type Discipline, type ProgramCapabilities } from '../data/tech.ts';
 import { EARTH_BODY, STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
-import { analyzeEngine, runStaticFire } from './engineArchitect.ts';
+import { analyzeEngine, designKey, runStaticFire } from './engineArchitect.ts';
 import {
   createInitialProgramState, investigateAnomaly, masteryPoints, recordDiscovery, recordFlight,
   recordStaticFire, research, resolveCapabilities, scientificDiscovery,
@@ -22,7 +23,7 @@ const LAB_COST = 50_000;
 const SCHEMA_VERSION = 1;
 
 export interface StarterEnginePreset { readonly id: string; readonly name: string; readonly design: EngineDesign; }
-export type TestStandOutcome = 'nominal' | 'aborted-hot' | 'anomaly';
+export type TestStandOutcome = 'completed' | 'aborted' | 'failed';
 export interface TestStandRunResult {
   readonly name: string; readonly outcome: TestStandOutcome; readonly burnSec: number;
   readonly anomaly: Anomaly | null; readonly analysis: EngineAnalysis;
@@ -32,14 +33,24 @@ export interface TestStandRunResult {
 export interface FlightDebriefInput {
   readonly craftName: string; readonly siteId: SiteId; readonly durationSec: number;
   readonly peakAltitudeM: number; readonly peakMach: number;
-  readonly peakDynamicPressurePa: number; readonly peakGLoad: number; readonly anomalyCause?: string;
+  readonly peakDynamicPressurePa: number; readonly peakGLoad: number;
+  readonly telemetrySamples?: readonly FlightTelemetrySample[]; readonly anomalyCause?: string;
 }
 export interface TechUnlockResult { readonly ok: boolean; readonly reason?: string; }
 
-const MILESTONES: readonly { readonly label: string; readonly prestige: number; readonly grantFunds: number; readonly check: (i: FlightDebriefInput) => boolean }[] = [
-  { label: 'Sound Barrier Mach 1', prestige: 15, grantFunds: 250_000, check: (i) => i.peakMach >= 1 && i.peakDynamicPressurePa >= 1000 },
-  { label: 'Mach 2', prestige: 25, grantFunds: 400_000, check: (i) => i.peakMach >= 2 && i.peakDynamicPressurePa >= 1000 },
-  { label: 'Karman Line 100 km', prestige: 50, grantFunds: 750_000, check: (i) => i.peakAltitudeM >= 100_000 },
+const isAirborneSample = (s: FlightTelemetrySample) =>
+  !s.onGround && !s.clampsAttached && s.phase !== 'pad-clamped' && s.phase !== 'runway' && s.phase !== 'landed';
+const hitAtmoMach = (samples: readonly FlightTelemetrySample[], mach: number) => samples.some(
+  (s) => isAirborneSample(s) && s.altitudeM < EARTH_BODY.atmosphereHeightM && s.dynamicPressurePa >= 1000 && s.mach >= mach,
+);
+
+const MILESTONES: readonly {
+  readonly label: string; readonly prestige: number; readonly grantFunds: number;
+  readonly check: (samples: readonly FlightTelemetrySample[]) => boolean;
+}[] = [
+  { label: 'Sound Barrier Mach 1', prestige: 15, grantFunds: 250_000, check: (s) => hitAtmoMach(s, 1) },
+  { label: 'Mach 2', prestige: 25, grantFunds: 400_000, check: (s) => hitAtmoMach(s, 2) },
+  { label: 'Karman Line 100 km', prestige: 50, grantFunds: 750_000, check: (s) => s.some((x) => isAirborneSample(x) && x.altitudeM >= 100_000) },
 ];
 
 const JET_ENVELOPE: Readonly<Record<JetCycle, readonly [maxMach: number, serviceCeilingM: number]>> = {
@@ -173,9 +184,9 @@ export class GameSession {
   private advanceDays(days: number): void {
     this.programState = { ...this.programState, epochSec: this.programState.epochSec + days * DAY_SEC };
   }
-
   getProgramState(): ProgramState { return this.programState; }
   getCapabilities(): ProgramCapabilities { return resolveCapabilities(this.programState); }
+  getQualifiedSeconds(design: EngineDesign): number { return this.programState.qualifiedSeconds[designKey(design)] ?? 0; }
 
   getSnapshot(): GameSessionSnapshot {
     const unlockedTechIds = DISCIPLINES.flatMap((d) =>
@@ -190,31 +201,36 @@ export class GameSession {
     };
   }
 
-  recordTestStandRun(name: string, design: EngineDesign, burnSec: number, outcome: TestStandOutcome, anomalyCause?: string): TestStandRunResult {
+  recordTestStandRun(
+    name: string, design: EngineDesign, burnSec: number, outcome: TestStandOutcome,
+    anomalyCause?: string, failureKind?: NonNullable<StaticFireRecord['failure']>,
+  ): TestStandRunResult {
     if (!Number.isFinite(burnSec) || burnSec < 0) throw new RangeError('Invalid static-fire burn duration');
-    if (outcome === 'nominal' && burnSec <= 0) throw new RangeError('Nominal static-fire requires positive burn duration');
+    if (outcome === 'completed' && burnSec <= 0) throw new RangeError('Completed static-fire requires positive burn duration');
     const before = this.programState;
     const pre = assertRunnable(before, design);
     let next = before;
     let recordedBurnSec = burnSec;
     let anomaly: Anomaly | null = null;
-    if (outcome === 'nominal') {
+    if (outcome === 'completed' || (outcome === 'aborted' && burnSec > 0)) {
       next = runStaticFire(before, design, { durationSec: burnSec, startupRoll: 0, burnRoll: 0 }).state;
+    } else if (outcome === 'aborted') {
+      recordedBurnSec = 0;
     } else {
       const fallback: NonNullable<StaticFireRecord['failure']> = burnSec <= 0 ? 'ignition'
         : pre.kind === 'jet' ? (design.kind === 'jet' && design.cycle === 'ramjet' ? 'pressure-loss' : 'turbine')
         : pre.thermalMargin < pre.pressureMargin ? 'burn-through' : 'pressure-loss';
-      const raw = classifyAnomaly(anomalyCause, fallback, design.kind === 'jet');
+      const raw = failureKind ?? classifyAnomaly(anomalyCause, fallback, design.kind === 'jet');
       const failure: NonNullable<StaticFireRecord['failure']> = raw === 'guidance' || raw === 'recovery' ? fallback : raw;
       anomaly = failure;
       recordedBurnSec = failure === 'ignition' ? 0 : Math.max(0.1, burnSec);
       const operatingPoint: StaticFireRecord['operatingPoint'] = pre.kind === 'rocket'
         ? { kind: 'rocket', chamberPressureBar: pre.chamberPressureBar }
         : { kind: 'jet', turbineInletTempK: pre.turbineInletTempK };
-      next = investigateAnomaly(recordStaticFire(before, { durationSec: recordedBurnSec, operatingPoint, failure }), failure);
+      next = recordStaticFire(before, { durationSec: recordedBurnSec, operatingPoint, failure });
     }
     this.programState = next;
-    this.advanceDays(1);
+    if (outcome !== 'aborted' || recordedBurnSec > 0) this.advanceDays(1);
     const analysis = analyzeEngine(this.programState, design);
     return {
       name: name.trim() || 'Test Article', outcome, burnSec: recordedBurnSec, anomaly, analysis,
@@ -276,38 +292,26 @@ export class GameSession {
     const before = this.programState;
     let next = before;
     const anomaly = input.anomalyCause?.trim() ? classifyAnomaly(input.anomalyCause, 'recovery') : undefined;
-    const base = {
-      onGround: false, clampsAttached: false, verticalSpeedMS: 0, stagnationHeatFluxWM2: 0,
-      perigeeAltM: -EARTH_BODY.radiusM, maxAltitudeM: Math.max(0, input.peakAltitudeM),
-    };
-    if (input.peakAltitudeM > 0 && input.peakDynamicPressurePa >= 1000 && input.peakMach >= 1) {
-      next = recordFlight(next, { ...base, altitudeM: Math.min(input.peakAltitudeM, EARTH_BODY.atmosphereHeightM - 1000),
-        dynamicPressurePa: input.peakDynamicPressurePa, mach: input.peakMach, phase: 'flight' });
+    const samples = input.telemetrySamples ?? [];
+    let attached = false;
+    for (const s of samples) {
+      const fail = anomaly && !attached && isAirborneSample(s) ? anomaly : undefined;
+      if (fail) attached = true;
+      next = recordFlight(next, s, fail);
     }
-    if (input.peakAltitudeM > 0 || anomaly) {
-      next = recordFlight(next, { ...base, altitudeM: Math.max(0, input.peakAltitudeM),
-        dynamicPressurePa: input.peakAltitudeM >= EARTH_BODY.atmosphereHeightM ? 0 : input.peakDynamicPressurePa,
-        mach: input.peakMach, phase: input.peakAltitudeM >= 100_000 ? 'suborbital' : 'flight' }, anomaly);
-      if (anomaly) next = investigateAnomaly(next, anomaly);
-    }
-    if (input.peakAltitudeM >= 15_000 || (input.peakMach >= 1 && input.peakDynamicPressurePa >= 1000)) {
-      next = recordDiscovery(next, 'earth', 'atmosphere');
-    }
-    if (input.peakAltitudeM >= 100_000) next = recordDiscovery(next, 'earth', 'radiation');
+    if (samples.some((s) => isAirborneSample(s) && s.altitudeM >= 15_000) || hitAtmoMach(samples, 1)) next = recordDiscovery(next, 'earth', 'atmosphere');
+    if (samples.some((s) => isAirborneSample(s) && s.altitudeM >= 100_000)) next = recordDiscovery(next, 'earth', 'radiation');
 
     const milestonesHit: string[] = [];
-    let milestonePrestige = 0;
-    let milestoneGrant = 0;
+    let prestige = 0, grant = 0;
     for (const m of MILESTONES) {
-      if (m.check(input) && !this.achievedMilestones.has(m.label)) {
-        this.achievedMilestones.add(m.label);
-        milestonesHit.push(m.label);
-        milestonePrestige += m.prestige;
-        milestoneGrant += m.grantFunds;
+      if (m.check(samples) && !this.achievedMilestones.has(m.label)) {
+        this.achievedMilestones.add(m.label); milestonesHit.push(m.label);
+        prestige += m.prestige; grant += m.grantFunds;
       }
     }
-    if (milestonePrestige > 0) next = { ...next, sciencePoints: next.sciencePoints + milestonePrestige };
-    const fundsDelta = Math.round(milestoneGrant * scientificDiscovery(next, 'earth').budgetMultiplier);
+    if (prestige > 0) next = { ...next, sciencePoints: next.sciencePoints + prestige };
+    const fundsDelta = Math.round(grant * scientificDiscovery(next, 'earth').budgetMultiplier);
     this.programState = { ...next, funds: next.funds + fundsDelta };
     this.advanceDays(Math.max(2, Math.ceil(Math.max(0, input.durationSec) / DAY_SEC)));
     this.flightCount += 1;
@@ -330,11 +334,8 @@ export class GameSession {
       state.funds < LAB_COST ? `Insufficient funds ($${LAB_COST.toLocaleString()} required)` : fallback;
     if (tierIndex === undefined) {
       const next = research(this.programState, discipline);
-      if (next === this.programState) {
-        return { ok: false, reason: failReason(this.programState, 'Need more hardware test or flight telemetry before further lab analysis') };
-      }
-      this.programState = next;
-      this.advanceDays(3);
+      if (next === this.programState) return { ok: false, reason: failReason(this.programState, 'Need more hardware test or flight telemetry before further lab analysis') };
+      this.programState = next; this.advanceDays(3);
       return { ok: true };
     }
     const unlockedCount = this.programState.masteryLevels[discipline] - 1;
@@ -349,8 +350,7 @@ export class GameSession {
       candidate = stepped;
     }
     if (candidate.masteryLevels[discipline] > tierIndex + 1) {
-      this.programState = candidate;
-      this.advanceDays(5);
+      this.programState = candidate; this.advanceDays(5);
       return { ok: true };
     }
     return { ok: false, reason: failReason(candidate, `Need more hardware test or flight telemetry to reach ${node.mastery} ${discipline} mastery`) };

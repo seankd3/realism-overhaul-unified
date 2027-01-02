@@ -4,7 +4,6 @@ import type { SimSnapshot } from '../../src/contracts/sim.ts';
 import { DISCIPLINES, TECH_TREE } from '../../src/data/tech.ts';
 import { FlightRecordTracker, KARMAN_LINE_M } from '../../src/experience/debrief.ts';
 import {
-  applyLabResearch,
   buildLabViewModel,
   LAB_RESEARCH_COST_FUNDS,
 } from '../../src/facilities/lab/labModel.ts';
@@ -12,8 +11,10 @@ import {
   createInitialProgramState,
   investigateAnomaly,
   recordFlight,
+  research,
   runStaticFire,
 } from '../../src/program/index.ts';
+import { GameSession } from '../../src/program/session.ts';
 import { SimWorld } from '../../src/sim/index.ts';
 
 const EARLY_ROCKET = {
@@ -126,7 +127,8 @@ describe('Engineering & Materials Lab view-model', () => {
     expect(before.capabilities.unlockedCooling.map(c => c.id)).toContain('regenerative');
     expect(before.capabilities.unlockedAlloys.map(a => a.id)).not.toContain('nozzle-alloy');
 
-    const unlockedState = applyLabResearch(state, 'materials', 'materials:1');
+    let unlockedState = state;
+    for (let i = 0; i < 3; i++) unlockedState = research(unlockedState, 'materials');
     const after = buildLabViewModel(unlockedState);
     const materialsAfter = after.disciplines.find(d => d.id === 'materials')!;
 
@@ -148,6 +150,20 @@ describe('Engineering & Materials Lab view-model', () => {
     const cleared = buildLabViewModel(investigateAnomaly(scrub.state, 'ignition'));
     expect(cleared.pendingAnomalies).toHaveLength(0);
     expect(cleared.disciplines.find(d => d.id === 'propulsion')!.masteryPoints).toBe(2);
+  });
+
+  it('surfaces real Test Stand failures from GameSession as Pending Anomaly Investigations until analyzed (B3)', () => {
+    const session = new GameSession();
+    session.recordTestStandRun('K-1 Overpress', EARLY_ROCKET, 12, 'failed', 'throat burn-through', 'burn-through');
+    const vmBefore = buildLabViewModel(session.getProgramState());
+    expect(vmBefore.pendingAnomalies.map(a => a.id)).toContain('burn-through');
+
+    expect(session.investigatePendingAnomaly('burn-through')).toBe(true);
+    const vmAfter = buildLabViewModel(session.getProgramState());
+    expect(vmAfter.pendingAnomalies).toEqual([]);
+    expect(vmAfter.disciplines.find(d => d.id === 'materials')!.masteryPoints).toBeGreaterThan(
+      vmBefore.disciplines.find(d => d.id === 'materials')!.masteryPoints,
+    );
   });
 });
 
@@ -235,6 +251,7 @@ describe('FlightRecordTracker', () => {
       durationSec: 0,
       anomalyCause: null,
       milestonesHit: [],
+      regimeSamples: [],
     });
   });
 });

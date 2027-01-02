@@ -14,12 +14,14 @@ import { CRAFT_BLUEPRINTS, SOUNDING_0, summarizeBlueprintMass, XPLANE_0 } from '
 import { BASE_CAPABILITIES, type ProgramCapabilities } from '../../data/tech.ts';
 import { STANDARD_GRAVITY_MS2 } from '../../data/worlds.ts';
 import {
+  applyCapabilitiesToBlueprint,
   BODY_KINDS,
   clamp,
   cloneBlueprint,
   computeStructuralDryMassKg,
   createSnappedPresetParts,
   findMirroredWing,
+  getBlueprintFlightIssues,
   isProtectedFromFinish,
   maxTankPropellantKg,
   recomputeReferenceArea,
@@ -31,6 +33,7 @@ import {
 
 export {
   computeStructuralDryMassKg,
+  getBlueprintFlightIssues,
   maxTankPropellantKg,
   STAGE_FINISHES,
   type StageFinishId,
@@ -86,7 +89,7 @@ export class VabEditor {
     this.capabilities = options.capabilities ?? BASE_CAPABILITIES;
     const baseCraft = options.initialCraft ?? (options.mode === 'vab' ? SOUNDING_0 : XPLANE_0);
     const mode: VabMode = options.mode ?? (baseCraft.initialOrientation === 'vertical-pad' ? 'vab' : 'hangar');
-    const bp = cloneBlueprint(baseCraft);
+    const bp = applyCapabilitiesToBlueprint(cloneBlueprint(baseCraft), this.capabilities);
     this.state = {
       mode,
       blueprint: {
@@ -170,7 +173,10 @@ export class VabEditor {
   }
 
   loadTemplate(source: CraftId | VesselBlueprint, mode?: VabMode): void {
-    const bp = cloneBlueprint(typeof source === 'string' ? CRAFT_BLUEPRINTS[source] : source);
+    const bp = applyCapabilitiesToBlueprint(
+      cloneBlueprint(typeof source === 'string' ? CRAFT_BLUEPRINTS[source] : source),
+      this.capabilities,
+    );
     const nextMode: VabMode = mode ?? (bp.initialOrientation === 'vertical-pad' ? 'vab' : 'hangar');
     this.commit({
       mode: nextMode,
@@ -232,17 +238,19 @@ export class VabEditor {
         ? clamp(patch.lengthM, 0.4, 24)
         : (patch.aeroSurface?.rootChordM !== undefined && aeroSurface ? aeroSurface.rootChordM : part.lengthM);
       const radiusM = patch.radiusM !== undefined ? clamp(patch.radiusM, 0.15, maxR) : part.radiusM;
-      const materialId = patch.materialId ?? part.materialId;
+      const materialId = patch.materialId && this.capabilities.materials.includes(patch.materialId)
+        ? patch.materialId
+        : part.materialId;
       const offsetBodyM: Vec3Tuple = patch.offsetBodyM
         ? [isMirror ? -patch.offsetBodyM[0] : patch.offsetBodyM[0], patch.offsetBodyM[1], patch.offsetBodyM[2]]
         : part.offsetBodyM;
       const propellantType = patch.propellantType ?? part.propellantType;
       const propCapMax = maxTankPropellantKg(radiusM, lengthM, propellantType);
-      const propellantCapacityKg = patch.propellantCapacityKg !== undefined
-        ? clamp(Math.round(patch.propellantCapacityKg), 0, Math.max(propCapMax, part.propellantCapacityKg))
-        : part.propellantCapacityKg;
-      const changedStruct = patch.lengthM !== undefined || patch.radiusM !== undefined
-        || patch.materialId !== undefined || patch.aeroSurface !== undefined;
+      const isFuelPart = part.kind === 'tank' || part.kind === 'fuselage';
+      const rawCap = patch.propellantCapacityKg !== undefined ? Math.round(patch.propellantCapacityKg) : part.propellantCapacityKg;
+      const propellantCapacityKg = isFuelPart ? clamp(rawCap, 0, propCapMax) : part.propellantCapacityKg;
+      const changedStruct = lengthM !== part.lengthM || radiusM !== part.radiusM
+        || materialId !== part.materialId || patch.aeroSurface !== undefined;
       const dryMassKg = changedStruct && part.kind !== 'engine' && part.kind !== 'cockpit' && part.kind !== 'gear'
         ? computeStructuralDryMassKg({ kind: part.kind, lengthM, radiusM, materialId, aeroSurface }, this.capabilities)
         : part.dryMassKg;
@@ -328,6 +336,7 @@ export class VabEditor {
   }
 
   applyStageFinish(finish: StageFinishId): boolean {
+    if (!this.capabilities.materials.includes(finish)) return false;
     const bp = this.state.blueprint;
     let changed = false;
     const parts = bp.parts.map(p => {
@@ -339,6 +348,10 @@ export class VabEditor {
     if (!changed) return false;
     this.commit({ ...this.state, blueprint: { ...bp, parts } });
     return true;
+  }
+
+  getFlightIssues(): readonly string[] {
+    return getBlueprintFlightIssues(this.state.blueprint);
   }
 
   getSummary(): VehicleSummary {

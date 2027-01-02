@@ -1,5 +1,5 @@
 import type { IProgramState } from '../contracts/program.ts';
-import type { SimSnapshot } from '../contracts/sim.ts';
+import type { FlightTelemetrySample } from '../contracts/sim.ts';
 import type { BodyId } from '../contracts/world.ts';
 import { MATERIALS } from '../data/materials.ts';
 import {
@@ -125,11 +125,8 @@ function record(state: ProgramState, events: readonly Evidence[], failure?: Anom
   });
 }
 
-type Telemetry = Pick<SimSnapshot, 'onGround' | 'clampsAttached' | 'mach' | 'dynamicPressurePa'
-  | 'altitudeM' | 'maxAltitudeM' | 'verticalSpeedMS' | 'stagnationHeatFluxWM2' | 'phase' | 'perigeeAltM'>;
-
 /** Consume live snapshots. Vacuum velocity alone cannot qualify atmospheric flight. */
-export function recordFlight(state: ProgramState, sample: Telemetry, failure?: Anomaly): ProgramState {
+export function recordFlight(state: ProgramState, sample: FlightTelemetrySample, failure?: Anomaly): ProgramState {
   if (sample.onGround || sample.clampsAttached || sample.phase === 'pad-clamped'
     || sample.phase === 'runway' || sample.phase === 'landed') return state;
   const regimes: FlightRegime[] = [];

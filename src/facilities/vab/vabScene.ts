@@ -1,7 +1,9 @@
 import * as THREE from 'three/webgpu';
 import type { VesselBlueprint } from '../../contracts/hardware.ts';
 import type { VabMode } from '../../contracts/scenes.ts';
+import { MATERIAL_IDS } from '../../data/materials.ts';
 import { batchRigid, block, group } from '../../hardware/geometry.ts';
+import { getMaterial } from '../../hardware/materials.ts';
 import { buildVesselMesh, type VesselMesh } from '../../hardware/vesselBuilder.ts';
 import type { WindTunnelResult } from './windTunnel.ts';
 
@@ -24,6 +26,17 @@ function makeTexture(w: number, h: number, pixel: (x: number, y: number) => [num
 
 function disposeObjectGeometries(root: THREE.Object3D): void {
   root.traverse(obj => { if (obj instanceof THREE.Mesh) obj.geometry.dispose(); });
+}
+
+function disposeVesselResources(root: THREE.Object3D): void {
+  const shared = new Set<THREE.Material>(MATERIAL_IDS.map(id => getMaterial(id)));
+  const mats = new Set<THREE.Material>();
+  root.traverse(obj => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.geometry.dispose();
+    for (const m of [obj.material].flat()) if (m && !shared.has(m)) mats.add(m);
+  });
+  for (const m of mats) m.dispose();
 }
 
 export interface VabSceneOptions {
@@ -226,7 +239,7 @@ export class VabScene {
 
   setCraft(blueprint: VesselBlueprint, mode: VabMode, selectedPartId: string | null): void {
     if (mode !== this.mode) { this.buildBay(mode); this.recenter(mode); }
-    if (this.vessel) { disposeObjectGeometries(this.vessel); this.craftMount.remove(this.vessel); }
+    if (this.vessel) { disposeVesselResources(this.vessel); this.craftMount.remove(this.vessel); }
     const vessel = buildVesselMesh(blueprint);
     for (const part of blueprint.parts) {
       const node = vessel.getObjectByName(part.id);
@@ -366,7 +379,7 @@ export class VabScene {
   dispose(): void {
     this.events.abort();
     this.opts.canvas.style.touchAction = this.prevTouchAction;
-    if (this.vessel) disposeObjectGeometries(this.vessel);
+    if (this.vessel) disposeVesselResources(this.vessel);
     disposeObjectGeometries(this.bayGroup);
     for (const g of this.ownedGeometries) g.dispose();
     for (const m of this.ownedMaterials) m.dispose();

@@ -13,7 +13,6 @@ import {
 } from '../../data/tech.ts';
 import {
   masteryPoints,
-  research,
   resolveCapabilities,
   type Anomaly,
   type ProgramState,
@@ -365,20 +364,4 @@ export function buildLabViewModel(
     pendingAnomalies: state.pendingAnomalies.map(id => ({ id, ...ANOMALY_INFO[id] })),
     totalUnlockedNodes, totalNodes,
   };
-}
-
-/** Apply authoritative Lab Research credits in `progression.ts` to unlock an available node or advance +1 Mastery. */
-export function applyLabResearch(state: ProgramState, discipline: Discipline, nodeId?: string): ProgramState {
-  const vm = buildLabViewModel(state);
-  const disc = vm.disciplines.find(d => d.id === discipline);
-  if (!disc) return state;
-  const target = nodeId ? disc.nodes.find(n => n.id === nodeId) : disc.nodes.find(n => n.status === 'available');
-  const steps = target && target.status === 'available' && target.masteryMissing > 0 ? target.masteryMissing : 1;
-  let next = state;
-  for (let i = 0; i < steps; i++) {
-    const updated = research(next, discipline);
-    if (updated === next) break;
-    next = updated;
-  }
-  return next;
 }

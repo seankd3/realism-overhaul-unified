@@ -14,7 +14,7 @@ import { createSpaceCenterWorkspace } from '../facilities/spacecenter/index.ts';
 import { createTestStandWorkspace } from '../facilities/teststand/index.ts';
 import { createVabWorkspace } from '../facilities/vab/index.ts';
 import { buildGalleryStage, buildVesselMesh } from '../hardware/index.ts';
-import type { GameSession, TestStandOutcome } from '../program/session.ts';
+import type { GameSession } from '../program/session.ts';
 import { createWorldScene } from '../world/index.ts';
 import { createFlight } from './flight.ts';
 import {
@@ -80,7 +80,7 @@ async function mountFlightOrGallery(ctx: SceneMountContext): Promise<MountedScen
       onOpenVab: () => navigate(routeForScene('vab', route, getSession())),
       onOpenSpaceCenter: () => navigate(routeForScene('spacecenter', route, getSession())),
       onFlyAgain: () => navigate({ ...route, autostart: false }),
-      onDismiss: () => {},
+      onDismiss: () => { recordedDebrief = null; },
     },
   }) : null;
 
@@ -97,6 +97,7 @@ async function mountFlightOrGallery(ctx: SceneMountContext): Promise<MountedScen
         peakMach: rec.peakMach,
         peakDynamicPressurePa: rec.peakDynamicPressurePa,
         peakGLoad: rec.peakGLoad,
+        telemetrySamples: rec.regimeSamples,
         ...(rec.anomalyCause ? { anomalyCause: rec.anomalyCause } : {}),
       });
       saveSession(activeSession);
@@ -188,6 +189,7 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         root,
         canvas,
         time: route.time,
+        backend: ctx.backend,
         snapshot: getSession().getSnapshot(),
         onNavigate: navigate,
         onReset: () => {
@@ -213,24 +215,26 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         root,
         canvas,
         time: route.time,
+        backend: ctx.backend,
         capabilities: session.getCapabilities(),
         certifiedEngines: session.getSnapshot().certifiedEngines,
+        qualifiedSeconds: session.getProgramState().qualifiedSeconds,
         onRecordBurn(event) {
           const active = getSession();
-          const outcome: TestStandOutcome = event.outcome === 'failed'
-            ? 'anomaly'
-            : event.outcome === 'aborted' && (event.burnSec <= 0 || event.anomalyCause?.includes('emergency cutoff'))
-              ? 'aborted-hot'
-              : 'nominal';
           const result = active.recordTestStandRun(
             event.engineName,
             event.design,
-            outcome === 'nominal' ? Math.max(0.1, event.burnSec) : event.burnSec,
-            outcome,
+            event.burnSec,
+            event.outcome,
             event.anomalyCause,
+            event.record.failure,
           );
           saveSession(active);
-          return { masteryEarned: result.masteryEarned };
+          return {
+            masteryEarned: result.masteryEarned,
+            qualifiedSeconds: active.getQualifiedSeconds(event.design),
+            capabilities: active.getCapabilities(),
+          };
         },
         onCertifyEngine(entry) {
           const active = getSession();

@@ -1,5 +1,4 @@
 export {
-  applyLabResearch,
   buildCapabilitiesSummary,
   buildLabViewModel,
   DISCIPLINE_META,

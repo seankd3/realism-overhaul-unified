@@ -27,7 +27,7 @@ export interface LabWorkspaceHandle {
 const NAV_DESTINATIONS: readonly { readonly label: string; readonly route: SceneRoute }[] = [
   { label: 'Space Center', route: { scene: 'spacecenter', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false } },
   { label: 'Test Stand', route: { scene: 'teststand', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false } },
-  { label: 'Hangar / VAB', route: { scene: 'vab', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false, mode: 'hangar' } },
+  { label: 'Hangar / VAB', route: { scene: 'vab', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false } },
   { label: 'Launchpad / Flight', route: { scene: 'flight', site: 'cape', craft: 'sounding-0', time: 'day', autostart: false } },
 ];
 

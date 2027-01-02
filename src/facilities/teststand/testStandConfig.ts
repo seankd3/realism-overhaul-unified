@@ -2,8 +2,6 @@ import type {
   Cooling, EngineAnalysis, EngineDesign, JetCycle, JetDesign,
   LiquidPropellantId, RocketCycle, RocketDesign,
 } from '../../contracts/engine.ts';
-import type { EngineSpec } from '../../contracts/hardware.ts';
-import type { TechDisciplineId } from '../../contracts/program.ts';
 import { MATERIALS } from '../../data/materials.ts';
 import { PROPELLANTS } from '../../data/propellants.ts';
 import {
@@ -11,10 +9,6 @@ import {
 } from '../../data/tech.ts';
 import { STANDARD_GRAVITY_MS2 } from '../../data/worlds.ts';
 import { analyzeJet, analyzeRocket } from '../../program/engineArchitect.ts';
-import {
-  createInitialProgramState, masteryPoints, recordStaticFire,
-  type StaticFireRecord,
-} from '../../program/progression.ts';
 
 export const DEFAULT_ROCKET_DESIGN = {
   kind: 'rocket',
@@ -99,7 +93,7 @@ function findGrantRequirement(
       const list = node.grants[field] as readonly string[] | undefined;
       if (list?.includes(id)) {
         const flight = node.flight ? ` + ${node.flight.toUpperCase()}` : '';
-        return `${DISCIPLINE_LABEL[discipline]} T${i + 2} (${node.mastery} pts${flight})`;
+        return `${DISCIPLINE_LABEL[discipline]} T${i + 1} (${node.mastery} pts${flight})`;
       }
     }
   }
@@ -141,69 +135,6 @@ export function analyzeForStand(
 export function jetIspS(analysis: Extract<EngineAnalysis, { kind: 'jet' }>): number {
   if (!analysis.operable || !analysis.tsfcKgPerKNHour || analysis.tsfcKgPerKNHour <= 0) return 0;
   return 3_600_000 / (analysis.tsfcKgPerKNHour * STANDARD_GRAVITY_MS2);
-}
-
-export function designToEngineSpec(
-  name: string,
-  design: EngineDesign,
-  analysis: EngineAnalysis,
-): EngineSpec {
-  const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'custom-engine';
-  if (design.kind === 'rocket' && analysis.kind === 'rocket') {
-    return {
-      id: `ts-${slug}`,
-      name: name.trim() || 'Custom Rocket Engine',
-      kind: 'rocket',
-      dryMassKg: analysis.dryMassKg,
-      maxThrustVacN: Math.max(100, analysis.maxThrustVacN),
-      maxThrustSLN: Math.max(100, analysis.maxThrustSLN),
-      ispVacS: Math.max(50, analysis.ispVacS),
-      ispSLS: Math.max(50, analysis.ispSLS),
-      exitAreaM2: Math.max(0.002, analysis.exitAreaM2),
-      chamberPressurePa: analysis.chamberPressurePa,
-      minThrottle: analysis.minThrottle,
-    };
-  }
-  const jet = analysis as Extract<EngineAnalysis, { kind: 'jet' }>;
-  const jetDesign = design as JetDesign;
-  const isp = Math.max(400, jetIspS(jet));
-  const inletRadiusM = Math.sqrt(jetDesign.airFlowKgS / (Math.PI * 180));
-  const exitRadiusM = 0.66 * inletRadiusM;
-  const thrustN = Math.max(500, jet.thrustN);
-  return {
-    id: `ts-${slug}`,
-    name: name.trim() || 'Custom Jet Engine',
-    kind: 'jet',
-    dryMassKg: jet.dryMassKg,
-    maxThrustVacN: thrustN,
-    maxThrustSLN: thrustN,
-    ispVacS: isp,
-    ispSLS: isp,
-    exitAreaM2: Math.PI * exitRadiusM * exitRadiusM,
-    chamberPressurePa: 101_325 * (jetDesign.cycle === 'ramjet' ? 4 : jetDesign.pressureRatio),
-    minThrottle: 0.08,
-    ...(jetDesign.cycle === 'afterburner' ? { afterburnerMultiplier: 1.45 } : {}),
-    maxMach: jetDesign.cycle === 'ramjet' ? 4.2 : jetDesign.cycle === 'afterburner' ? 2.4 : 1.4,
-    serviceCeilingM: jetDesign.cycle === 'ramjet' ? 32_000 : 21_000,
-  };
-}
-
-export function computeMasteryPreview(
-  record: StaticFireRecord,
-): Readonly<Partial<Record<TechDisciplineId, number>>> {
-  const base = createInitialProgramState();
-  const safeRecord: StaticFireRecord = record.durationSec === 0 && record.failure !== 'ignition'
-    ? { ...record, durationSec: 0.01 }
-    : record;
-  const next = recordStaticFire(base, safeRecord);
-  const prop = masteryPoints(next, 'propulsion') - masteryPoints(base, 'propulsion');
-  const mat = masteryPoints(next, 'materials') - masteryPoints(base, 'materials');
-  const struct = masteryPoints(next, 'structures') - masteryPoints(base, 'structures');
-  const out: Partial<Record<TechDisciplineId, number>> = {};
-  if (prop > 0) out.propulsion = prop;
-  if (mat > 0) out.materials = mat;
-  if (struct > 0) out.structures = struct;
-  return out;
 }
 
 export function tempLimitForDesign(design: EngineDesign, analysis: EngineAnalysis): number {

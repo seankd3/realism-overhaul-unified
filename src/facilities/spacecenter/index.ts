@@ -31,6 +31,7 @@ export interface SpaceCenterWorkspaceOptions {
   readonly root: HTMLElement;
   readonly canvas: HTMLCanvasElement;
   readonly time: TimeOfDay;
+  readonly backend?: 'webgpu' | 'webgl';
   readonly snapshot: GameSessionSnapshot;
   readonly onNavigate: (route: SceneRoute) => void;
   readonly onReset: () => void;
@@ -57,6 +58,7 @@ export function createSpaceCenterWorkspace(
     scene: options.scene,
     camera: options.camera,
     time: options.time,
+    backend: options.backend,
     canvas: options.canvas,
     onSelectFacility: navigateFacility,
   });

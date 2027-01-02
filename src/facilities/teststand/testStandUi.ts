@@ -18,6 +18,7 @@ export interface TestStandBannerData {
 
 export interface TestStandUiCallbacks {
   readonly onDesignChange: (design: EngineDesign, name: string) => void;
+  readonly onNameChange: (name: string) => void;
   readonly onIgnite: () => void;
   readonly onAbort: () => void;
   readonly onThrottle: (throttle01: number) => void;
@@ -39,6 +40,10 @@ const STATE_LABELS: Readonly<Record<TestStandRunnerSnapshot['state'], string>> =
   idle: 'STANDBY', igniting: 'IGNITION RAMP', firing: 'FIRING',
   aborted: 'ABORTED · SAFE', completed: 'BURN COMPLETE', failed: 'ANOMALY',
 };
+
+function escapeHtml(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
 
 export class TestStandUi {
   readonly root: HTMLElement;
@@ -72,7 +77,7 @@ export class TestStandUi {
   constructor(
     container: HTMLElement,
     time: TimeOfDay,
-    private readonly capabilities: ProgramCapabilities,
+    private capabilities: ProgramCapabilities,
     initialDesign: EngineDesign,
     initialName: string,
     certifiedCount: number,
@@ -103,7 +108,7 @@ export class TestStandUi {
       </header>
       <aside class="ts-panel ts-deck">
         <div class="ts-deck-title"><span>Engine Architect</span><span data-kind-tag>ROCKET</span></div>
-        <input class="ts-name-input" type="text" maxlength="36" aria-label="Engine Name" value="${initialName.replace(/"/g, '&quot;')}">
+        <input class="ts-name-input" type="text" maxlength="36" aria-label="Engine Name" value="${escapeHtml(initialName)}">
         <div class="ts-seg">
           <button type="button" data-kind="rocket">ROCKET</button>
           <button type="button" data-kind="jet">JET</button>
@@ -176,7 +181,7 @@ export class TestStandUi {
     });
     this.nameInput.addEventListener('input', () => {
       this.engineName = this.nameInput.value.trim() || 'Test Engine';
-      this.cb.onDesignChange(this.design, this.engineName);
+      this.cb.onNameChange(this.engineName);
     });
     this.rocketBtn.addEventListener('click', () => this.switchKind('rocket'));
     this.jetBtn.addEventListener('click', () => this.switchKind('jet'));
@@ -226,6 +231,11 @@ export class TestStandUi {
     else renderJetFields(this.deckBody, this.design, ctx);
   }
 
+  setCapabilities(capabilities: ProgramCapabilities): void {
+    this.capabilities = capabilities;
+    this.rebuildDeckControls();
+  }
+
   updateAnalysis(analysis: EngineAnalysis, canCertify: boolean, alreadyCertified: boolean, certifiedCount: number): void {
     this.canCertify = canCertify;
     this.alreadyCertified = alreadyCertified;
@@ -266,10 +276,10 @@ export class TestStandUi {
     badges.push(`${data.burnSec.toFixed(1)}s telemetry`);
     this.bannerEl.innerHTML = `
       <div>
-        <div class="ts-banner-title">${data.title}</div>
-        <div class="ts-banner-cause">${data.detail}</div>
+        <div class="ts-banner-title">${escapeHtml(data.title)}</div>
+        <div class="ts-banner-cause">${escapeHtml(data.detail)}</div>
       </div>
-      <div class="ts-badges">${badges.map(b => `<span class="ts-badge">${b}</span>`).join('')}</div>`;
+      <div class="ts-badges">${badges.map(b => `<span class="ts-badge">${escapeHtml(b)}</span>`).join('')}</div>`;
   }
 
   private syncCertifyButton(): void {

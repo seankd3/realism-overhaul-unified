@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineDesign, JetDesign, RocketDesign } from '../../src/contracts/engine.ts';
 import type { CustomCraftEntry } from '../../src/contracts/session.ts';
+import type { FlightTelemetrySample } from '../../src/contracts/sim.ts';
 import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
 import { resolveAppRoute, resolveFlightBlueprint, saveVabCraft } from '../../src/app/sessionHost.ts';
+import { FlightRecordTracker } from '../../src/experience/debrief.ts';
 import { VabEditor } from '../../src/facilities/vab/vabEditor.ts';
 import { ProceduralEngineMesh } from '../../src/hardware/engineMesh.ts';
 import { buildVesselMesh } from '../../src/hardware/vesselBuilder.ts';
@@ -28,6 +30,22 @@ const CUSTOM_KEROLOX: RocketDesign = {
   gimbalDeg: 6,
   minThrottle: 0.6,
 };
+
+function makeAirborneSample(overrides: Partial<FlightTelemetrySample> = {}): FlightTelemetrySample {
+  return {
+    onGround: false,
+    clampsAttached: false,
+    mach: 0.8,
+    dynamicPressurePa: 12_000,
+    altitudeM: 5_000,
+    maxAltitudeM: 5_000,
+    verticalSpeedMS: 40,
+    stagnationHeatFluxWM2: 500,
+    phase: 'flight',
+    perigeeAltM: -5_000_000,
+    ...overrides,
+  };
+}
 
 const LOCKED_STAGED_ROCKET: RocketDesign = {
   kind: 'rocket',
@@ -110,9 +128,9 @@ describe('GameSession headless Slice 1 store', () => {
     const baseTankMass = tankDryMassKg(baseCaps, 'stainless', 0.3);
     const beforeAnalysis = analyzeEngine(session.getProgramState(), CUSTOM_KEROLOX);
 
-    // 1. Static-fire custom engine on Test Stand (short burn + nominal endurance burn)
-    const run1 = session.recordTestStandRun('K-2 Atlas Proto', CUSTOM_KEROLOX, 25, 'nominal');
-    expect(run1.outcome).toBe('nominal');
+    // 1. Static-fire custom engine on Test Stand (short burn + completed endurance burn)
+    const run1 = session.recordTestStandRun('K-2 Atlas Proto', CUSTOM_KEROLOX, 25, 'completed');
+    expect(run1.outcome).toBe('completed');
     expect(run1.anomaly).toBeNull();
     expect(run1.masteryEarned.propulsion).toBeGreaterThan(0);
     expect(run1.masteryEarned.materials).toBeGreaterThan(0);
@@ -120,8 +138,9 @@ describe('GameSession headless Slice 1 store', () => {
     expect(run1.burnReliability120S).toBeGreaterThan(beforeAnalysis.burnReliability120S);
     expect(run1.failureProbability120S).toBeLessThan(beforeAnalysis.failureProbability120S);
 
-    const run2 = session.recordTestStandRun('K-2 Atlas Proto', CUSTOM_KEROLOX, 35, 'nominal');
+    const run2 = session.recordTestStandRun('K-2 Atlas Proto', CUSTOM_KEROLOX, 35, 'completed');
     expect(run2.burnReliability120S).toBeGreaterThan(run1.burnReliability120S);
+    expect(session.getQualifiedSeconds(CUSTOM_KEROLOX)).toBe(60);
 
     // 2. Certify custom engine and verify revisioning + locked engine guard
     const certified = session.certifyEngine('K-2 Atlas', CUSTOM_KEROLOX, 60, 2);
@@ -138,7 +157,7 @@ describe('GameSession headless Slice 1 store', () => {
     expect(revised.revision).toBe(2);
 
     expect(() => session.certifyEngine('Locked', LOCKED_STAGED_ROCKET, 30, 1)).toThrow(/not unlocked/);
-    expect(() => session.recordTestStandRun('Locked', LOCKED_STAGED_ROCKET, 30, 'nominal')).toThrow(/not unlocked/);
+    expect(() => session.recordTestStandRun('Locked', LOCKED_STAGED_ROCKET, 30, 'completed')).toThrow(/not unlocked/);
 
     // 3. Save custom craft using our newly certified engine and set it active
     const customCraft: CustomCraftEntry = {
@@ -161,7 +180,7 @@ describe('GameSession headless Slice 1 store', () => {
     expect(session.getActiveCraft().id).toBe('karman-1-custom');
     expect(session.getActiveCraft().blueprint.parts.find((p) => p.kind === 'engine')?.engine?.id).toBe(revised.id);
 
-    // 4. Record Mach 1.5 and 100 km flight debriefs
+    // 4. Record Mach 1.5 and 100 km flight debriefs with real airborne telemetry snapshots
     const machFlight = session.recordFlightDebrief({
       craftName: 'X-0 Dart Supersonic Demonstrator',
       siteId: 'desert',
@@ -170,6 +189,7 @@ describe('GameSession headless Slice 1 store', () => {
       peakMach: 1.5,
       peakDynamicPressurePa: 22_000,
       peakGLoad: 4.1,
+      telemetrySamples: [makeAirborneSample({ altitudeM: 14_500, maxAltitudeM: 14_500, mach: 1.5, dynamicPressurePa: 22_000 })],
     });
     expect(machFlight.milestonesHit).toEqual(['Sound Barrier Mach 1']);
     expect(machFlight.prestigeGained).toBeGreaterThan(0);
@@ -185,6 +205,10 @@ describe('GameSession headless Slice 1 store', () => {
       peakMach: 2.8,
       peakDynamicPressurePa: 31_000,
       peakGLoad: 6.4,
+      telemetrySamples: [
+        makeAirborneSample({ altitudeM: 22_000, maxAltitudeM: 22_000, mach: 2.4, dynamicPressurePa: 31_000 }),
+        makeAirborneSample({ altitudeM: 112_000, maxAltitudeM: 112_000, mach: 2.8, dynamicPressurePa: 0, phase: 'suborbital' }),
+      ],
     });
     expect(spaceFlight.milestonesHit).toEqual(['Mach 2', 'Karman Line 100 km']);
     expect(spaceFlight.prestigeGained).toBeGreaterThan(0);
@@ -192,19 +216,17 @@ describe('GameSession headless Slice 1 store', () => {
     expect(session.getSnapshot().lastDebrief?.id).toBe(spaceFlight.id);
 
     // 5. Unlock Metallurgy tier 2 (materials:1 — Copper liners and Inconel, requires 10 mastery + mach1)
-    // After 35s rocket static fire (4) + mach1 (2) + mach2 (2) + space (3) -> already 11 or check exact next tier
     const preUnlockCaps = session.getCapabilities();
     const preUnlockTankMass = tankDryMassKg(preUnlockCaps, 'stainless', 0.3);
     expect(preUnlockTankMass).toBeLessThan(baseTankMass);
     expect(preUnlockCaps.maxChamberPressureBar).toBeGreaterThan(baseCaps.maxChamberPressureBar);
 
-    // Verify explicit unlockTech via lab research unlocks a higher Metallurgy/Materials or Structures/Propulsion node
-    // Let's also verify a clean controlled Metallurgy unlock from exact mastery deficit:
     const labSession = new GameSession();
-    labSession.recordTestStandRun('Short Burn', CUSTOM_KEROLOX, 10, 'nominal'); // materials: 1
+    labSession.recordTestStandRun('Short Burn', CUSTOM_KEROLOX, 10, 'completed'); // materials: 1
     labSession.recordFlightDebrief({
       craftName: 'X-0 Dart', siteId: 'desert', durationSec: 300,
       peakAltitudeM: 12_000, peakMach: 1.5, peakDynamicPressurePa: 18_000, peakGLoad: 3.5,
+      telemetrySamples: [makeAirborneSample({ altitudeM: 12_000, maxAltitudeM: 12_000, mach: 1.5, dynamicPressurePa: 18_000 })],
     }); // materials: +2 => 3 field points (1 lab credit unlocks materials:0 at 4 mastery!)
     const beforeLabCaps = labSession.getCapabilities();
     expect(labSession.getSnapshot().unlockedTechIds).not.toContain('materials:0');
@@ -226,6 +248,10 @@ describe('GameSession headless Slice 1 store', () => {
     const repeatFlight = restored.recordFlightDebrief({
       craftName: 'Karman-1 Atlas Sounder', siteId: 'cape', durationSec: 300,
       peakAltitudeM: 105_000, peakMach: 2.2, peakDynamicPressurePa: 20_000, peakGLoad: 5.0,
+      telemetrySamples: [
+        makeAirborneSample({ altitudeM: 18_000, maxAltitudeM: 18_000, mach: 2.2, dynamicPressurePa: 20_000 }),
+        makeAirborneSample({ altitudeM: 105_000, maxAltitudeM: 105_000, mach: 2.2, dynamicPressurePa: 0, phase: 'suborbital' }),
+      ],
     });
     expect(repeatFlight.milestonesHit).toEqual([]);
     expect(repeatFlight.fundsDelta).toBe(0);
@@ -239,30 +265,116 @@ describe('GameSession headless Slice 1 store', () => {
     }
   });
 
-  it('records Test Stand hot aborts, ignition anomalies, flight anomalies, and tech unlock failure reasons cleanly', () => {
+  it('queues real anomalies in pendingAnomalies for Engineering Lab investigation and ignores ignition-ramp aborts (B3)', () => {
     const session = new GameSession();
 
-    const ignitionFail = session.recordTestStandRun('K-2 Proto', CUSTOM_KEROLOX, 0, 'anomaly', 'ignition hard-start');
+    // Aborting during ignition ramp (burnSec <= 0) must NOT record a fake ignition failure or award free mastery.
+    const rampAbort = session.recordTestStandRun('K-2 Proto', CUSTOM_KEROLOX, 0, 'aborted', 'Manual test cutoff at T+0.0 s');
+    expect(rampAbort.outcome).toBe('aborted');
+    expect(rampAbort.anomaly).toBeNull();
+    expect(rampAbort.burnSec).toBe(0);
+    expect(rampAbort.masteryEarned).toEqual({});
+    expect(session.getProgramState().pendingAnomalies).toEqual([]);
+    expect(session.getQualifiedSeconds(CUSTOM_KEROLOX)).toBe(0);
+
+    // Aborting after positive mainstage burn banks qualification seconds cleanly with no fake anomaly.
+    const midAbort = session.recordTestStandRun('K-2 Proto', CUSTOM_KEROLOX, 12, 'aborted', 'Manual emergency cutoff saved test article');
+    expect(midAbort.anomaly).toBeNull();
+    expect(midAbort.burnSec).toBe(12);
+    expect(session.getQualifiedSeconds(CUSTOM_KEROLOX)).toBe(12);
+    expect(session.getProgramState().pendingAnomalies).toEqual([]);
+
+    // Real hardware failures stay pending until explicitly investigated in the Engineering Lab.
+    const ignitionFail = session.recordTestStandRun('K-2 Proto', CUSTOM_KEROLOX, 0, 'failed', 'ignition hard-start', 'ignition');
     expect(ignitionFail.anomaly).toBe('ignition');
     expect(ignitionFail.burnSec).toBe(0);
-    expect(ignitionFail.masteryEarned.propulsion).toBe(2);
+    expect(ignitionFail.masteryEarned.propulsion).toBeUndefined();
+    expect(session.getProgramState().pendingAnomalies).toContain('ignition');
 
-    const hotAbort = session.recordTestStandRun('K-2 Proto', CUSTOM_KEROLOX, 14, 'aborted-hot', 'throat thermal excursion');
-    expect(hotAbort.anomaly).toBe('burn-through');
-    expect(hotAbort.burnSec).toBe(14);
-    expect(hotAbort.masteryEarned.materials).toBeGreaterThan(0);
+    const beforeInvestigateProp = session.getSnapshot().masteryPoints.propulsion;
+    expect(session.investigatePendingAnomaly('ignition')).toBe(true);
+    expect(session.getProgramState().pendingAnomalies).not.toContain('ignition');
+    expect(session.getSnapshot().masteryPoints.propulsion).toBe(beforeInvestigateProp + 2);
 
+    const burnThrough = session.recordTestStandRun('K-2 Proto', CUSTOM_KEROLOX, 14, 'failed', 'throat burn-through', 'burn-through');
+    expect(burnThrough.anomaly).toBe('burn-through');
+    expect(session.getProgramState().pendingAnomalies).toContain('burn-through');
+    expect(session.investigatePendingAnomaly('burn-through')).toBe(true);
+
+    // Flight anomaly stays queued in pendingAnomalies until investigated in Lab.
     const flightFail = session.recordFlightDebrief({
       craftName: 'X-0 Dart', siteId: 'desert', durationSec: 95,
       peakAltitudeM: 4_000, peakMach: 0.75, peakDynamicPressurePa: 9_000, peakGLoad: 6.2,
+      telemetrySamples: [makeAirborneSample({ altitudeM: 4_000, maxAltitudeM: 4_000, mach: 0.75, dynamicPressurePa: 9_000 })],
       anomalyCause: 'pitch guidance oscillation',
     });
     expect(flightFail.anomalyCause).toBe('pitch guidance oscillation');
-    expect(flightFail.masteryGained.avionics).toBe(2);
+    expect(flightFail.masteryGained.avionics).toBeUndefined();
+    expect(session.getProgramState().pendingAnomalies).toContain('guidance');
+    expect(session.investigatePendingAnomaly('guidance')).toBe(true);
+    expect(session.getSnapshot().masteryPoints.avionics).toBe(2);
 
     expect(session.unlockTech('nonexistent:0').ok).toBe(false);
     expect(session.unlockTech('materials:3').ok).toBe(false);
     expect(session.unlockTech('aerothermodynamics').ok).toBe(false);
+  });
+
+  it('prevents synthetic pairing of vacuum Mach with subsonic sea-level Max-Q in recordFlightDebrief (B3)', () => {
+    const session = new GameSession();
+    const base = new SimWorld({ craftId: 'sounding-0', siteId: 'cape' }).getSnapshot();
+    const tracker = new FlightRecordTracker();
+
+    // Subsonic peak dynamic pressure in dense air (Mach 0.75 at 18 kPa, 6 km)
+    tracker.record({
+      ...base, simTimeSec: 12, phase: 'flight', onGround: false, clampsAttached: false,
+      altitudeM: 6_000, maxAltitudeM: 6_000, mach: 0.75, dynamicPressurePa: 18_000, gLoad: 2.5,
+    });
+    // Later hits Mach 3.2 in near-vacuum above the atmosphere (0 Pa at 95 km)
+    tracker.record({
+      ...base, simTimeSec: 68, phase: 'suborbital', onGround: false, clampsAttached: false,
+      altitudeM: 95_000, maxAltitudeM: 95_000, mach: 3.2, dynamicPressurePa: 0, gLoad: 0.1,
+    });
+
+    const rec = tracker.getRecord();
+    const debrief = session.recordFlightDebrief({
+      craftName: 'High-Altitude Probe',
+      siteId: 'cape',
+      durationSec: rec.durationSec,
+      peakAltitudeM: rec.peakAltitudeM,
+      peakMach: rec.peakMach,
+      peakDynamicPressurePa: rec.peakDynamicPressurePa,
+      peakGLoad: rec.peakGLoad,
+      telemetrySamples: rec.regimeSamples,
+    });
+
+    expect(debrief.peakMach).toBeCloseTo(3.2, 2);
+    expect(debrief.peakDynamicPressurePa).toBe(18_000);
+    expect(debrief.milestonesHit).toEqual([]);
+    expect(session.getProgramState().evidence).toContain('stratosphere');
+    expect(session.getProgramState().evidence).not.toContain('mach1');
+    expect(session.getProgramState().evidence).not.toContain('mach2');
+    expect(session.getProgramState().evidence).not.toContain('mach3');
+  });
+
+  it('falls back safely to starter blueprint when custom craft is missing an engine (B1)', () => {
+    const session = new GameSession();
+    const engineLess = {
+      ...structuredClone(SOUNDING_0),
+      customId: 'custom-broken-glider',
+      name: 'Broken No-Engine Hull',
+      parts: SOUNDING_0.parts.filter(p => p.kind !== 'engine'),
+    };
+    session.saveCraft({ id: 'custom-broken-glider', name: engineLess.name, mode: 'vab', blueprint: engineLess });
+    session.setActiveCraft('custom-broken-glider');
+
+    const routeById = resolveAppRoute('?scene=flight&site=cape&craft=sounding-0&custom=custom-broken-glider');
+    const resolvedById = resolveFlightBlueprint(routeById, session);
+    expect(resolvedById.id).toBe('sounding-0');
+    expect(resolvedById.parts.some(p => p.kind === 'engine' && Boolean(p.engine))).toBe(true);
+
+    const routeActive = resolveAppRoute('?scene=flight&site=cape&craft=sounding-0&custom=active');
+    const resolvedActive = resolveFlightBlueprint(routeActive, session);
+    expect(resolvedActive.parts.some(p => p.kind === 'engine' && Boolean(p.engine))).toBe(true);
   });
 
   it('compiles a custom VAB blueprint with a Test-Stand-certified engineDesign in SimWorld and buildVesselMesh', () => {
@@ -279,7 +391,7 @@ describe('GameSession headless Slice 1 store', () => {
       gimbalDeg: 4,
       minThrottle: 0.6,
     };
-    session.recordTestStandRun('K-2A Vanguard', boosterDesign, 30, 'nominal');
+    session.recordTestStandRun('K-2A Vanguard', boosterDesign, 30, 'completed');
     const certified = session.certifyEngine('K-2A Vanguard', boosterDesign, 30, 1);
 
     const editor = new VabEditor({

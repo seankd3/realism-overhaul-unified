@@ -11,6 +11,7 @@ import {
   TestStandScene,
   analyzeForStand,
 } from '../../src/facilities/teststand/index.ts';
+import { requirementForCooling, requirementForCycle } from '../../src/facilities/teststand/testStandConfig.ts';
 
 function collectGeometries(root: THREE.Object3D): THREE.BufferGeometry[] {
   const list: THREE.BufferGeometry[] = [];
@@ -178,6 +179,63 @@ describe('TestStandRunner static-fire simulation', () => {
     expect(hotRunner.getState().failureKind).toBe('turbine');
     expect(failRes.anomalyCause).toMatch(/turbine/i);
   });
+
+  it('reliably climbs past thermal redline and fails for mildly OVERLIMIT rockets and jets (B5)', () => {
+    // 38 bar on 35 bar Day-1 limit -> mild negative designMargin (~ -8.6%)
+    const mildOverRocket: RocketDesign = { ...DEFAULT_ROCKET_DESIGN, chamberPressureBar: 38 };
+    const rAnalysis = analyzeForStand(mildOverRocket, BASE_CAPABILITIES);
+    expect(rAnalysis.designMargin).toBeLessThan(0);
+
+    const rRunner = new TestStandRunner(mildOverRocket, rAnalysis, BASE_CAPABILITIES, 30);
+    rRunner.ignite();
+    let rStep = rRunner.step(0.5);
+    for (let i = 0; i < 65 && !rStep.finished; i++) rStep = rRunner.step(0.5);
+    expect(rStep.finished).toBe(true);
+    expect(rStep.outcome).toBe('failed');
+    expect(rRunner.getState().peakTempK).toBeGreaterThanOrEqual(rRunner.getState().tempLimitK);
+
+    // 1190 K on 1150 K Day-1 limit -> mild negative designMargin (~ -3.5%)
+    const mildOverJet: JetDesign = { ...DEFAULT_JET_DESIGN, turbineInletTempK: 1190 };
+    const jAnalysis = analyzeForStand(mildOverJet, BASE_CAPABILITIES);
+    expect(jAnalysis.designMargin).toBeLessThan(0);
+
+    const jRunner = new TestStandRunner(mildOverJet, jAnalysis, BASE_CAPABILITIES, 30);
+    jRunner.ignite();
+    let jStep = jRunner.step(0.5);
+    for (let i = 0; i < 65 && !jStep.finished; i++) jStep = jRunner.step(0.5);
+    expect(jStep.finished).toBe(true);
+    expect(jStep.outcome).toBe('failed');
+    expect(jRunner.getState().failureKind).toBe('turbine');
+  });
+
+  it('updates live capabilities without wiping burn history and matches Engineering Lab T1..Tn labels (B2, B5)', () => {
+    const analysis = analyzeForStand(DEFAULT_ROCKET_DESIGN, BASE_CAPABILITIES);
+    const runner = new TestStandRunner(DEFAULT_ROCKET_DESIGN, analysis, BASE_CAPABILITIES, 10);
+    runner.ignite();
+    for (let i = 0; i < 25; i++) runner.step(0.5);
+    const before = runner.getState();
+    expect(before.state).toBe('completed');
+    expect(before.history.length).toBeGreaterThan(5);
+    expect(before.pressureLimitBar).toBe(35);
+
+    const upgradedCaps = {
+      ...BASE_CAPABILITIES,
+      maxChamberPressureBar: 60,
+      cycles: [...BASE_CAPABILITIES.cycles, 'gas-generator' as const],
+      cooling: [...BASE_CAPABILITIES.cooling, 'regenerative' as const],
+    };
+    const upgradedAnalysis = analyzeForStand(DEFAULT_ROCKET_DESIGN, upgradedCaps, 10);
+    runner.updateCapabilities(upgradedAnalysis, upgradedCaps);
+    const after = runner.getState();
+    expect(after.state).toBe('completed');
+    expect(after.history.length).toBe(before.history.length);
+    expect(after.pressureLimitBar).toBe(60);
+
+    expect(requirementForCycle('gas-generator', BASE_CAPABILITIES)).toContain('T1');
+    expect(requirementForCooling('regenerative', BASE_CAPABILITIES)).toContain('T1');
+    expect(requirementForCycle('gas-generator', upgradedCaps)).toBeNull();
+    expect(requirementForCooling('regenerative', upgradedCaps)).toBeNull();
+  });
 });
 
 describe('TestStandScene 3D assembly & geometry lifecycle', () => {
@@ -234,5 +292,28 @@ describe('TestStandScene 3D assembly & geometry lifecycle', () => {
     stand.dispose();
     expect(scene.children).toHaveLength(0);
     for (const spy of sharedMatSpies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('replaces all TSL NodeMaterials on Atmosphere and ExhaustPlume in WebGL2 fallback mode across design swaps (B4)', () => {
+    const scene = new THREE.Scene();
+    const stand = new TestStandScene(scene, 'day', 'webgl', 60_000);
+
+    const assertNoNodeMaterials = () => {
+      stand.root.traverse(node => {
+        if (node instanceof THREE.Mesh) {
+          for (const mat of [node.material].flat()) {
+            expect('isNodeMaterial' in mat && Boolean((mat as { isNodeMaterial?: unknown }).isNodeMaterial)).toBe(false);
+          }
+        }
+      });
+    };
+
+    stand.setDesign(DEFAULT_ROCKET_DESIGN, analyzeForStand(DEFAULT_ROCKET_DESIGN, BASE_CAPABILITIES), 'K-1A');
+    assertNoNodeMaterials();
+
+    stand.setDesign(DEFAULT_JET_DESIGN, analyzeForStand(DEFAULT_JET_DESIGN, BASE_CAPABILITIES), 'K-12');
+    assertNoNodeMaterials();
+
+    stand.dispose();
   });
 });

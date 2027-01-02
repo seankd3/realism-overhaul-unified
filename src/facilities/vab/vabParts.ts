@@ -7,6 +7,7 @@ import type {
 } from '../../contracts/hardware.ts';
 import type { VabMode } from '../../contracts/scenes.ts';
 import type { Vec3Tuple } from '../../contracts/world.ts';
+import { summarizeBlueprintMass } from '../../data/craft.ts';
 import { MATERIALS } from '../../data/materials.ts';
 import { PROPELLANTS } from '../../data/propellants.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
@@ -94,6 +95,42 @@ export function isProtectedFromFinish(part: PartBlueprint): boolean {
   return PROTECTED_KINDS.has(part.kind) || part.materialId === 'glass' || part.materialId === 'nozzle-alloy';
 }
 
+export function applyCapabilitiesToBlueprint(
+  bp: VesselBlueprint,
+  caps: ProgramCapabilities,
+): VesselBlueprint {
+  return {
+    ...bp,
+    parts: bp.parts.map(p => (
+      PROTECTED_KINDS.has(p.kind)
+        ? p
+        : { ...p, dryMassKg: computeStructuralDryMassKg(p, caps) }
+    )),
+  };
+}
+
+export function getBlueprintFlightIssues(bp: VesselBlueprint): readonly string[] {
+  const issues: string[] = [];
+  if (!bp.parts.some(p => p.kind === 'engine' && Boolean(p.engine))) {
+    issues.push('Add or install an engine before launching.');
+  }
+  if (!bp.parts.some(p => BODY_KINDS.has(p.kind) && p.kind !== 'engine')) {
+    issues.push('Add at least one structural body or tank part before launching.');
+  }
+  if (summarizeBlueprintMass(bp).dryMassKg <= 0) {
+    issues.push('Vehicle dry mass must be positive.');
+  }
+  return issues;
+}
+
+function pickUnlockedMaterial(
+  caps: ProgramCapabilities,
+  preferred: MaterialId,
+  fallback: MaterialId,
+): MaterialId {
+  return caps.materials.includes(preferred) ? preferred : fallback;
+}
+
 export function requiredPropellant(parts: readonly PartBlueprint[]): PropellantType | null {
   const eng = parts.find(p => p.kind === 'engine' && p.engine);
   return eng?.engine ? (eng.engine.kind === 'jet' ? 'jet-a' : 'kerolox') : null;
@@ -165,9 +202,12 @@ export function createSnappedPresetParts(
   if (preset === 'tank') {
     const len = isHangar ? 4.0 : 5.2;
     const prop: PropellantType = requiredPropellant(bp.parts) ?? (isHangar ? 'jet-a' : 'kerolox');
+    const materialId = isHangar
+      ? pickUnlockedMaterial(caps, 'al-bare', 'stainless')
+      : pickUnlockedMaterial(caps, 'sofi-orange', 'paint-white');
     const part: PartBlueprint = {
       id: uid, name: isHangar ? 'Parametric Fuselage Section' : 'Parametric Propellant Tank',
-      kind: isHangar ? 'fuselage' : 'tank', materialId: isHangar ? 'al-bare' : 'sofi-orange', dryMassKg: 0,
+      kind: isHangar ? 'fuselage' : 'tank', materialId, dryMassKg: 0,
       propellantCapacityKg: Math.round(maxTankPropellantKg(baseRadius, len, prop) * 0.72),
       propellantType: prop, lengthM: len, radiusM: baseRadius,
       offsetBodyM: [0, 0, aftEdgeZ - len / 2], ...(aftBody ? { attachTo: aftBody.id } : {}),
@@ -207,7 +247,7 @@ export function createSnappedPresetParts(
     };
     const part: PartBlueprint = {
       id: uid, name: isHangar ? 'Tail Stabilator' : 'Cruciform Stabilizer Fins',
-      kind: 'fin', materialId: 'carbon', dryMassKg: 0, propellantCapacityKg: 0, propellantType: 'none',
+      kind: 'fin', materialId: pickUnlockedMaterial(caps, 'carbon', 'paint-black'), dryMassKg: 0, propellantCapacityKg: 0, propellantType: 'none',
       lengthM: aero.rootChordM, radiusM: 0.07, offsetBodyM: [0, 0, aftEdgeZ + aero.rootChordM * 0.35],
       ...(aftBody ? { attachTo: aftBody.id } : {}), aeroSurface: aero,
     };

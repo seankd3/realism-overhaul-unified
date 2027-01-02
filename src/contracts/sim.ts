@@ -165,3 +165,17 @@ export interface SimSnapshot {
   readonly maxAltitudeM: number;
   readonly orbitalElements: OrbitalElements;
 }
+
+export type FlightTelemetrySample = Pick<
+  SimSnapshot,
+  | 'onGround'
+  | 'clampsAttached'
+  | 'mach'
+  | 'dynamicPressurePa'
+  | 'altitudeM'
+  | 'maxAltitudeM'
+  | 'verticalSpeedMS'
+  | 'stagnationHeatFluxWM2'
+  | 'phase'
+  | 'perigeeAltM'
+>;

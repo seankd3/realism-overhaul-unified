@@ -9,6 +9,7 @@ import {
   type VesselBlueprint,
 } from '../contracts/index.ts';
 import { CRAFT_BLUEPRINTS } from '../data/craft.ts';
+import { getBlueprintFlightIssues } from '../facilities/vab/vabParts.ts';
 import { GameSession } from '../program/session.ts';
 
 export const SESSION_STORAGE_KEY = 'karman.session.v1';
@@ -94,11 +95,12 @@ export function routeForScene(scene: SceneId, current: SceneRoute, session: Game
 
 export function resolveFlightBlueprint(route: SceneRoute, session: GameSession): VesselBlueprint {
   if (route.customCraftId) {
-    if (route.customCraftId === 'active') {
-      return session.getActiveCraft().blueprint;
+    const candidate = route.customCraftId === 'active'
+      ? session.getActiveCraft().blueprint
+      : session.getSnapshot().savedCraft.find(c => c.id === route.customCraftId)?.blueprint;
+    if (candidate && getBlueprintFlightIssues(candidate).length === 0) {
+      return candidate;
     }
-    const found = session.getSnapshot().savedCraft.find(c => c.id === route.customCraftId);
-    if (found) return found.blueprint;
   }
   return CRAFT_BLUEPRINTS[route.craft];
 }

@@ -6,9 +6,10 @@ import { MATERIAL_IDS } from '../../data/materials.ts';
 import { EARTH_BODY } from '../../data/worlds.ts';
 import { buildProceduralEngineMesh, type ProceduralEngineMesh } from '../../hardware/engineMesh.ts';
 import { getMaterial } from '../../hardware/materials.ts';
+import { engineDesignToSpec } from '../../program/session.ts';
 import { Atmosphere } from '../../world/atmosphere.ts';
 import { ExhaustPlume } from '../../world/plume.ts';
-import { designToEngineSpec } from './testStandConfig.ts';
+import { adaptAtmosphereWebGL, adaptPlumeWebGL } from '../../world/webgl.ts';
 import { buildTestStandBay } from './testStandPropBuilder.ts';
 import type { TestStandRunnerSnapshot } from './testStandRunner.ts';
 
@@ -72,6 +73,7 @@ export class TestStandScene {
 
   private engineMesh: ProceduralEngineMesh | null = null;
   private plume: ExhaustPlume | null = null;
+  private updatePlumeWebGL?: (clockSec: number) => void;
   private readonly plumeLight: THREE.PointLight;
   private readonly steamPuffs: SteamPuff[] = [];
   private readonly cryoPuffs: SteamPuff[] = [];
@@ -88,10 +90,18 @@ export class TestStandScene {
   private activeCanvas?: HTMLElement;
   private prevTouchAction = '';
 
-  constructor(private readonly scene: THREE.Scene, time: TimeOfDay) {
+  constructor(
+    private readonly scene: THREE.Scene,
+    time: TimeOfDay,
+    private readonly backend: 'webgpu' | 'webgl' = 'webgpu',
+    cameraFar = 60_000,
+  ) {
     this.root.name = 'TestStandWorkspace';
     this.engineMount.name = 'TestStandEngineMount';
     this.atmosphere = new Atmosphere(time);
+    if (this.backend === 'webgl') {
+      adaptAtmosphereWebGL(this.atmosphere, time, cameraFar);
+    }
     this.root.add(this.atmosphere, this.engineMount);
 
     buildTestStandBay(this.root, time);
@@ -146,8 +156,11 @@ export class TestStandScene {
     this.disposeEngine();
     this.currentKind = design.kind;
     const mesh = buildProceduralEngineMesh(design, analysis);
-    const spec = designToEngineSpec(name, design, analysis);
+    const spec = engineDesignToSpec('stand-preview', name, design, analysis);
     const plume = new ExhaustPlume(spec);
+    if (this.backend === 'webgl') {
+      this.updatePlumeWebGL = adaptPlumeWebGL(plume, design.kind);
+    }
     mesh.plumeAnchor.add(plume);
 
     this.engineMount.rotation.set(0, 0, 0);
@@ -184,6 +197,7 @@ export class TestStandScene {
       this.plumeSnap.ispS = state.ispS;
       this.plumeSnap.simTimeSec = this.clock;
       this.plume.update(this.plumeSnap, EARTH_BODY.seaLevelPressurePa);
+      this.updatePlumeWebGL?.(this.clock);
     }
 
     const flicker = 0.88 + 0.12 * Math.sin(this.clock * 43) * Math.cos(this.clock * 29);
@@ -261,6 +275,7 @@ export class TestStandScene {
 
   private disposeEngine(): void {
     const keep = sharedMaterialSet();
+    this.updatePlumeWebGL = undefined;
     if (this.plume) {
       this.plume.removeFromParent();
       this.plume.geometry.dispose();

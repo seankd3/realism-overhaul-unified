@@ -1,11 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three/webgpu';
 import type { EngineDesign } from '../../src/contracts/engine.ts';
 import type { CertifiedEngineEntry } from '../../src/contracts/session.ts';
 import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
+import { MATERIAL_IDS } from '../../src/data/materials.ts';
 import { BASE_CAPABILITIES, type ProgramCapabilities } from '../../src/data/tech.ts';
+import { getMaterial } from '../../src/hardware/materials.ts';
 import { analyzeJet, analyzeRocket } from '../../src/program/engineArchitect.ts';
 import { evaluateWindTunnel } from '../../src/facilities/vab/windTunnel.ts';
-import { VabEditor } from '../../src/facilities/vab/vabEditor.ts';
+import { maxTankPropellantKg, VabEditor } from '../../src/facilities/vab/vabEditor.ts';
+import { VabScene } from '../../src/facilities/vab/vabScene.ts';
 
 const ADVANCED_CAPS: ProgramCapabilities = {
   ...BASE_CAPABILITIES,
@@ -166,8 +170,13 @@ describe('VAB / Hangar Headless Blueprint Editor', () => {
     const baseEditor = new VabEditor({ initialCraft: SOUNDING_0, mode: 'vab', capabilities: BASE_CAPABILITIES });
     const techEditor = new VabEditor({ initialCraft: SOUNDING_0, mode: 'vab', capabilities: ADVANCED_CAPS });
 
-    baseEditor.updatePart('sr-tank', { materialId: 'al-bare', lengthM: 9.0 });
-    techEditor.updatePart('sr-tank', { materialId: 'al-bare', lengthM: 9.0 });
+    // Unlocking tank dry-mass capabilities immediately cuts structural dry mass on template load (B2)
+    const baseInitialMass = baseEditor.getBlueprint().parts.find(p => p.id === 'sr-tank')!.dryMassKg;
+    const techInitialMass = techEditor.getBlueprint().parts.find(p => p.id === 'sr-tank')!.dryMassKg;
+    expect(techInitialMass).toBeLessThan(baseInitialMass);
+
+    baseEditor.updatePart('sr-tank', { materialId: 'stainless', lengthM: 9.0 });
+    techEditor.updatePart('sr-tank', { materialId: 'stainless', lengthM: 9.0 });
 
     const baseTankMass = baseEditor.getBlueprint().parts.find(p => p.id === 'sr-tank')!.dryMassKg;
     const techTankMass = techEditor.getBlueprint().parts.find(p => p.id === 'sr-tank')!.dryMassKg;
@@ -192,6 +201,85 @@ describe('VAB / Hangar Headless Blueprint Editor', () => {
     expect(techEditor.getBlueprint().parts.find(p => p.kind === 'engine')!.offsetBodyM[2]).toBe(engineBeforeZ);
     expect(techEditor.redo()).toBe(true);
     expect(techEditor.getBlueprint().parts.find(p => p.kind === 'engine')!.offsetBodyM[2]).toBe(engineAfterZ);
+  });
+
+  it('enforces flight-readiness issues when engine is removed and clears when restored (B1)', () => {
+    const editor = new VabEditor({ initialCraft: SOUNDING_0, mode: 'vab', capabilities: ADVANCED_CAPS });
+    expect(editor.getFlightIssues()).toEqual([]);
+
+    expect(editor.removePart('sr-engine')).toBe(true);
+    const issues = editor.getFlightIssues();
+    expect(issues.length).toBeGreaterThan(0);
+    expect(issues[0]).toMatch(/engine/i);
+
+    expect(editor.swapEngine(makeCertifiedRocketEntry())).toBe(true);
+    expect(editor.getFlightIssues()).toEqual([]);
+  });
+
+  it('enforces unlocked caps.materials in stage finishes, edits, and Day-1 snap-on presets, and clamps tank fuel on shrink (B2, B5)', () => {
+    const day1 = new VabEditor({ initialCraft: SOUNDING_0, mode: 'vab', capabilities: BASE_CAPABILITIES });
+
+    // Locked materials cannot be applied on Day 1
+    expect(day1.applyStageFinish('carbon')).toBe(false);
+    expect(day1.applyStageFinish('al-bare')).toBe(false);
+    expect(day1.applyStageFinish('sofi-orange')).toBe(false);
+    expect(day1.applyStageFinish('stainless')).toBe(true);
+
+    // Locked material patch in updatePart is ignored
+    day1.updatePart('sr-tank', { materialId: 'carbon' });
+    expect(day1.getBlueprint().parts.find(p => p.id === 'sr-tank')!.materialId).toBe('stainless');
+
+    // Day-1 snap-on presets never default to unowned materials
+    for (const preset of ['nose', 'tank', 'wing', 'fin', 'gear'] as const) {
+      const added = day1.addPart(preset);
+      for (const p of added) {
+        expect(BASE_CAPABILITIES.materials).toContain(p.materialId);
+      }
+    }
+
+    // Shrinking tank dimensions clamps propellantCapacityKg to physical volume max
+    day1.updatePart('sr-tank', { lengthM: 1.0, radiusM: 0.25 });
+    const shrunk = day1.getBlueprint().parts.find(p => p.id === 'sr-tank')!;
+    expect(shrunk.propellantCapacityKg).toBeLessThanOrEqual(
+      maxTankPropellantKg(shrunk.radiusM, shrunk.lengthM, shrunk.propellantType),
+    );
+  });
+
+  it('disposes cloned non-shared procedural engine materials in VabScene without disposing shared materials (B5)', () => {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.15, 500);
+    const canvas = Object.assign(new EventTarget(), {
+      style: { touchAction: 'auto' },
+      clientHeight: 720,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }),
+      setPointerCapture: () => {},
+    }) as unknown as HTMLElement;
+
+    const editor = new VabEditor({ initialCraft: SOUNDING_0, mode: 'vab', capabilities: ADVANCED_CAPS });
+    editor.swapEngine(makeCertifiedRocketEntry());
+
+    const vabScene = new VabScene({ scene, camera, canvas, onSelectPart: () => {} });
+    vabScene.setCraft(editor.getBlueprint(), 'vab', null);
+
+    const vesselRoot = scene.getObjectByName(editor.getBlueprint().id)!;
+    expect(vesselRoot).toBeDefined();
+    const shared = new Set<THREE.Material>(MATERIAL_IDS.map(id => getMaterial(id)));
+    const clonedMats = new Set<THREE.Material>();
+    vesselRoot.traverse(obj => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      for (const m of [obj.material].flat()) {
+        if (m && !shared.has(m)) clonedMats.add(m);
+      }
+    });
+    expect(clonedMats.size).toBeGreaterThan(0);
+    const clonedSpies = [...clonedMats].map(m => vi.spyOn(m, 'dispose'));
+    const sharedSpies = MATERIAL_IDS.map(id => vi.spyOn(getMaterial(id), 'dispose'));
+
+    vabScene.setCraft(SOUNDING_0, 'vab', null);
+    for (const spy of clonedSpies) expect(spy).toHaveBeenCalledTimes(1);
+    for (const spy of sharedSpies) expect(spy).not.toHaveBeenCalled();
+
+    vabScene.dispose();
   });
 });
 

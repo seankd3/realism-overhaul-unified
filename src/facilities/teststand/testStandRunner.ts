@@ -103,6 +103,11 @@ export class TestStandRunner {
     this.reset();
   }
 
+  updateCapabilities(analysis: EngineAnalysis, capabilities: ProgramCapabilities): void {
+    this.analysis = analysis;
+    this.capabilities = capabilities;
+  }
+
   setTargetBurnSec(seconds: number): void { this.targetBurnSec = clamp(seconds, 5, 180); }
   setSpeedMultiplier(multiplier: 1 | 4): void { this.speedMultiplier = multiplier; }
   setThrottle(value: number): void { this.throttle = clamp(Number.isFinite(value) ? value : 0, 0, 1); }
@@ -275,7 +280,8 @@ export class TestStandRunner {
       const fluxRatio = (this.analysis.throatHeatFluxWM2 / Math.max(1, this.analysis.heatFluxLimitWM2))
         * Math.pow(Math.max(0.05, th), 0.85);
       pressureRatio = targetPressureBar / Math.max(1, this.analysis.pressureLimitBar);
-      stressRatio = Math.max(fluxRatio, 0.94 * pressureRatio);
+      const sepPenalty = this.analysis.flowSeparation ? 0.08 * th : 0;
+      stressRatio = Math.max(fluxRatio, pressureRatio) + sepPenalty;
       this.propellantUsedKg += this.analysis.massFlowKgS * th * dt;
     } else if (this.design.kind === 'jet' && this.analysis.kind === 'jet') {
       const pr = this.design.cycle === 'ramjet' ? 4.5 : this.design.pressureRatio;
@@ -291,8 +297,11 @@ export class TestStandRunner {
     this.chamberPressureBar += (targetPressureBar - this.chamberPressureBar) * response;
     this.thrustN += (targetThrustN - this.thrustN) * response;
 
-    const eqTempK = AMBIENT_TEMP_K + (tempLimitK - AMBIENT_TEMP_K) * (0.18 + 0.76 * stressRatio);
-    const tauHeat = stressRatio > 1.05 ? 4.8 : 6.4;
+    const heatFrac = stressRatio <= 1
+      ? 0.16 + 0.82 * stressRatio
+      : 1.04 + 0.9 * (stressRatio - 1);
+    const eqTempK = AMBIENT_TEMP_K + (tempLimitK - AMBIENT_TEMP_K) * heatFrac;
+    const tauHeat = stressRatio > 1 ? 4.4 : 6.4;
     const thermalRate = 1 - Math.exp(-dt / (eqTempK >= this.throatTempK ? tauHeat : 5.2));
     this.throatTempK += (eqTempK - this.throatTempK) * thermalRate;
 
