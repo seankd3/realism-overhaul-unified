@@ -89,6 +89,7 @@ function flightComputerStrip(avionicsTier: AvionicsTier): string {
       <span class="km-fc-pill" data-fc="stage">STG 1/1</span>
       <span class="km-fc-readout"><small>AP</small><b data-fc="ap">—</b></span>
       <span class="km-fc-readout"><small>PE</small><b data-fc="pe">—</b></span>
+      <span class="km-fc-comms" data-fc="comms" data-tone="crew" title="Onboard pilot control">LOCAL CREW</span>
     </div>
     <div class="km-fc-group km-fc-modes" role="group" aria-label="Guidance mode (Avionics Tier ${avionicsTier})">
       <span class="km-fc-tier" title="Active flight computer avionics tier">FC T${avionicsTier}</span>
@@ -123,6 +124,12 @@ function status(s: SimSnapshot): string {
   return s.thrustN > 0 ? `S${stg} Burn` : `S${stg} Coast`;
 }
 
+export interface FlightCommsDisplay {
+  readonly label: string;
+  readonly detail: string;
+  readonly tone: 'crew' | 'ok' | 'delayed' | 'lost';
+}
+
 export interface FlightHudCallbacks {
   readonly onMute: (muted: boolean) => void;
   readonly onRecover?: () => void;
@@ -143,6 +150,7 @@ export class FlightHud {
   private readonly stageEl: HTMLElement | null;
   private readonly apEl: HTMLElement | null;
   private readonly peEl: HTMLElement | null;
+  private readonly commsEl: HTMLElement | null;
   private readonly guidanceBtns: NodeListOf<HTMLButtonElement>;
   private readonly crew?: CrewPortraitWidget;
 
@@ -180,6 +188,7 @@ export class FlightHud {
     this.stageEl = this.element.querySelector('[data-fc="stage"]');
     this.apEl = this.element.querySelector('[data-fc="ap"]');
     this.peEl = this.element.querySelector('[data-fc="pe"]');
+    this.commsEl = this.element.querySelector('[data-fc="comms"]');
     this.guidanceBtns = this.element.querySelectorAll('button[data-guidance]');
 
     this.mute?.addEventListener('click', () => {
@@ -232,6 +241,13 @@ export class FlightHud {
     if (!this.ivaBtn) return;
     this.ivaBtn.setAttribute('aria-pressed', String(active));
     this.ivaBtn.innerHTML = active ? 'External <kbd>C</kbd>' : 'Cockpit <kbd>C</kbd>';
+  }
+
+  setCommsStatus(status: FlightCommsDisplay): void {
+    if (!this.commsEl) return;
+    if (this.commsEl.textContent !== status.label) this.commsEl.textContent = status.label;
+    if (this.commsEl.dataset.tone !== status.tone) this.commsEl.dataset.tone = status.tone;
+    if (this.commsEl.title !== status.detail) this.commsEl.title = status.detail;
   }
 
   update(s: SimSnapshot, throttle = s.throttle): void {

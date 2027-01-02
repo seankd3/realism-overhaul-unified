@@ -1,0 +1,315 @@
+.km-ops {
+  --ops-ink: #f4efe2;
+  --ops-dim: #aeb7c4;
+  --ops-cyan: #72dcff;
+  --ops-amber: #ffc477;
+  --ops-green: #7cefb9;
+  --ops-red: #ff8584;
+  --ops-mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  color: var(--ops-ink);
+  font: 500 11.5px/1.35 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.km-ops *, .km-ops *::before, .km-ops *::after {
+  box-sizing: border-box;
+}
+
+.km-ops-panel {
+  background: linear-gradient(170deg, rgb(18 25 35 / 92%), rgb(9 13 20 / 90%));
+  border: 1px solid rgb(160 212 240 / 24%);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 54%), inset 0 1px rgb(255 246 227 / 8%);
+  backdrop-filter: blur(8px);
+}
+
+.km-ops-topbar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 14px;
+  pointer-events: auto;
+}
+
+.km-ops-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.km-ops-tag {
+  font: 700 12px var(--ops-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ops-cyan);
+  white-space: nowrap;
+}
+
+.km-ops-pill {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid rgb(124 239 185 / 38%);
+  background: rgb(124 239 185 / 12%);
+  font: 700 10.5px var(--ops-mono);
+  color: var(--ops-green);
+  white-space: nowrap;
+}
+
+.km-ops-funds {
+  font: 600 11.5px var(--ops-mono);
+  color: var(--ops-amber);
+  white-space: nowrap;
+}
+
+.km-ops-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.km-ops-nav a {
+  text-decoration: none;
+  color: var(--ops-ink);
+  font: 500 11.5px/1.2 system-ui, sans-serif;
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.km-ops-nav a:hover {
+  background: rgb(114 220 255 / 14%);
+  border-color: rgb(114 220 255 / 42%);
+  color: var(--ops-cyan);
+}
+
+.km-ops-nav a[aria-current="page"] {
+  background: rgb(255 196 119 / 16%);
+  border-color: rgb(255 196 119 / 52%);
+  color: var(--ops-amber);
+}
+
+.km-ops-deck {
+  position: absolute;
+  top: 66px;
+  left: 12px;
+  width: 348px;
+  max-height: calc(100vh - 178px);
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  pointer-events: auto;
+}
+
+.km-ops-worlds {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.km-ops-card {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 3.5%);
+  border: 1px solid rgb(160 212 240 / 16%);
+}
+
+.km-ops-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: 700 9.5px var(--ops-mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ops-cyan);
+  margin-bottom: 5px;
+}
+
+.km-ops-kv {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+  margin: 0;
+}
+
+.km-ops-kv dt {
+  font: 600 9px var(--ops-mono);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ops-dim);
+}
+
+.km-ops-kv dd {
+  margin: 1px 0 0;
+  font: 700 12px var(--ops-mono);
+  color: var(--ops-ink);
+}
+
+.km-ops-sats {
+  margin: 6px 0 7px;
+  font: 600 10.5px var(--ops-mono);
+  color: var(--ops-dim);
+}
+
+.km-ops-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.km-ops button {
+  appearance: none;
+  border: 1px solid rgb(238 220 186 / 26%);
+  border-radius: 5px;
+  background: rgb(255 246 227 / 7%);
+  color: var(--ops-ink);
+  font: 600 11px/1.2 var(--ops-mono);
+  padding: 5px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.km-ops button:hover:not(:disabled) {
+  background: rgb(114 220 255 / 16%);
+  border-color: rgb(114 220 255 / 55%);
+  color: var(--ops-cyan);
+}
+
+.km-ops button[aria-pressed="true"] {
+  background: rgb(255 196 119 / 18%);
+  border-color: rgb(255 196 119 / 68%);
+  color: var(--ops-amber);
+}
+
+.km-ops button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.km-ops-btn-primary {
+  border-color: rgb(124 239 185 / 55%);
+  background: rgb(124 239 185 / 13%);
+  color: var(--ops-green);
+}
+
+.km-ops-shear {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgb(160 212 240 / 14%);
+  font: 600 10.5px var(--ops-mono);
+  color: var(--ops-dim);
+}
+
+.km-ops-shear b {
+  color: var(--ops-ink);
+}
+
+.km-ops-comms {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgb(160 212 240 / 14%);
+  font: 600 10.5px var(--ops-mono);
+  color: var(--ops-green);
+}
+
+.km-ops-comms[data-tone="lost"] {
+  color: var(--ops-red);
+}
+
+.km-ops-comms[data-tone="delayed"] {
+  color: var(--ops-amber);
+}
+
+.km-ops-bottom {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  pointer-events: auto;
+}
+
+.km-ops-cd-meta {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.km-ops-cd-cell {
+  display: flex;
+  flex-direction: column;
+}
+
+.km-ops-cd-cell span {
+  font: 600 9px var(--ops-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ops-dim);
+}
+
+.km-ops-cd-cell strong {
+  margin-top: 1px;
+  font: 700 13px var(--ops-mono);
+  color: var(--ops-ink);
+  white-space: nowrap;
+}
+
+.km-ops-go {
+  padding: 3px 8px;
+  border-radius: 4px;
+  font: 700 10.5px var(--ops-mono);
+  letter-spacing: 0.06em;
+  background: rgb(124 239 185 / 16%);
+  border: 1px solid rgb(124 239 185 / 55%);
+  color: var(--ops-green);
+  white-space: nowrap;
+}
+
+.km-ops-go[data-go="false"] {
+  background: rgb(255 133 132 / 18%);
+  border-color: rgb(255 133 132 / 60%);
+  color: var(--ops-red);
+}
+
+.km-ops-cd-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.km-ops-launch-link {
+  text-decoration: none;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid rgb(255 196 119 / 60%);
+  background: rgb(255 196 119 / 16%);
+  color: var(--ops-amber);
+  font: 700 11px/1.2 var(--ops-mono);
+  white-space: nowrap;
+}
+
+.km-ops-launch-link:hover {
+  background: rgb(255 196 119 / 28%);
+  color: var(--ops-ink);
+}

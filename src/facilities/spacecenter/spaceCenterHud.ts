@@ -81,7 +81,9 @@ export class SpaceCenterHud {
           `<button type="button" data-facility="${id}">${FACILITIES[id].shortLabel}</button>`,
         ).join('')}
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
-        <button type="button" data-facility="frontier">Frontier Aviation</button>
+        <button type="button" data-facility="ops">Ops Globe</button>
+        <button type="button" data-facility="docking">Orbital Docking</button>
+        <button type="button" data-facility="frontier">Frontier</button>
         <button type="button" data-facility="reentry">Reentry</button>
         <button type="button" data-facility="lunar">Cinder Moon</button>
         <button type="button" data-facility="alien">Alien Worlds</button>
@@ -91,9 +93,9 @@ export class SpaceCenterHud {
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
         <button type="button" data-facility="gallery">Showroom</button>
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
-        <button type="button" data-facility="spaceport">Spaceport Builder</button>
+        <button type="button" data-facility="spaceport">Spaceport</button>
         <button type="button" data-facility="workbench">Workbench</button>
-        <button type="button" data-facility="heritage">Heritage Hall</button>
+        <button type="button" data-facility="heritage">Heritage</button>
       </nav>
     `;
 
@@ -150,7 +152,7 @@ export class SpaceCenterHud {
       () => options.onOpenShowroom(),
       { signal },
     );
-    for (const scene of ['spaceport', 'workbench', 'heritage', 'contracts', 'frontier', 'lunar', 'reentry', 'alien'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
+    for (const scene of ['spaceport', 'workbench', 'heritage', 'contracts', 'frontier', 'lunar', 'reentry', 'alien', 'ops', 'docking'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
       this.element.querySelector(`button[data-facility="${scene}"]`)!.addEventListener(
         'click',
         () => options.onNavigate(resolveSlice2Route(scene, options.time)),

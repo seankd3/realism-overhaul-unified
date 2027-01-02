@@ -41,7 +41,7 @@ export interface TestStandRunResult {
 }
 export type FlightOutcome = 'recovered' | 'anomaly-survived' | 'lost';
 export interface FlightDebriefInput {
-  readonly craftName: string; readonly siteId: SiteId; readonly durationSec: number;
+  readonly craftName: string; readonly craftId?: string; readonly siteId: SiteId; readonly durationSec: number;
   readonly peakAltitudeM: number; readonly peakMach: number;
   readonly peakDynamicPressurePa: number; readonly peakGLoad: number;
   readonly telemetrySamples?: readonly FlightTelemetrySample[]; readonly anomalyCause?: string;

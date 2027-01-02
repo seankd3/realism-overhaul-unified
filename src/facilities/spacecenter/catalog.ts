@@ -173,10 +173,12 @@ export type SpaceCenterSlice2Scene =
   | 'frontier'
   | 'lunar'
   | 'reentry'
-  | 'alien';
+  | 'alien'
+  | 'ops'
+  | 'docking';
 
 export function resolveSlice2Route(scene: SpaceCenterSlice2Scene, time: TimeOfDay): SceneRoute {
-  if (scene === 'contracts' || scene === 'lunar' || scene === 'reentry') {
+  if (scene === 'contracts' || scene === 'lunar' || scene === 'reentry' || scene === 'ops' || scene === 'docking') {
     return { scene, site: 'cape', craft: 'orbiter-1', time, autostart: false };
   }
   if (scene === 'alien') {

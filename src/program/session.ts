@@ -42,12 +42,20 @@ import {
   parseSessionJson, resolveCraftAircraftSpec, resolveEngineMaturity, seedStarterEngineMaturities,
   storeEngineMaturity, syncCertifiedEnginesForMaturity,
 } from './sessionWave6.ts';
+import type { ControlCenterLevel, ExplorationFogState, ExplorationWorldId, SatelliteRole } from './explorationFog.ts';
+import {
+  applyControlCenterUpgrade, applyDebriefWave8Updates, applyRecordManualDocking, applyRecordProvenLaunch,
+  applyRevealExplorationByFlight, applySatelliteScanWithFrontier, createInitialWave8State,
+  getProvenLaunchFamilyCount, migrateWave8State, syncWeatherStationsWithFrontier,
+  type ControlCenterUpgradeResult, type Wave8SessionState,
+} from './sessionWave8.ts';
 
 export {
   engineDesignToSpec, STARTER_ENGINES,
   type FlightDebriefInput, type StarterEnginePreset, type TechUnlockResult,
   type TestStandOutcome, type TestStandRunResult,
 } from './sessionState.ts';
+export type { ControlCenterUpgradeResult } from './sessionWave8.ts';
 
 export class GameSession {
   private programState: ProgramState;
@@ -65,6 +73,7 @@ export class GameSession {
   private completedContractIds: string[] = [];
   private frontier: FrontierNetworkState = createInitialFrontierState();
   private engineMaturities: Record<string, EngineMaturity> = {};
+  private wave8: Wave8SessionState = createInitialWave8State();
 
   constructor(agencyName = 'Karman Aerospace') {
     this.programState = createInitialProgramState(agencyName);
@@ -97,34 +106,55 @@ export class GameSession {
   getActiveContractId(): string | null { return this.activeContractId; }
   getCompletedContractIds(): readonly string[] { return [...this.completedContractIds]; }
   getFrontier(): FrontierNetworkState { return structuredClone(this.frontier); }
+  getExploration(): ExplorationFogState { return structuredClone(this.wave8.exploration); }
+  getProvenLaunchCount(familyId: string): number { return getProvenLaunchFamilyCount(this.wave8.provenLaunchFamilies, familyId); }
+  getProvenManualDockings(): number { return this.wave8.provenManualDockings; }
+
+  upgradeControlCenter(targetLevel: ControlCenterLevel): ControlCenterUpgradeResult {
+    const out = applyControlCenterUpgrade(this.wave8, this.programState, targetLevel);
+    this.wave8 = out.wave8; this.programState = out.programState;
+    return out.result;
+  }
+  revealExplorationByFlight(worldId: ExplorationWorldId, latDeg: number, lonDeg: number, radiusKm: number): ExplorationFogState {
+    this.wave8 = applyRevealExplorationByFlight(this.wave8, worldId, latDeg, lonDeg, radiusKm);
+    return this.getExploration();
+  }
+  recordSatelliteScan(worldId: ExplorationWorldId, inclinationDeg: number, swathWidthKm: number, role: SatelliteRole): ExplorationFogState {
+    this.wave8 = applySatelliteScanWithFrontier(this.wave8, this.frontier, worldId, inclinationDeg, swathWidthKm, role);
+    return this.getExploration();
+  }
+  recordProvenLaunch(familyId: string): number {
+    const out = applyRecordProvenLaunch(this.wave8, familyId);
+    this.wave8 = out.wave8; return out.count;
+  }
+  recordManualDocking(): number {
+    const out = applyRecordManualDocking(this.wave8);
+    this.wave8 = out.wave8; return out.count;
+  }
 
   proveFrontierRoute(report: FrontierFlightReport, aircraftSpec?: AircraftPerformanceSpec): ProveFrontierRouteResult {
     const spec = aircraftSpec ?? resolveCraftAircraftSpec(this.savedCraft, report.aircraftBlueprintId);
     const out = applyFrontierProve(this.frontier, this.programState, report, spec);
-    this.frontier = out.frontier;
-    this.programState = out.programState;
+    this.frontier = out.frontier; this.programState = out.programState;
+    this.wave8 = { ...this.wave8, exploration: syncWeatherStationsWithFrontier(this.wave8.exploration, this.frontier) };
     if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
     return out.result;
   }
 
   dispatchFrontierSortie(routeId: string, payloadKg: number): AutomatedSortieResult {
     const out = applyFrontierSortie(this.frontier, this.programState, routeId, payloadKg);
-    this.frontier = out.frontier;
-    this.programState = out.programState;
+    this.frontier = out.frontier; this.programState = out.programState;
+    this.wave8 = { ...this.wave8, exploration: syncWeatherStationsWithFrontier(this.wave8.exploration, this.frontier) };
     if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
     return out.result;
   }
 
-  getEngineMaturity(design: EngineDesign): EngineMaturity {
-    return resolveEngineMaturity(this.engineMaturities, design);
-  }
-
+  getEngineMaturity(design: EngineDesign): EngineMaturity { return resolveEngineMaturity(this.engineMaturities, design); }
   setEngineMaturity(maturity: EngineMaturity): EngineMaturity {
     const stored = storeEngineMaturity(this.engineMaturities, maturity);
     syncCertifiedEnginesForMaturity(this.certifiedEngines, this.programState, stored);
     return stored;
   }
-
   applyEngineFaultFix(design: EngineDesign, faultId: HardwareFaultId): EngineMaturity {
     const updated = fixEngineFault(this.engineMaturities, design, faultId);
     syncCertifiedEnginesForMaturity(this.certifiedEngines, this.programState, updated);
@@ -133,13 +163,10 @@ export class GameSession {
 
   acceptContract(contractId: string): boolean {
     if (this.completedContractIds.includes(contractId)) return false;
-    const unlockedTechIds = unlockedTechIdsFor(this.programState);
-    const available = getAvailableContracts(this.programState.sciencePoints, unlockedTechIds);
+    const available = getAvailableContracts(this.programState.sciencePoints, unlockedTechIdsFor(this.programState));
     if (!available.some((c) => c.id === contractId)) return false;
-    this.activeContractId = contractId;
-    return true;
+    this.activeContractId = contractId; return true;
   }
-
   clearActiveContract(): void { this.activeContractId = null; }
 
   getSnapshot(): GameSessionSnapshot {
@@ -156,14 +183,11 @@ export class GameSession {
 
   updateSpaceport(site: SpaceportState): SpaceportState {
     if (!isValidSpaceportState(site)) throw new RangeError('Invalid spaceport state');
-    this.spaceport = structuredClone(site);
-    return this.getSpaceport();
+    this.spaceport = structuredClone(site); return this.getSpaceport();
   }
-
   private spaceportCommandResult() {
     return { site: this.getSpaceport(), funds: this.programState.funds, calendarDate: formatDate(this.programState.epochSec) };
   }
-
   buildSpaceportFacility(facility: Facility, costFunds?: number): { site: SpaceportState; funds: number; calendarDate: string } {
     const cost = costFunds ?? facilityCostFunds(facility.type, 'class' in facility ? facility.class : undefined);
     if (!Number.isFinite(cost) || cost < 0) throw new RangeError('Invalid facility cost');
@@ -172,22 +196,14 @@ export class GameSession {
     this.programState = { ...this.programState, funds: this.programState.funds - cost };
     return this.spaceportCommandResult();
   }
-
   buySpaceportPropellant(farmId: string, fluid: GroundFluid, kg: number) {
     const purchased = purchasePropellant(this.spaceport, farmId, fluid, kg, this.programState.funds);
-    this.spaceport = purchased.site;
-    this.programState = { ...this.programState, funds: purchased.funds };
+    this.spaceport = purchased.site; this.programState = { ...this.programState, funds: purchased.funds };
     return this.spaceportCommandResult();
   }
-
-  waitDays(days: number) {
-    this.advanceDays(days);
-    return this.spaceportCommandResult();
-  }
-
+  waitDays(days: number) { this.advanceDays(days); return this.spaceportCommandResult(); }
   assignCrew(crewIds: readonly string[]): HeritageState {
-    this.heritage = assignCrewToMission(this.heritage, crewIds);
-    return this.getHeritage();
+    this.heritage = assignCrewToMission(this.heritage, crewIds); return this.getHeritage();
   }
 
   retireActiveCraft(overrides: Partial<RetireCraftInput> = {}): HeritageState {
@@ -209,16 +225,12 @@ export class GameSession {
     return this.getHeritage();
   }
 
-  saveComponent(entry: {
-    readonly id?: string; readonly name: string; readonly design: WorkbenchDesign;
-  }): SavedComponentEntry {
+  saveComponent(entry: { readonly id?: string; readonly name: string; readonly design: WorkbenchDesign }): SavedComponentEntry {
     const saved = normalizeSavedComponent(entry);
     const idx = this.savedComponents.findIndex((c) => c.id === saved.id);
-    if (idx >= 0) this.savedComponents[idx] = saved;
-    else this.savedComponents.push(saved);
+    if (idx >= 0) this.savedComponents[idx] = saved; else this.savedComponents.push(saved);
     return structuredClone(saved);
   }
-
   recordTestStandRun(
     name: string, design: EngineDesign, burnSec: number, outcome: TestStandOutcome,
     anomalyCause?: string, failureKind?: NonNullable<StaticFireRecord['failure']>,
@@ -262,18 +274,14 @@ export class GameSession {
     if (!entry.id.trim() || !entry.name.trim()) throw new RangeError('Craft id and name are required');
     const saved = structuredClone(entry);
     const idx = this.savedCraft.findIndex((c) => c.id === saved.id);
-    if (idx >= 0) this.savedCraft[idx] = saved;
-    else this.savedCraft.push(saved);
+    if (idx >= 0) this.savedCraft[idx] = saved; else this.savedCraft.push(saved);
     return structuredClone(saved);
   }
-
   setActiveCraft(id: string): CustomCraftEntry {
     const found = this.savedCraft.find((c) => c.id === id);
     if (!found) throw new RangeError(`Unknown craft id: ${id}`);
-    this.activeCraftId = found.id;
-    return structuredClone(found);
+    this.activeCraftId = found.id; return structuredClone(found);
   }
-
   getActiveCraft(): CustomCraftEntry {
     return structuredClone(this.savedCraft.find((c) => c.id === this.activeCraftId) ?? this.savedCraft[0]!);
   }
@@ -314,8 +322,8 @@ export class GameSession {
     const slice2 = applySlice2FlightUpdates(
       this.knowledge, this.heritage, input, milestonesHit, formatDate(this.programState.epochSec),
     );
-    this.knowledge = slice2.knowledge;
-    this.heritage = slice2.heritage;
+    this.knowledge = slice2.knowledge; this.heritage = slice2.heritage;
+    this.wave8 = applyDebriefWave8Updates(this.wave8, input);
     this.lastDebrief = {
       id: `flight-${this.flightCount}`, craftName: input.craftName, siteId: input.siteId,
       durationSec: input.durationSec, peakAltitudeM: input.peakAltitudeM, peakMach: input.peakMach,
@@ -350,6 +358,8 @@ export class GameSession {
       savedComponents: this.savedComponents,
       activeContractId: this.activeContractId, completedContractIds: this.completedContractIds,
       frontier: this.frontier, engineMaturities: this.engineMaturities,
+      exploration: this.wave8.exploration, provenLaunchFamilies: this.wave8.provenLaunchFamilies,
+      provenManualDockings: this.wave8.provenManualDockings,
     });
   }
 
@@ -358,9 +368,7 @@ export class GameSession {
     if (!parsed) return new GameSession();
     const { raw: p, programState, certifiedEngines, savedCraft } = parsed;
     const s = new GameSession(programState.agencyName);
-    s.programState = programState;
-    s.certifiedEngines = certifiedEngines;
-    s.savedCraft = savedCraft;
+    s.programState = programState; s.certifiedEngines = certifiedEngines; s.savedCraft = savedCraft;
     const rawActive = typeof p.activeCraftId === 'string' ? p.activeCraftId : '';
     s.activeCraftId = s.savedCraft.some((c) => c.id === rawActive) ? rawActive : s.savedCraft[0]!.id;
     s.lastDebrief = isObj(p.lastDebrief) && typeof p.lastDebrief.id === 'string'
@@ -368,14 +376,13 @@ export class GameSession {
     s.achievedMilestones = new Set(Array.isArray(p.achievedMilestones) ? p.achievedMilestones.filter((m): m is string => typeof m === 'string') : []);
     s.flightCount = typeof p.flightCount === 'number' && Number.isInteger(p.flightCount) && p.flightCount >= 0 ? p.flightCount : 0;
     s.spaceport = isValidSpaceportState(p.spaceport) ? structuredClone(p.spaceport) : createStarterCapeSpaceport();
-    s.knowledge = migrateKnowledgeState(p.knowledge);
-    s.heritage = migrateHeritageState(p.heritage);
+    s.knowledge = migrateKnowledgeState(p.knowledge); s.heritage = migrateHeritageState(p.heritage);
     s.savedComponents = migrateSavedComponents(p.savedComponents);
     const contracts = migrateContractState(p.activeContractId, p.completedContractIds);
-    s.activeContractId = contracts.activeContractId;
-    s.completedContractIds = contracts.completedContractIds;
+    s.activeContractId = contracts.activeContractId; s.completedContractIds = contracts.completedContractIds;
     s.frontier = migrateFrontierState(p.frontier);
     s.engineMaturities = { ...seedStarterEngineMaturities(), ...migrateEngineMaturities(p.engineMaturities) };
+    s.wave8 = migrateWave8State(p, s.frontier);
     return s;
   }
 }

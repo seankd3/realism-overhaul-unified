@@ -15,7 +15,9 @@ export type SceneId =
   | 'frontier'
   | 'lunar'
   | 'reentry'
-  | 'alien';
+  | 'alien'
+  | 'ops'
+  | 'docking';
 
 export type VabMode = 'hangar' | 'vab';
 
@@ -50,7 +52,9 @@ function isSceneId(value: string | null): value is SceneId {
     value === 'frontier' ||
     value === 'lunar' ||
     value === 'reentry' ||
-    value === 'alien'
+    value === 'alien' ||
+    value === 'ops' ||
+    value === 'docking'
   );
 }
 

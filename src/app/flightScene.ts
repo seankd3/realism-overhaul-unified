@@ -1,6 +1,6 @@
 import { Vector3 } from 'three/webgpu';
 import type {
-  AvionicsTier, FlightDebriefSummary, FlightReply,
+  AvionicsTier, FlightDebriefSummary, FlightReply, SimSnapshot,
 } from '../contracts/index.ts';
 import { isCrewedBlueprint, partStage, stageCount } from '../contracts/hardware.ts';
 import { FlightDebriefOverlay, FlightRecordTracker } from '../experience/debrief.ts';
@@ -8,8 +8,17 @@ import {
   createCockpitIvaOverlay,
   ExperienceController,
   resolveCockpitPanelEra,
+  type FlightCommsDisplay,
 } from '../experience/index.ts';
+import { EARTH_BODY } from '../data/worlds.ts';
 import { buildGalleryStage, buildVesselMesh } from '../hardware/index.ts';
+import {
+  createLaunchSiteGroundStations,
+  createOccludingBodyFromPack,
+  solveCommsRoute,
+  type AntennaClass,
+  type CommsRelayNode,
+} from '../program/commsNetwork.ts';
 import { getPayloadContract, withActivePayload } from '../program/payloads.ts';
 import { createWorldScene } from '../world/index.ts';
 import { createFlight } from './flight.ts';
@@ -57,6 +66,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
       const activeSession = getSession();
       recordedDebrief = activeSession.recordFlightDebrief({
         craftName: blueprint.name,
+        craftId: blueprint.customId ?? blueprint.id,
         siteId: route.site,
         durationSec: rec.durationSec,
         peakAltitudeM: rec.peakAltitudeM,
@@ -78,7 +88,60 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
     debrief.show(recordedDebrief);
   };
 
-  const mapController = isFlight ? new FlightMapController(scene, root, canvas) : null;
+  const mapController = isFlight ? new FlightMapController(scene, root, canvas, {
+    getExploration: () => getSession().getExploration(),
+    getProvenRouteIds: () => getSession().getFrontier().provenRoutes.map(r => r.id),
+    getEpochSec: () => getSession().getProgramState().epochSec,
+  }) : null;
+  const aureliaOccluder = createOccludingBodyFromPack('aurelia');
+  const vesselAntenna: AntennaClass = avionicsTier >= 4 ? 'xband-dish' : avionicsTier >= 2 ? 'sband-medium' : 'vhf-omni';
+
+  const evaluateFlightComms = (snap: SimSnapshot): FlightCommsDisplay => {
+    const activeSession = getSession();
+    const exploration = activeSession.getExploration();
+    const rotRad = snap.simTimeSec * EARTH_BODY.rotationRateRadS;
+    const stations = createLaunchSiteGroundStations(exploration.controlCenterLevel, rotRad);
+    const relayCount = Math.min(6, exploration.satellites.commsSats);
+    const relays: CommsRelayNode[] = [];
+    const relayR = EARTH_BODY.radiusM + 1_200_000;
+    for (let i = 0; i < relayCount; i++) {
+      const lon = (Math.PI * 2 * i) / relayCount + rotRad * 0.25;
+      relays.push({
+        id: `comms-relay-${i + 1}`,
+        positionM: [relayR * Math.cos(lon), relayR * Math.sin(lon), 0],
+        antennaClass: 'sband-medium',
+        active: true,
+      });
+    }
+    const routeRes = solveCommsRoute({
+      vesselPositionM: [snap.posEciM[0] ?? 0, snap.posEciM[1] ?? 0, snap.posEciM[2] ?? 0],
+      vesselAntenna,
+      isCrewed: crewed,
+      avionicsTier,
+      groundStations: stations,
+      relays,
+      occluders: [aureliaOccluder],
+      inPlasmaBlackout: snap.stagnationHeatFluxWM2 > 350_000,
+    });
+    if (routeRes.controlMode === 'local-crew') {
+      return { label: 'LOCAL CREW', detail: 'Onboard pilot control (0 ms delay)', tone: 'crew' };
+    }
+    if (routeRes.connected) {
+      const pct = Math.round(routeRes.signalStrength * 100);
+      const delay = routeRes.oneWayDelaySec < 0.05
+        ? `${Math.round(routeRes.oneWayDelaySec * 1000)}ms`
+        : `${routeRes.oneWayDelaySec.toFixed(2)}s`;
+      const kind = routeRes.routeKind === 'relay' ? 'RELAY' : 'DIRECT';
+      return {
+        label: `${kind} ${pct}% · ${delay}`,
+        detail: `${kind} via ${routeRes.groundStationId ?? 'DSN'} (${Math.round(routeRes.dataRateKbps)} kbps)`,
+        tone: routeRes.controlMode === 'remote-delayed' ? 'delayed' : 'ok',
+      };
+    }
+    const lostLabel = routeRes.reason === 'plasma-blackout' ? 'BLACKOUT'
+      : routeRes.reason === 'occluded' ? 'OCCLUDED' : 'NO SIGNAL';
+    return { label: lostLabel, detail: `Comms lost (${routeRes.reason})`, tone: 'lost' };
+  };
   const heritage = session.getHeritage();
   const assigned = heritage.roster.find(a => heritage.assignedCrewIds.includes(a.id));
   const crewed = Boolean(isFlight && flightBlueprint && isCrewedBlueprint(flightBlueprint));
@@ -215,6 +278,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
           recover,
           isDebriefVisible: () => debrief?.isVisible() ?? false,
           isMapActive: () => mapController?.isActive() ?? false,
+          isGlobeOverlayAttached: () => Boolean(mapController?.getGlobeOverlay().parent),
           toggleMap,
           isIvaActive: () => ivaActive,
           toggleIva,
@@ -252,6 +316,9 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
         vessel.setEngineVisual(activeThrottle, Math.min(1, activeThrottle * 0.75));
       }
       if (!flight || snapshot) {
+        if (snapshot && isFlight) {
+          experience.setCommsStatus(evaluateFlightComms(snapshot));
+        }
         experience.update(snapshot, dtSec);
         if (ivaActive && snapshot && ivaOverlay) {
           ivaOverlay.update(snapshot, ivaSafetyRules ? { safetyRules: ivaSafetyRules } : undefined);

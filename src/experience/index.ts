@@ -11,7 +11,7 @@ import {
   type CockpitPanelEra,
 } from './cockpitIva.ts';
 import type { CrewPortraitProfile } from './crewPortrait.ts';
-import { FlightHud } from './hud.ts';
+import { FlightHud, type FlightCommsDisplay } from './hud.ts';
 import { FlightInputController } from './input.ts';
 
 export {
@@ -19,6 +19,7 @@ export {
   createCockpitIvaOverlay,
   type CockpitIvaExtra,
   type CockpitPanelEra,
+  type FlightCommsDisplay,
 };
 
 const PANEL_MIN_TIER: Readonly<Record<CockpitPanelEra, number>> = {
@@ -119,6 +120,10 @@ export class ExperienceController {
 
   setIvaActive(active: boolean): void {
     this.hud.setIvaActive(active);
+  }
+
+  setCommsStatus(status: FlightCommsDisplay): void {
+    this.hud.setCommsStatus(status);
   }
 
   recenter(): void {

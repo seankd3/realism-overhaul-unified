@@ -233,6 +233,8 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
     case 'lunar':
     case 'reentry':
     case 'alien':
+    case 'ops':
+    case 'docking':
       return mountSlice2Scene(ctx);
   }
 }

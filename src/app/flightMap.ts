@@ -3,8 +3,24 @@ import {
   type PerspectiveCamera, type Scene,
 } from 'three/webgpu';
 import type { SimSnapshot } from '../contracts/sim.ts';
+import { FRONTIER_AIRFIELD_LIST } from '../data/frontierNetwork.ts';
 import { EARTH_BODY } from '../data/worlds.ts';
+import {
+  createInitialExplorationState,
+  getControlCenterCapabilities,
+  getDiscoveredAirfields,
+  getWorldCoverageFraction,
+  type ExplorationFogState,
+} from '../program/explorationFog.ts';
+import { sampleWorldWeather } from '../program/weatherAndCountdown.ts';
+import { createGlobeOverlayRig, type GlobeOverlayRig, type GlobeStormCell } from '../world/globeOverlay.ts';
 import { OrbitMapScene } from '../world/orbitMap.ts';
+
+export interface FlightMapOptions {
+  readonly getExploration?: () => ExplorationFogState;
+  readonly getProvenRouteIds?: () => readonly string[];
+  readonly getEpochSec?: () => number;
+}
 
 function formatEta(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '—';
@@ -19,39 +35,66 @@ function formatAltKm(altM: number): string {
   return `${(altM / 1000).toFixed(1)} km`;
 }
 
+export function buildAureliaStormCells(epochSec: number): readonly GlobeStormCell[] {
+  const safeEpoch = Number.isFinite(epochSec) && epochSec >= 0 ? epochSec : 0;
+  const cells: GlobeStormCell[] = [];
+  for (const field of FRONTIER_AIRFIELD_LIST) {
+    const sample = sampleWorldWeather(field.id, safeEpoch);
+    if (sample.stormIndex >= 0.55) {
+      cells.push({
+        id: field.id,
+        latDeg: field.latDeg,
+        lonDeg: field.lonDeg,
+        radiusKm: 180 + Math.round(sample.stormIndex * 240),
+        intensity: sample.stormIndex,
+      });
+    }
+  }
+  return cells;
+}
+
 export class FlightMapController {
   private readonly mapRoot = new Group();
   private readonly orbitMap = new OrbitMapScene();
+  private readonly globeOverlay: GlobeOverlayRig = createGlobeOverlayRig();
+  private readonly fallbackExploration = createInitialExplorationState();
   private readonly sunLight: DirectionalLight;
   private readonly ambientLight: AmbientLight;
   private readonly mapBackground = new Color(0x04070d);
   private readonly camOffset = new Vector3();
   private readonly overlay = document.createElement('div');
-  private readonly banner: HTMLElement;
+  private readonly bannerLine: HTMLElement;
+  private readonly explorationLine: HTMLElement;
   private readonly apBadge: HTMLElement;
   private readonly peBadge: HTMLElement;
   private readonly events = new AbortController();
   private active = false;
-  private yaw = 0.65;
-  private elevation = 0.42;
+  private yaw = -0.18;
+  private elevation = 0.46;
   private distance = 18.5;
-  private desiredYaw = 0.65;
-  private desiredElevation = 0.42;
+  private desiredYaw = -0.18;
+  private desiredElevation = 0.46;
   private desiredDistance = 18.5;
   private drag?: { pointerId: number; x: number; y: number };
   private readonly previousBackground: Scene['background'];
   private lastBannerText = '';
+  private lastExplorationText = '';
   private lastApHtml = '';
   private lastPeHtml = '';
+  private lastStormBucket = -1;
+  private cachedStormCells: readonly GlobeStormCell[] = [];
 
   constructor(
     private readonly scene: Scene,
     private readonly root: HTMLElement,
     private readonly canvas: HTMLElement,
+    private readonly options?: FlightMapOptions,
   ) {
     this.previousBackground = scene.background;
     this.mapRoot.name = 'orbital-map-root';
     this.mapRoot.visible = false;
+
+    this.orbitMap.add(this.globeOverlay);
 
     this.sunLight = new DirectionalLight(0xfff4e0, 2.3);
     this.sunLight.position.set(22, 14, 18);
@@ -63,11 +106,15 @@ export class FlightMapController {
     this.overlay.dataset.active = 'false';
     this.overlay.setAttribute('aria-label', 'Orbital Map View');
     this.overlay.innerHTML = `
-      <div class="km-map-banner" data-map="banner">ORBITAL MAP</div>
+      <div class="km-map-banner" data-map="banner">
+        <div data-map="orbit">ORBITAL MAP</div>
+        <div class="km-map-banner-sub" data-map="exploration"></div>
+      </div>
       <div class="km-map-badge" data-marker="apoapsis" hidden></div>
       <div class="km-map-badge" data-marker="periapsis" hidden></div>
     `;
-    this.banner = this.overlay.querySelector('[data-map="banner"]')!;
+    this.bannerLine = this.overlay.querySelector('[data-map="orbit"]')!;
+    this.explorationLine = this.overlay.querySelector('[data-map="exploration"]')!;
     this.apBadge = this.overlay.querySelector('[data-marker="apoapsis"]')!;
     this.peBadge = this.overlay.querySelector('[data-marker="periapsis"]')!;
     root.append(this.overlay);
@@ -95,10 +142,16 @@ export class FlightMapController {
       const scale = Math.exp(MathUtils.clamp(e.deltaY * unit * 0.001, -1, 1));
       this.desiredDistance = MathUtils.clamp(this.desiredDistance * scale, 8.5, 160);
     }, { signal, passive: false });
+
+    this.syncExplorationOverlay();
   }
 
   isActive(): boolean {
     return this.active;
+  }
+
+  getGlobeOverlay(): GlobeOverlayRig {
+    return this.globeOverlay;
   }
 
   setActive(next: boolean): void {
@@ -107,6 +160,7 @@ export class FlightMapController {
     this.mapRoot.visible = next;
     this.overlay.dataset.active = String(next);
     this.scene.background = next ? this.mapBackground : this.previousBackground;
+    if (next) this.syncExplorationOverlay();
     if (!next && this.drag) {
       if (this.canvas.hasPointerCapture?.(this.drag.pointerId)) {
         this.canvas.releasePointerCapture(this.drag.pointerId);
@@ -118,6 +172,31 @@ export class FlightMapController {
   toggle(): boolean {
     this.setActive(!this.active);
     return this.active;
+  }
+
+  private syncExplorationOverlay(): void {
+    const exploration = this.options?.getExploration?.() ?? this.fallbackExploration;
+    const provenRouteIds = this.options?.getProvenRouteIds?.() ?? [];
+    const epochSec = this.options?.getEpochSec?.() ?? 0;
+    const stormBucket = Math.floor(Math.max(0, epochSec) / 600);
+    if (stormBucket !== this.lastStormBucket) {
+      this.lastStormBucket = stormBucket;
+      this.cachedStormCells = buildAureliaStormCells(epochSec);
+    }
+    this.globeOverlay.update(exploration, {
+      worldId: 'aurelia',
+      provenRouteIds,
+      stormCells: this.cachedStormCells,
+      cameraDistanceUnits: this.distance,
+    });
+    const caps = getControlCenterCapabilities(exploration);
+    const covPct = (getWorldCoverageFraction(exploration, 'aurelia') * 100).toFixed(1);
+    const discoveredCount = getDiscoveredAirfields(exploration).length;
+    const expText = `LV${caps.level} ${caps.label.toUpperCase()} · AURELIA EXPLORED ${covPct}% · ${discoveredCount}/${FRONTIER_AIRFIELD_LIST.length} AIRFIELDS`;
+    if (expText !== this.lastExplorationText) {
+      this.lastExplorationText = expText;
+      this.explorationLine.textContent = expText;
+    }
   }
 
   update(snapshot: SimSnapshot | null, dtSec: number, camera: PerspectiveCamera): void {
@@ -137,7 +216,9 @@ export class FlightMapController {
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
 
+    this.syncExplorationOverlay();
     if (!snapshot) return;
+
     const orbit = this.orbitMap.update(
       snapshot.posEciM,
       snapshot.velEciMS,
@@ -150,7 +231,7 @@ export class FlightMapController {
     const bannerText = `ORBITAL MAP · INC ${incDeg}° · ECC ${ecc} · PERIOD ${period}`;
     if (bannerText !== this.lastBannerText) {
       this.lastBannerText = bannerText;
-      this.banner.textContent = bannerText;
+      this.bannerLine.textContent = bannerText;
     }
 
     const width = Math.max(1, this.root.clientWidth);
@@ -162,11 +243,11 @@ export class FlightMapController {
     const showAp = Boolean(ap && ap.visible && !orbit.isHyperbolic);
     const showPe = Boolean(pe && pe.visible);
     let apX = showAp ? MathUtils.clamp(ap!.x, 68, width - 68) : 0;
-    let apY = showAp ? MathUtils.clamp(ap!.y, 92, height - 110) : 0;
+    let apY = showAp ? MathUtils.clamp(ap!.y, 118, height - 120) : 0;
     let peX = showPe ? MathUtils.clamp(pe!.x, 68, width - 68) : 0;
-    let peY = showPe ? MathUtils.clamp(pe!.y, 92, height - 110) : 0;
+    let peY = showPe ? MathUtils.clamp(pe!.y, 118, height - 120) : 0;
     if (showAp && showPe && Math.abs(apX - peX) < 140 && Math.abs(apY - peY) < 36) {
-      const midY = MathUtils.clamp((apY + peY) * 0.5, 112, height - 130);
+      const midY = MathUtils.clamp((apY + peY) * 0.5, 136, height - 140);
       apY = midY - 20;
       peY = midY + 20;
     }
@@ -201,6 +282,7 @@ export class FlightMapController {
   dispose(): void {
     this.events.abort();
     this.setActive(false);
+    this.globeOverlay.dispose();
     this.orbitMap.dispose();
     this.sunLight.dispose();
     this.ambientLight.dispose();

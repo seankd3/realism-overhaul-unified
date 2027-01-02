@@ -213,8 +213,8 @@
 .km-sc-dock button {
   border-color: transparent;
   background: transparent;
-  padding: 7px 11px;
-  font-size: 12px;
+  padding: 6px 8px;
+  font-size: 11.5px;
 }
 
 .km-sc-dock button[data-active="true"] {
