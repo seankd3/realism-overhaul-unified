@@ -1,7 +1,15 @@
 import type { CraftId } from './hardware.ts';
 import type { SiteId } from './world.ts';
 
-export type SceneId = 'gallery' | 'flight';
+export type SceneId =
+  | 'spacecenter'
+  | 'teststand'
+  | 'vab'
+  | 'lab'
+  | 'gallery'
+  | 'flight';
+
+export type VabMode = 'hangar' | 'vab';
 
 export type TimeOfDay = 'day' | 'twilight';
 
@@ -11,10 +19,24 @@ export interface SceneRoute {
   readonly craft: CraftId;
   readonly time: TimeOfDay;
   readonly autostart: boolean;
+  readonly mode?: VabMode;
+  readonly customCraftId?: string;
+  readonly fresh?: boolean;
 }
 
 function isSceneId(value: string | null): value is SceneId {
-  return value === 'gallery' || value === 'flight';
+  return (
+    value === 'spacecenter' ||
+    value === 'teststand' ||
+    value === 'vab' ||
+    value === 'lab' ||
+    value === 'gallery' ||
+    value === 'flight'
+  );
+}
+
+function isVabMode(value: string | null): value is VabMode {
+  return value === 'hangar' || value === 'vab';
 }
 
 function isSiteId(value: string | null): value is SiteId {
@@ -40,6 +62,9 @@ export function parseSceneRoute(search: string): SceneRoute {
   const rawCraft = params.get('craft');
   const rawTime = params.get('time');
   const rawAutostart = params.get('autostart');
+  const rawMode = params.get('mode');
+  const rawCustom = params.get('custom');
+  const rawFresh = params.get('fresh');
 
   const scene: SceneId = isSceneId(rawScene) ? rawScene : 'flight';
 
@@ -62,8 +87,20 @@ export function parseSceneRoute(search: string): SceneRoute {
 
   const time: TimeOfDay = isTimeOfDay(rawTime) ? rawTime : 'day';
   const autostart = parseBoolFlag(rawAutostart);
+  const mode = isVabMode(rawMode) ? rawMode : undefined;
+  const customCraftId = rawCustom ? rawCustom.trim() || undefined : undefined;
+  const fresh = parseBoolFlag(rawFresh) ? true : undefined;
 
-  return { scene, site, craft, time, autostart };
+  return {
+    scene,
+    site,
+    craft,
+    time,
+    autostart,
+    ...(mode ? { mode } : {}),
+    ...(customCraftId ? { customCraftId } : {}),
+    ...(fresh ? { fresh } : {}),
+  };
 }
 
 export function formatSceneRoute(route: SceneRoute): string {
@@ -72,10 +109,17 @@ export function formatSceneRoute(route: SceneRoute): string {
   if (route.scene === 'flight') {
     params.set('site', route.site);
     params.set('craft', route.craft);
+    if (route.customCraftId) params.set('custom', route.customCraftId);
+  }
+  if (route.scene === 'vab' && route.mode) {
+    params.set('mode', route.mode);
   }
   params.set('time', route.time);
   if (route.autostart) {
     params.set('autostart', '1');
+  }
+  if (route.fresh) {
+    params.set('fresh', '1');
   }
   return `?${params.toString()}`;
 }

@@ -1,3 +1,4 @@
+import type { EngineDesign } from './engine.ts';
 import type { SiteId, Vec3Tuple } from './world.ts';
 
 export type MaterialId =
@@ -106,12 +107,14 @@ export interface PartBlueprint {
   readonly attachTo?: string;
   readonly aeroSurface?: AeroSurfaceSpec;
   readonly engine?: EngineSpec;
+  readonly engineDesign?: EngineDesign;
 }
 
 export type InitialOrientation = 'horizontal-runway' | 'vertical-pad';
 
 export interface VesselBlueprint {
   readonly id: CraftId;
+  readonly customId?: string;
   readonly name: string;
   readonly description: string;
   readonly defaultSite: SiteId;

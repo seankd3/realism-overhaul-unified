@@ -42,7 +42,9 @@ describe('Architecture boundary & file hygiene', () => {
     const shared = ['contracts', 'data'];
     const allowed: Record<string, string[]> = {
       contracts: [], data: ['contracts'], sim: shared, program: shared, hardware: shared,
-      experience: shared, world: shared, app: [...shared, 'sim', 'program', 'hardware', 'experience', 'world'],
+      experience: shared, world: shared,
+      facilities: [...shared, 'sim', 'program', 'hardware', 'experience', 'world'],
+      app: [...shared, 'sim', 'program', 'hardware', 'experience', 'world', 'facilities'],
     };
     const violations: string[] = [];
     for (const [file, code] of Object.entries(ALL_SRC_MODULES)) {
@@ -54,7 +56,7 @@ describe('Architecture boundary & file hygiene', () => {
         if (!spec || !ts.isStringLiteralLike(spec)) throw Error('Expected explicit module in ' + path);
         const name = spec.text;
         const external = name === '@dimforge/rapier3d-compat' ? owner === 'sim'
-          : /^three(\/|$)/.test(name) && ['hardware', 'experience', 'world', 'app'].includes(owner);
+          : /^three(\/|$)/.test(name) && ['hardware', 'experience', 'world', 'facilities', 'app'].includes(owner);
         if (external) return;
         const target = new URL(name, 'file:///' + path).pathname.split('/');
         if (!name.startsWith('.') || target[1] !== 'src' ||
