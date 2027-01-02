@@ -18,6 +18,15 @@ export interface CertifiedEngineEntry {
   readonly spec: EngineSpec;
 }
 
+export interface PayloadDeliverySummary {
+  readonly contractId: string;
+  readonly contractName: string;
+  readonly status: 'delivered' | 'partial' | 'failed';
+  readonly payoutFunds: number;
+  readonly prestigeDelta: number;
+  readonly reason: string;
+}
+
 export interface FlightDebriefSummary {
   readonly id: string;
   readonly craftName: string;
@@ -32,6 +41,7 @@ export interface FlightDebriefSummary {
   readonly masteryGained: Readonly<Partial<Record<TechDisciplineId, number>>>;
   readonly prestigeGained: number;
   readonly fundsDelta: number;
+  readonly payloadDelivery?: PayloadDeliverySummary | null;
 }
 
 export interface CustomCraftEntry {
@@ -58,4 +68,6 @@ export interface GameSessionSnapshot {
   readonly savedCraft: readonly CustomCraftEntry[];
   readonly activeCraftId: string;
   readonly lastDebrief: FlightDebriefSummary | null;
+  readonly activeContractId?: string | null;
+  readonly completedContractIds?: readonly string[];
 }

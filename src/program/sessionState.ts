@@ -1,7 +1,9 @@
 import type { EngineAnalysis, EngineDesign, JetCycle } from '../contracts/engine.ts';
 import type { EngineSpec } from '../contracts/hardware.ts';
 import type { TechDisciplineId } from '../contracts/program.ts';
-import type { EngineQualification, SavedComponentEntry } from '../contracts/session.ts';
+import type {
+  EngineQualification, PayloadDeliverySummary, SavedComponentEntry,
+} from '../contracts/session.ts';
 import type { FlightTelemetrySample } from '../contracts/sim.ts';
 import type { WorkbenchDesign } from '../contracts/workbench.ts';
 import type { SiteId } from '../contracts/world.ts';
@@ -18,6 +20,9 @@ import {
   createInitialKnowledgeState, migrateKnowledgeState, recordFlightExposure, recordFlightKnowledge,
   type KnowledgeState,
 } from './simFidelity.ts';
+import {
+  evaluatePayloadDelivery, getPayloadContract, type AchievedOrbit,
+} from './payloads.ts';
 import { type SpaceportState } from './spaceport.ts';
 
 export const START_EPOCH_MS = Date.UTC(1951, 0, 1);
@@ -42,6 +47,7 @@ export interface FlightDebriefInput {
   readonly crewed?: boolean; readonly outcome?: FlightOutcome;
   readonly regimeExposureSec?: Partial<Record<ScienceRegimeId, number>>;
   readonly regimeSampleCount?: number;
+  readonly achievedOrbit?: AchievedOrbit;
 }
 export interface TechUnlockResult { readonly ok: boolean; readonly reason?: string; }
 
@@ -234,6 +240,84 @@ export function normalizeSavedComponent(entry: {
   const design = structuredClone(entry.design);
   const id = entry.id?.trim() || design.id.trim() || `comp-${Date.now()}-${slugify(name)}`;
   return { id, name, design: { ...design, id, name } };
+}
+
+export function migrateContractState(
+  rawActive: unknown,
+  rawCompleted: unknown,
+): { activeContractId: string | null; completedContractIds: string[] } {
+  const completedContractIds = Array.isArray(rawCompleted)
+    ? [...new Set(rawCompleted.filter((id): id is string => typeof id === 'string' && Boolean(getPayloadContract(id))))]
+    : [];
+  const activeContractId = typeof rawActive === 'string'
+    && Boolean(getPayloadContract(rawActive))
+    && !completedContractIds.includes(rawActive)
+    ? rawActive
+    : null;
+  return { activeContractId, completedContractIds };
+}
+
+export function evaluateContractForDebrief(
+  activeContractId: string | null,
+  completedContractIds: readonly string[],
+  input: FlightDebriefInput,
+): {
+  readonly delivery: PayloadDeliverySummary | null;
+  readonly activeContractId: string | null;
+  readonly completedContractIds: string[];
+  readonly milestone: string | null;
+} {
+  const completed = [...completedContractIds];
+  if (!activeContractId) {
+    return { delivery: null, activeContractId: null, completedContractIds: completed, milestone: null };
+  }
+  const contract = getPayloadContract(activeContractId);
+  if (!contract) {
+    return { delivery: null, activeContractId: null, completedContractIds: completed, milestone: null };
+  }
+  const isSounding = contract.targetOrbit.minPeriapsisKm < 0;
+  let orbit: AchievedOrbit | null = null;
+  if (input.achievedOrbit) {
+    const reached = input.achievedOrbit.periapsisAltM > EARTH_BODY.atmosphereHeightM
+      || (isSounding && input.achievedOrbit.apoapsisAltM >= contract.targetOrbit.minApoapsisKm * 1000);
+    if (reached) orbit = input.achievedOrbit;
+  }
+  if (!orbit) {
+    const samples = input.telemetrySamples ?? [];
+    const orbSample = samples.find(s => s.phase === 'orbit' && s.perigeeAltM > EARTH_BODY.atmosphereHeightM);
+    if (orbSample) {
+      orbit = {
+        periapsisAltM: orbSample.perigeeAltM,
+        apoapsisAltM: Math.max(orbSample.perigeeAltM, orbSample.maxAltitudeM),
+        inclinationRad: 28.5 * Math.PI / 180,
+      };
+    } else if (isSounding && input.peakAltitudeM >= contract.targetOrbit.minApoapsisKm * 1000) {
+      orbit = { periapsisAltM: -EARTH_BODY.radiusM * 0.5, apoapsisAltM: input.peakAltitudeM, inclinationRad: 0 };
+    }
+  }
+  if (!orbit) {
+    return { delivery: null, activeContractId, completedContractIds: completed, milestone: null };
+  }
+  const res = evaluatePayloadDelivery(contract, orbit, input.peakGLoad, input.peakDynamicPressurePa);
+  const delivery: PayloadDeliverySummary = {
+    contractId: contract.id,
+    contractName: contract.name,
+    status: res.status,
+    payoutFunds: res.payoutFunds,
+    prestigeDelta: res.prestigeDelta,
+    reason: res.reason,
+  };
+  if (res.status === 'delivered' || res.status === 'partial') {
+    if (!completed.includes(contract.id)) completed.push(contract.id);
+    const tag = res.status === 'delivered' ? 'Payload Delivered' : 'Payload Partial';
+    return {
+      delivery,
+      activeContractId: null,
+      completedContractIds: completed,
+      milestone: `${tag}: ${contract.name}`,
+    };
+  }
+  return { delivery, activeContractId: null, completedContractIds: completed, milestone: null };
 }
 
 export {

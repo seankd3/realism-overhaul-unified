@@ -44,7 +44,7 @@ export interface MaterialDef {
   readonly detailScaleM: number;
 }
 
-export type CraftId = 'xplane-0' | 'sounding-0';
+export type CraftId = 'xplane-0' | 'sounding-0' | 'orbiter-1';
 
 export type PartKind =
   | 'nose'

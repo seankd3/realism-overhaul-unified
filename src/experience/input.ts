@@ -1,4 +1,5 @@
 import type { PilotAction, PilotInput } from '../contracts/pilot.ts';
+import type { GuidanceMode, GuidanceTarget } from '../contracts/sim.ts';
 
 const actions: Partial<Record<string, PilotAction>> = {
   KeyG: 'gear', KeyZ: 'full', KeyX: 'cut', Space: 'stage', KeyR: 'reset',
@@ -26,17 +27,24 @@ export class FlightInputController {
   private readonly events = new AbortController();
   private readonly keys = new Set<string>();
   private readonly pending: PilotAction[] = [];
+  private pendingGuidance?: { readonly mode: GuidanceMode; readonly target?: GuidanceTarget };
   pilotActive = false;
 
-  constructor(target: Window = window) {
+  constructor(target: Window = window, onToggleMap?: () => void) {
     const { signal } = this.events;
     target.addEventListener('keydown', event => {
       const { code } = event;
-      if (!bindings.has(code) || event.defaultPrevented || event.metaKey || event.altKey ||
+      if (event.defaultPrevented || event.metaKey || event.altKey ||
           event.isComposing || (event.ctrlKey && !code.startsWith('Control'))) return;
       if (event.target !== target && event.target instanceof Element && event.target.closest(
         'input, textarea, select, [contenteditable], button, summary, a',
       )) return;
+      if (code === 'KeyM' && onToggleMap) {
+        event.preventDefault();
+        if (!event.repeat) onToggleMap();
+        return;
+      }
+      if (!bindings.has(code)) return;
       event.preventDefault();
       if (event.repeat || this.keys.has(code)) return;
       if (code === 'KeyR') this.keys.clear();
@@ -52,8 +60,21 @@ export class FlightInputController {
     }, { signal });
   }
 
+  requestGuidanceMode(mode: GuidanceMode, target?: GuidanceTarget): void {
+    this.pilotActive = true;
+    this.pendingGuidance = { mode, target };
+  }
+
   sample(): PilotInput {
-    return sampleKeys(this.keys, this.pending.splice(0));
+    const base = sampleKeys(this.keys, this.pending.splice(0));
+    if (!this.pendingGuidance) return base;
+    const { mode, target } = this.pendingGuidance;
+    this.pendingGuidance = undefined;
+    return {
+      ...base,
+      guidanceMode: mode,
+      ...(target ? { guidanceTarget: target } : {}),
+    };
   }
 
   dispose(): void {

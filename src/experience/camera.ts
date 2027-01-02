@@ -32,6 +32,7 @@ const views = {
   gallery: { yaw: -0.22, elevation: 0.32, distance: 23 },
   'xplane-0': { yaw: 0.43, elevation: 0.23, distance: 21 },
   'sounding-0': { yaw: -0.55, elevation: 0.10, distance: 26 },
+  'orbiter-1': { yaw: -0.55, elevation: 0.14, distance: 38 },
 };
 
 export class FlightCameraController {
@@ -46,6 +47,7 @@ export class FlightCameraController {
   private inertialHeading = 0;
   private drag?: { pointerId: number; x: number; y: number };
   private readonly previousTouchAction: string;
+  private enabled = true;
 
   constructor(
     private readonly camera: PerspectiveCamera,
@@ -61,12 +63,12 @@ export class FlightCameraController {
     canvas.style.touchAction = 'none';
     const { signal } = this.events;
     canvas.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || this.drag) return;
+      if (!this.enabled || event.button !== 0 || this.drag) return;
       canvas.setPointerCapture(event.pointerId);
       this.drag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
     }, { signal });
     canvas.addEventListener('pointermove', event => {
-      if (this.drag?.pointerId !== event.pointerId) return;
+      if (!this.enabled || this.drag?.pointerId !== event.pointerId) return;
       this.desired.yaw -= (event.clientX - this.drag.x) * 0.006;
       const elevation = this.desired.elevation + (event.clientY - this.drag.y) * 0.006;
       this.desired.elevation = clampOrbit(elevation, this.desired.distance).elevation;
@@ -77,16 +79,28 @@ export class FlightCameraController {
       if (event.pointerId === this.drag?.pointerId) this.drag = undefined;
     }, { signal });
     canvas.addEventListener('wheel', event => {
+      if (!this.enabled) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1;
       const scale = Math.exp(MathUtils.clamp(event.deltaY * unit * 0.001, -1, 1));
       this.desired.distance = clampOrbit(this.desired.elevation, this.desired.distance * scale).distance;
     }, { signal, passive: false });
     canvas.addEventListener('contextmenu', event => {
+      if (!this.enabled) return;
       event.preventDefault();
       this.recenter();
     }, { signal });
-    canvas.addEventListener('dblclick', () => this.recenter(), { signal });
+    canvas.addEventListener('dblclick', () => { if (this.enabled) this.recenter(); }, { signal });
+  }
+
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled && this.drag) {
+      if (this.canvas.hasPointerCapture?.(this.drag.pointerId)) {
+        this.canvas.releasePointerCapture(this.drag.pointerId);
+      }
+      this.drag = undefined;
+    }
   }
 
   recenter(): void {
@@ -95,6 +109,7 @@ export class FlightCameraController {
 
   /** Target is the rendered craft center in metres, after floating-origin subtraction. */
   update(snapshot: CameraState | null, dtSec: number, target = this.center): void {
+    if (!this.enabled) return;
     const blend = snapshot ? inertialBlend(snapshot.altitudeM) : 0;
     const rotation = new Quaternion();
     let heading = this.chase && snapshot ? MathUtils.degToRad(projectAttitude(snapshot.quatLocalEnu).heading) : 0;

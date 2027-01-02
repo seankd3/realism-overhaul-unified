@@ -191,7 +191,7 @@ export const ORBITER_VACUUM_ENGINE: EngineSpec = {
  * a gimballed sea-level booster, then a vacuum upper stage that carries the payload fairing.
  * It flies as a pad rocket through the same blueprint override the VAB uses for player rockets. */
 export const ORBITER_1: VesselBlueprint = {
-  id: 'sounding-0',
+  id: 'orbiter-1',
   customId: 'orbiter-1',
   name: 'Orbiter-1 Two-Stage Orbital Launcher',
   description:
@@ -253,6 +253,7 @@ export const ORBITER_1: VesselBlueprint = {
 export const CRAFT_BLUEPRINTS: Readonly<Record<CraftId, VesselBlueprint>> = {
   'xplane-0': XPLANE_0,
   'sounding-0': SOUNDING_0,
+  'orbiter-1': ORBITER_1,
 };
 
 /** Every stock reference vehicle by catalog id. */

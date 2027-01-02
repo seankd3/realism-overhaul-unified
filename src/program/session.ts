@@ -22,13 +22,14 @@ import {
 import {
   applySlice2FlightUpdates, assertRunnable, classifyAnomaly,
   createInitialHeritageState, createInitialKnowledgeState,
-  DAY_SEC, engineDesignToSpec, formatDate, isAirborneSample, isObj,
+  DAY_SEC, engineDesignToSpec, evaluateContractForDebrief, formatDate, isAirborneSample, isObj,
   isValidProgramState, isValidSpaceportState, LAB_COST, MILESTONES, masteryDelta,
-  migrateHeritageState, migrateSavedComponents, normalizeSavedComponent, parseTechTarget,
-  qualificationFor, SCHEMA_VERSION, slugify, STARTER_ENGINES,
+  migrateContractState, migrateHeritageState, migrateSavedComponents, normalizeSavedComponent,
+  parseTechTarget, qualificationFor, SCHEMA_VERSION, slugify, STARTER_ENGINES,
   hitAtmoMach,
   type FlightDebriefInput, type TechUnlockResult, type TestStandOutcome, type TestStandRunResult,
 } from './sessionState.ts';
+import { getPayloadContract } from './payloads.ts';
 import type { WorkbenchDesign } from '../contracts/workbench.ts';
 
 export {
@@ -49,6 +50,8 @@ export class GameSession {
   private knowledge: KnowledgeState = createInitialKnowledgeState();
   private heritage: HeritageState = createInitialHeritageState();
   private savedComponents: SavedComponentEntry[] = [];
+  private activeContractId: string | null = null;
+  private completedContractIds: string[] = [];
 
   constructor(agencyName = 'Karman Aerospace') {
     this.programState = createInitialProgramState(agencyName);
@@ -77,6 +80,16 @@ export class GameSession {
   getKnowledge(): KnowledgeState { return structuredClone(this.knowledge); }
   getHeritage(): HeritageState { return structuredClone(this.heritage); }
   getSavedComponents(): readonly SavedComponentEntry[] { return structuredClone(this.savedComponents); }
+  getActiveContractId(): string | null { return this.activeContractId; }
+  getCompletedContractIds(): readonly string[] { return [...this.completedContractIds]; }
+
+  acceptContract(contractId: string): boolean {
+    if (!getPayloadContract(contractId) || this.completedContractIds.includes(contractId)) return false;
+    this.activeContractId = contractId;
+    return true;
+  }
+
+  clearActiveContract(): void { this.activeContractId = null; }
 
   getSnapshot(): GameSessionSnapshot {
     const unlockedTechIds = DISCIPLINES.flatMap((d) =>
@@ -88,6 +101,7 @@ export class GameSession {
       funds: this.programState.funds, prestige: this.programState.sciencePoints, unlockedTechIds, masteryPoints: points,
       certifiedEngines: structuredClone(this.certifiedEngines), savedCraft: structuredClone(this.savedCraft),
       activeCraftId: this.activeCraftId, lastDebrief: this.lastDebrief ? structuredClone(this.lastDebrief) : null,
+      activeContractId: this.activeContractId, completedContractIds: [...this.completedContractIds],
     };
   }
 
@@ -265,8 +279,14 @@ export class GameSession {
         prestige += m.prestige; grant += m.grantFunds;
       }
     }
-    if (prestige > 0) next = { ...next, sciencePoints: next.sciencePoints + prestige };
-    const fundsDelta = Math.round(grant * scientificDiscovery(next, 'earth').budgetMultiplier);
+    const contractOutcome = evaluateContractForDebrief(this.activeContractId, this.completedContractIds, input);
+    this.activeContractId = contractOutcome.activeContractId;
+    this.completedContractIds = contractOutcome.completedContractIds;
+    if (contractOutcome.milestone) milestonesHit.push(contractOutcome.milestone);
+    const totalPrestige = prestige + (contractOutcome.delivery?.prestigeDelta ?? 0);
+    if (totalPrestige !== 0) next = { ...next, sciencePoints: Math.max(0, next.sciencePoints + totalPrestige) };
+    const fundsDelta = Math.round(grant * scientificDiscovery(next, 'earth').budgetMultiplier)
+      + (contractOutcome.delivery?.payoutFunds ?? 0);
     this.programState = { ...next, funds: next.funds + fundsDelta };
     this.advanceDays(Math.max(2, Math.ceil(Math.max(0, input.durationSec) / DAY_SEC)));
     this.flightCount += 1;
@@ -282,6 +302,7 @@ export class GameSession {
       milestonesHit, anomalyCause: input.anomalyCause?.trim() || null,
       masteryGained: masteryDelta(before, this.programState),
       prestigeGained: this.programState.sciencePoints - before.sciencePoints, fundsDelta,
+      ...(contractOutcome.delivery ? { payloadDelivery: contractOutcome.delivery } : {}),
     };
     return structuredClone(this.lastDebrief);
   }
@@ -329,6 +350,7 @@ export class GameSession {
       achievedMilestones: [...this.achievedMilestones], flightCount: this.flightCount,
       spaceport: this.spaceport, knowledge: this.knowledge, heritage: this.heritage,
       savedComponents: this.savedComponents,
+      activeContractId: this.activeContractId, completedContractIds: this.completedContractIds,
     });
   }
 
@@ -356,6 +378,9 @@ export class GameSession {
       s.knowledge = migrateKnowledgeState(p.knowledge);
       s.heritage = migrateHeritageState(p.heritage);
       s.savedComponents = migrateSavedComponents(p.savedComponents);
+      const contracts = migrateContractState(p.activeContractId, p.completedContractIds);
+      s.activeContractId = contracts.activeContractId;
+      s.completedContractIds = contracts.completedContractIds;
       return s;
     } catch {
       return new GameSession();

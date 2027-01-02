@@ -1,4 +1,4 @@
-import type { SceneRoute, SimCommand, SimSnapshot, VesselBlueprint } from '../contracts/index.ts';
+import type { AvionicsTier, SceneRoute, SimCommand, SimSnapshot, VesselBlueprint } from '../contracts/index.ts';
 import { FixedClock, STEP_SECONDS } from './clock.ts';
 import { pilotCommand, type PilotInput } from '../contracts/pilot.ts';
 import { SimWorld } from './simWorld.ts';
@@ -7,6 +7,15 @@ export { FixedClock, STEP_SECONDS };
 
 /** The scripted pilot uses the same controls and sensors as manual flight. */
 export function scenarioCommand(s: SimSnapshot): Partial<SimCommand> {
+  if (s.craftId === 'orbiter-1' || (s.totalStages ?? 1) > 1) {
+    return {
+      throttle: 1,
+      ignite: true,
+      releaseClamps: true,
+      guidanceMode: 'orbital-pvg',
+      guidanceTarget: { orbitAltitudeM: 220_000, headingDeg: 90 },
+    };
+  }
   if (s.craftId === 'sounding-0') {
     return { throttle: 1, ignite: true, releaseClamps: true };
   }
@@ -23,8 +32,18 @@ export class FlightSession {
   groundTransitions = 0;
   private readonly clock = new FixedClock();
 
-  constructor(route: Pick<SceneRoute, 'site' | 'craft'> & { readonly blueprint?: VesselBlueprint }) {
-    this.sim = new SimWorld({ siteId: route.site, craftId: route.craft, blueprint: route.blueprint });
+  constructor(
+    route: Pick<SceneRoute, 'site' | 'craft'> & {
+      readonly blueprint?: VesselBlueprint;
+      readonly avionicsTier?: AvionicsTier;
+    },
+  ) {
+    this.sim = new SimWorld({
+      siteId: route.site,
+      craftId: route.craft,
+      blueprint: route.blueprint,
+      ...(route.avionicsTier ? { avionicsTier: route.avionicsTier } : {}),
+    });
     this.snapshot = this.sim.getSnapshot();
   }
 
@@ -36,7 +55,10 @@ export class FlightSession {
     for (let i = 0; i < count; i++) {
       this.tick(input ? pilotCommand(this.sim.currentCommand, this.snapshot.craftId, input, STEP_SECONDS)
         : scenarioCommand(this.snapshot));
-      if (input?.actions.length) input = { ...input, actions: [] };
+      if (input && (input.actions.length || input.guidanceMode)) {
+        const { guidanceMode: _gm, guidanceTarget: _gt, ...rest } = input;
+        input = { ...rest, actions: [] };
+      }
     }
     return this.snapshot;
   }

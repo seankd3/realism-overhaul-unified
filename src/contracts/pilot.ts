@@ -1,6 +1,13 @@
 import type { SiteId } from './world.ts';
 import type { CraftId, VesselBlueprint } from './hardware.ts';
-import { initialCommand, type SimCommand, type SimSnapshot } from './sim.ts';
+import {
+  initialCommand,
+  type AvionicsTier,
+  type GuidanceMode,
+  type GuidanceTarget,
+  type SimCommand,
+  type SimSnapshot,
+} from './sim.ts';
 
 export type PilotAction = 'gear' | 'full' | 'cut' | 'stage' | 'reset';
 
@@ -13,6 +20,8 @@ export interface PilotInput {
   readonly yaw: number;
   readonly roll: number;
   readonly brakes: boolean;
+  readonly guidanceMode?: GuidanceMode;
+  readonly guidanceTarget?: GuidanceTarget;
 }
 
 export function pilotCommand(previous: SimCommand, craft: CraftId, input: PilotInput, dt: number): SimCommand {
@@ -33,11 +42,19 @@ export function pilotCommand(previous: SimCommand, craft: CraftId, input: PilotI
     ...command, pitch, yaw, roll, brakes,
     throttle: Math.min(1, Math.max(0, command.throttle + input.throttleRate * dt)),
     trim: Math.min(1, Math.max(-1, command.trim + input.trimRate * dt)),
+    ...(input.guidanceMode ? { guidanceMode: input.guidanceMode } : {}),
+    ...(input.guidanceTarget ? { guidanceTarget: input.guidanceTarget } : {}),
   };
 }
 
 export type FlightRequest =
-  | { readonly type: 'start'; readonly site: SiteId; readonly craft: CraftId; readonly blueprint?: VesselBlueprint }
+  | {
+      readonly type: 'start';
+      readonly site: SiteId;
+      readonly craft: CraftId;
+      readonly blueprint?: VesselBlueprint;
+      readonly avionicsTier?: AvionicsTier;
+    }
   | { readonly type: 'advance'; readonly ticks: number; readonly input?: PilotInput };
 
 export interface FlightReply {

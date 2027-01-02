@@ -47,6 +47,9 @@
 .km-hud .km-light, .km-hud button { border-left: 1px solid #fff2cd38; }
 .km-hud .km-recover { color: var(--amber); font-weight: 600; }
 .km-hud .km-recover:hover { color: var(--ink); background: rgb(255 196 119 / 18%); }
+.km-hud .km-map-toggle { color: #8ad8ff; font-weight: 600; }
+.km-hud .km-map-toggle[aria-pressed="true"] { background: rgb(92 225 255 / 20%); color: #b9f1ff; }
+.km-hud .km-map-toggle kbd { margin-left: 4px; font-size: 10px; opacity: 0.85; }
 .km-hud summary::before { content: '+ '; color: var(--amber); }
 .km-hud details[open] summary::before { content: '− '; }
 .km-hud [aria-current] { color: var(--green); box-shadow: inset 0 -2px currentColor; }
@@ -104,11 +107,91 @@
   background: #eaa6509c;
   box-shadow: 0 -2px var(--amber);
 }
+.km-telemetry-col {
+  flex: 1 1 auto;
+  max-width: 1010px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.km-fc {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 5px 10px;
+}
+.km-fc-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.km-fc-pill {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #ffc47755;
+  background: rgb(255 196 119 / 14%);
+  color: var(--amber);
+  font: 700 11px/1.3 var(--mono);
+  letter-spacing: 0.05em;
+}
+.km-fc-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-family: var(--mono);
+}
+.km-fc-readout small {
+  font: 700 10px/1 system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+.km-fc-readout b {
+  font: 600 13px/1.1 var(--mono);
+  color: #8ad8ff;
+}
+.km-fc-readout b[data-tone="orbit"] { color: var(--green); }
+.km-fc-readout b[data-tone="caution"] { color: var(--amber); }
+.km-fc-readout b[data-tone="sub"] { color: var(--dim); }
+.km-fc-modes {
+  gap: 4px;
+}
+.km-fc-tier {
+  font: 700 10px/1 var(--mono);
+  color: var(--dim);
+  margin-right: 4px;
+  letter-spacing: 0.06em;
+}
+.km-hud .km-fc-btn {
+  border: 1px solid #eee1bb33;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font: 700 10.5px/1.1 var(--mono);
+  letter-spacing: 0.05em;
+  color: var(--dim);
+  background: rgb(255 246 227 / 4%);
+}
+.km-hud .km-fc-btn:hover:not(:disabled) {
+  border-color: var(--amber);
+  color: var(--ink);
+  background: rgb(255 196 119 / 16%);
+}
+.km-hud .km-fc-btn[aria-pressed="true"] {
+  border-color: var(--green);
+  color: var(--green);
+  background: rgb(137 232 188 / 18%);
+}
+.km-hud .km-fc-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+}
 .km-strip {
   display: grid;
   grid-template-columns: repeat(9, minmax(0, 1fr));
-  flex: 1 1 auto;
-  max-width: 1010px;
+  width: 100%;
   min-width: 0;
   padding: 9px 0;
   text-align: center;
@@ -132,6 +215,49 @@
   bottom: calc(var(--dial) + var(--edge) + 12px);
   pointer-events: none;
   z-index: 3;
+}
+
+.km-map-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
+  font: 600 11px/1.2 var(--mono, ui-monospace, monospace);
+}
+.km-map-overlay[data-active="false"] { display: none; }
+.km-map-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -125%);
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: rgb(14 20 28 / 90%);
+  border: 1px solid #5ce1ff77;
+  color: #fff6e3;
+  white-space: nowrap;
+  box-shadow: 0 3px 10px #00000080;
+}
+.km-map-badge[data-marker="apoapsis"] { border-color: #ff6b4a99; }
+.km-map-badge[data-marker="apoapsis"] strong { color: #ff8a6e; }
+.km-map-badge[data-marker="periapsis"] { border-color: #6dffb099; }
+.km-map-badge[data-marker="periapsis"] strong { color: #89e8bc; }
+.km-map-badge span { color: #c5c4ba; margin-left: 6px; font-weight: 500; }
+.km-map-banner {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: rgb(14 20 28 / 88%);
+  border: 1px solid #5ce1ff66;
+  color: #a9ecff;
+  font: 600 11px/1.2 ui-monospace, monospace;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
 @media (max-width: 940px), (max-height: 620px) {

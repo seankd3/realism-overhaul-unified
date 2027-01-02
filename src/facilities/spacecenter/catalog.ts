@@ -161,8 +161,15 @@ export function resolveShowroomRoute(time: TimeOfDay): SceneRoute {
   return { scene: 'gallery', site: 'desert', craft: 'xplane-0', time, autostart: false };
 }
 
-export type SpaceCenterSlice2Scene = 'spaceport' | 'workbench' | 'heritage';
+export function resolveOrbitalPadRoute(time: TimeOfDay): SceneRoute {
+  return { scene: 'flight', site: 'cape', craft: 'orbiter-1', time, autostart: false };
+}
+
+export type SpaceCenterSlice2Scene = 'spaceport' | 'workbench' | 'heritage' | 'contracts';
 
 export function resolveSlice2Route(scene: SpaceCenterSlice2Scene, time: TimeOfDay): SceneRoute {
+  if (scene === 'contracts') {
+    return { scene: 'contracts', site: 'cape', craft: 'orbiter-1', time, autostart: false };
+  }
   return { scene, site: scene === 'spaceport' ? 'cape' : 'desert', craft: scene === 'spaceport' ? 'sounding-0' : 'xplane-0', time, autostart: false };
 }

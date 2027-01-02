@@ -1,7 +1,7 @@
 import type { SceneRoute, TimeOfDay } from '../../contracts/scenes.ts';
 import type { GameSessionSnapshot } from '../../contracts/session.ts';
 import {
-  FACILITIES, FACILITY_IDS, resolveSlice2Route,
+  FACILITIES, FACILITY_IDS, resolveOrbitalPadRoute, resolveSlice2Route,
   type SpaceCenterFacilityId, type SpaceCenterSlice2Scene,
 } from './catalog.ts';
 import './spaceCenter.css';
@@ -81,6 +81,9 @@ export class SpaceCenterHud {
           `<button type="button" data-facility="${id}">${FACILITIES[id].shortLabel}</button>`,
         ).join('')}
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
+        <button type="button" data-facility="orbital-pad">Orbital Pad</button>
+        <button type="button" data-facility="contracts">Contracts</button>
+        <span class="km-sc-dock-sep" aria-hidden="true"></span>
         <button type="button" data-facility="gallery">Showroom</button>
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
         <button type="button" data-facility="spaceport">Spaceport Builder</button>
@@ -132,12 +135,17 @@ export class SpaceCenterHud {
       btn.addEventListener('focus', () => options.onDockHover?.(id), { signal });
       btn.addEventListener('blur', () => options.onDockHover?.(null), { signal });
     }
+    this.element.querySelector('button[data-facility="orbital-pad"]')!.addEventListener(
+      'click',
+      () => options.onNavigate(resolveOrbitalPadRoute(options.time)),
+      { signal },
+    );
     this.element.querySelector('button[data-facility="gallery"]')!.addEventListener(
       'click',
       () => options.onOpenShowroom(),
       { signal },
     );
-    for (const scene of ['spaceport', 'workbench', 'heritage'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
+    for (const scene of ['spaceport', 'workbench', 'heritage', 'contracts'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
       this.element.querySelector(`button[data-facility="${scene}"]`)!.addEventListener(
         'click',
         () => options.onNavigate(resolveSlice2Route(scene, options.time)),

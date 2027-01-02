@@ -106,7 +106,7 @@ export class KarmanAudioEngine {
   }
 
   update(snapshot: AcousticState, ambientPressurePa: number): void {
-    const firing = snapshot.craftId === 'sounding-0' && snapshot.thrustN > 0;
+    const firing = snapshot.craftId !== 'xplane-0' && snapshot.thrustN > 0;
     // Keep the first Space press audible if resume() finishes after this frame.
     if (!firing || this.silent) this.pendingIgnition = false;
     else if (!this.rocketFiring && this.context) this.pendingIgnition = true;

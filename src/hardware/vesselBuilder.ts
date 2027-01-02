@@ -6,14 +6,25 @@ import { group } from './geometry.ts';
 import {
   addAirfoil, addCockpit, addGear, addIntakes, addJetEngine, addNose, addRocketEngine, addSection,
 } from './parts.ts';
+import { buildPayloadMesh, type PayloadMeshArchetype } from './payloadMesh.ts';
 
 type Commands = { pitch: number; roll: number; yaw: number };
+
+export interface BuildVesselOptions {
+  readonly activePayloadArchetype?: PayloadMeshArchetype;
+  readonly payloadDiameterM?: number;
+  readonly payloadLengthM?: number;
+}
 
 export class VesselMesh extends THREE.Group {
   readonly plumeAnchor = group(this, 'plume-anchor');
   readonly controlSurfaces: ControlSurface[] = [];
   readonly gearStruts: THREE.Group[] = [];
   readonly proceduralEngines: ProceduralEngineMesh[] = [];
+  readonly stagePartGroups: THREE.Group[] = [];
+  readonly stagePlumeAnchors = new Map<number, THREE.Vector3>();
+  payloadNode?: THREE.Group;
+  private activeStage = 1;
 
   /** Lowest visible vertex in the rendered tangent frame, including moving
    * surfaces and wheel deployment. Only called for inspections. */
@@ -29,6 +40,26 @@ export class VesselMesh extends THREE.Group {
       }
     });
     return low;
+  }
+
+  getActiveStage(): number {
+    return this.activeStage;
+  }
+
+  /** Hide shed lower stages (stage > 0 && stage < activeStage) and move plumeAnchor to the active engine. */
+  setActiveStage(stage: number) {
+    const next = Math.max(1, Math.floor(stage));
+    this.activeStage = next;
+    for (const partGroup of this.stagePartGroups) {
+      const partStage = typeof partGroup.userData.stage === 'number' ? partGroup.userData.stage : 0;
+      partGroup.visible = !(partStage > 0 && partStage < next);
+    }
+    const anchor = this.stagePlumeAnchors.get(next)
+      ?? this.stagePlumeAnchors.get(0)
+      ?? [...this.stagePlumeAnchors.entries()].sort((a, b) => a[0] - b[0]).find(([s]) => s >= next)?.[1];
+    if (anchor) {
+      this.plumeAnchor.position.copy(anchor);
+    }
   }
 
   setControls(commands: Commands) {
@@ -59,13 +90,16 @@ export class VesselMesh extends THREE.Group {
 }
 
 /** All part offsets are absolute body-frame metres. World supplies pad/runway orientation. */
-export function buildVesselMesh(blueprint: VesselBlueprint): VesselMesh {
+export function buildVesselMesh(blueprint: VesselBlueprint, options?: BuildVesselOptions): VesselMesh {
   const root = new VesselMesh();
   root.name = blueprint.id;
   const rocket = blueprint.initialOrientation === 'vertical-pad';
   const byId = new Map(blueprint.parts.map(part => [part.id, part]));
   for (const part of blueprint.parts) {
     const node = group(root, part.id, ...part.offsetBodyM);
+    const stageTag = part.stage ?? 0;
+    node.userData.stage = stageTag;
+    root.stagePartGroups.push(node);
     const mount = part.attachTo ? byId.get(part.attachTo) : undefined;
     const radius = mount?.radiusM ?? part.radiusM;
     switch (part.kind) {
@@ -92,30 +126,56 @@ export function buildVesselMesh(blueprint: VesselBlueprint): VesselMesh {
       case 'gear':
         root.gearStruts.push(...addGear(node, part, blueprint.gearHeightM));
         break;
-      case 'engine':
+      case 'engine': {
+        const anchorPos = new THREE.Vector3();
         if (part.engineDesign) {
           const engineMesh = buildProceduralEngineMesh(part.engineDesign);
           engineMesh.position.z = (part.lengthM - engineMesh.boundingLengthM) / 2;
           node.add(engineMesh);
           root.proceduralEngines.push(engineMesh);
-          root.plumeAnchor.position.set(
+          anchorPos.set(
             node.position.x,
             node.position.y,
             node.position.z + engineMesh.position.z - engineMesh.boundingLengthM / 2,
           );
         } else if (part.engine?.kind === 'rocket') {
           addRocketEngine(node, part, radius);
-          root.plumeAnchor.position.copy(node.position);
-          root.plumeAnchor.position.z -= part.lengthM / 2;
+          anchorPos.copy(node.position);
+          anchorPos.z -= part.lengthM / 2;
         } else if (part.engine?.kind === 'jet') {
           addJetEngine(node, part, radius);
-          root.plumeAnchor.position.copy(node.position);
-          root.plumeAnchor.position.z -= part.lengthM / 2;
+          anchorPos.copy(node.position);
+          anchorPos.z -= part.lengthM / 2;
         } else {
           throw new Error('Missing engine specification for ' + part.id);
         }
+        root.stagePlumeAnchors.set(stageTag, anchorPos);
         break;
+      }
     }
   }
+
+  if (options?.activePayloadArchetype) {
+    const nose = blueprint.parts.find(p => p.kind === 'nose')
+      ?? [...blueprint.parts].sort((a, b) => b.offsetBodyM[2] - a.offsetBodyM[2])[0];
+    if (nose) {
+      const maxD = Math.max(0.25, nose.radiusM * 1.65);
+      const maxL = Math.max(0.4, nose.lengthM * 0.78);
+      const diameterM = Math.min(options.payloadDiameterM ?? maxD * 0.8, maxD);
+      const lengthM = Math.min(options.payloadLengthM ?? maxL * 0.8, maxL);
+      const payload = buildPayloadMesh(options.activePayloadArchetype, diameterM, lengthM);
+      payload.userData.stage = nose.stage ?? 0;
+      payload.position.set(
+        nose.offsetBodyM[0],
+        nose.offsetBodyM[1],
+        nose.offsetBodyM[2] - nose.lengthM * 0.08,
+      );
+      root.add(payload);
+      root.stagePartGroups.push(payload);
+      root.payloadNode = payload;
+    }
+  }
+
+  root.setActiveStage(1);
   return root;
 }

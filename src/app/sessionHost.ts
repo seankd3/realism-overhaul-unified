@@ -14,7 +14,7 @@ import { GameSession } from '../program/session.ts';
 
 export const SESSION_STORAGE_KEY = 'karman.session.v1';
 
-const STOCK_CRAFT_IDS = new Set<string>(['xplane-0', 'sounding-0']);
+const STOCK_CRAFT_IDS = new Set<string>(['xplane-0', 'sounding-0', 'orbiter-1']);
 
 function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -80,11 +80,12 @@ export function routeForScene(scene: SceneId, current: SceneRoute, session: Game
   }
   if (scene === 'flight') {
     const active = session.getActiveCraft();
-    const isVab = active.mode === 'vab' || active.blueprint.initialOrientation === 'vertical-pad';
+    const isOrbiter = active.id === 'orbiter-1' || active.blueprint.id === 'orbiter-1';
+    const isVab = isOrbiter || active.mode === 'vab' || active.blueprint.initialOrientation === 'vertical-pad';
     return {
       scene: 'flight',
       site: isVab ? 'cape' : 'desert',
-      craft: isVab ? 'sounding-0' : 'xplane-0',
+      craft: isOrbiter ? 'orbiter-1' : isVab ? 'sounding-0' : 'xplane-0',
       time: current.time,
       autostart: false,
       customCraftId: active.id,

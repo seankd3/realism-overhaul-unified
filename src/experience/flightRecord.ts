@@ -8,6 +8,12 @@ import { EARTH_BODY } from '../data/worlds.ts';
 export const KARMAN_LINE_M = 100_000;
 export type FlightOutcome = 'recovered' | 'anomaly-survived' | 'lost';
 
+export interface AchievedOrbitRecord {
+  readonly periapsisAltM: number;
+  readonly apoapsisAltM: number;
+  readonly inclinationRad: number;
+}
+
 export interface FlightRecord {
   readonly peakAltitudeM: number; readonly peakMach: number;
   readonly peakDynamicPressurePa: number; readonly peakGLoad: number;
@@ -16,6 +22,7 @@ export interface FlightRecord {
   readonly regimeExposureSec: Partial<Record<ScienceRegimeId, number>>;
   readonly regimeSampleCount: number;
   readonly outcome: FlightOutcome;
+  readonly achievedOrbit?: AchievedOrbitRecord;
 }
 
 function finiteNonNeg(value: number): number {
@@ -41,6 +48,7 @@ export class FlightRecordTracker {
   private peakAltitudeSample: FlightTelemetrySample | null = null;
   private reentrySample: FlightTelemetrySample | null = null;
   private orbitSample: FlightTelemetrySample | null = null;
+  private bestOrbit: AchievedOrbitRecord | null = null;
   private startTimeSec: number | null = null;
   private lastSampleTimeSec: number | null = null;
   private launched = false; private wasAirborne = false; private prevVerticalSpeedMS = 0;
@@ -111,6 +119,14 @@ export class FlightRecordTracker {
       if (snapshot.phase === 'orbit' && snapshot.perigeeAltM > EARTH_BODY.atmosphereHeightM && snapshot.perigeeAltM <= snapshot.altitudeM + 1) {
         this._milestones.add('Earth Orbit');
         if (!this.orbitSample || snapshot.perigeeAltM > this.orbitSample.perigeeAltM) this.orbitSample = pickTelemetry(snapshot);
+        const pe = snapshot.periapsisM ?? snapshot.perigeeAltM;
+        const ap = snapshot.apoapsisM ?? snapshot.apogeeAltM;
+        const inc = snapshot.orbitalElements?.inclinationRad ?? ((snapshot.inclinationDeg ?? 0) * Math.PI / 180);
+        if (Number.isFinite(pe) && Number.isFinite(ap) && Number.isFinite(inc)) {
+          if (!this.bestOrbit || pe >= this.bestOrbit.periapsisAltM) {
+            this.bestOrbit = { periapsisAltM: pe, apoapsisAltM: ap, inclinationRad: inc };
+          }
+        }
       }
       if (
         snapshot.maxAltitudeM >= KARMAN_LINE_M && snapshot.altitudeM < KARMAN_LINE_M
@@ -180,6 +196,7 @@ export class FlightRecordTracker {
       regimeExposureSec: { ...this._regimeExposureSec },
       regimeSampleCount: this._regimeSampleCount,
       outcome,
+      ...(this.bestOrbit ? { achievedOrbit: this.bestOrbit } : {}),
     };
   }
 
@@ -188,7 +205,7 @@ export class FlightRecordTracker {
     this._peakGLoad = 0; this._durationSec = 0; this._anomalyCause = null;
     this._milestones.clear();
     this.peakAtmoMachSample = null; this.peakAltitudeSample = null;
-    this.reentrySample = null; this.orbitSample = null;
+    this.reentrySample = null; this.orbitSample = null; this.bestOrbit = null;
     this.startTimeSec = null; this.lastSampleTimeSec = null;
     this.launched = false; this.wasAirborne = false; this.prevVerticalSpeedMS = 0;
     this.lost = false; this._regimeSampleCount = 0;

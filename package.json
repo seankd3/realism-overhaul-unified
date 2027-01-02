@@ -10,7 +10,8 @@
     "test": "vitest run",
     "playtest": "node tests/playtest/slice0.mjs",
     "playtest:slice1": "node tests/playtest/slice1.mjs",
-    "playtest:slice2": "node tests/playtest/slice2.mjs"
+    "playtest:slice2": "node tests/playtest/slice2.mjs",
+    "playtest:slice3": "node tests/playtest/slice3.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

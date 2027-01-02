@@ -1,4 +1,5 @@
 import type { SceneMountContext, MountedScene } from './scenes.ts';
+import { createContractsWorkspace } from '../facilities/contracts/index.ts';
 import { createHeritageWorkspace } from '../facilities/heritage/index.ts';
 import {
   createSpaceportBuilderWorkspace, planPlacement,
@@ -66,6 +67,47 @@ export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
     });
     return {
       ...noFlight, render3d: true, workspace,
+      update(dtSec) { workspace.update(dtSec); return true; },
+      dispose() { workspace.dispose(); },
+    };
+  }
+
+  if (route.scene === 'contracts') {
+    const session = getSession();
+    const workspace = createContractsWorkspace({
+      scene,
+      camera,
+      root,
+      canvas,
+      time: route.time,
+      snapshot: session.getSnapshot(),
+      onAcceptContract(contractId) {
+        const active = getSession();
+        if (active.acceptContract(contractId)) {
+          saveSession(active);
+          workspace.setSnapshot(active.getSnapshot());
+        }
+      },
+      onLaunchOrbital(contractId) {
+        const active = getSession();
+        if (!active.getActiveContractId()) {
+          active.acceptContract(contractId);
+          saveSession(active);
+        }
+        navigate({
+          scene: 'flight',
+          site: 'cape',
+          craft: 'orbiter-1',
+          time: route.time,
+          autostart: false,
+        });
+      },
+      onNavigate(next) { navigate({ ...next, time: route.time }); },
+    });
+    return {
+      ...noFlight,
+      render3d: true,
+      workspace,
       update(dtSec) { workspace.update(dtSec); return true; },
       dispose() { workspace.dispose(); },
     };

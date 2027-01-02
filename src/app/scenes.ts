@@ -1,27 +1,20 @@
 import type { PerspectiveCamera, Scene } from 'three/webgpu';
 import type {
-  FlightDebriefSummary,
   FlightReply,
   SceneRoute,
   SimSnapshot,
   VabMode,
   VesselBlueprint,
 } from '../contracts/index.ts';
-import { ExperienceController } from '../experience/index.ts';
-import { isCrewedBlueprint } from '../contracts/hardware.ts';
-import { FlightDebriefOverlay, FlightRecordTracker } from '../experience/debrief.ts';
 import { createLabWorkspace } from '../facilities/lab/index.ts';
 import { createSpaceCenterWorkspace } from '../facilities/spacecenter/index.ts';
 import { createTestStandWorkspace } from '../facilities/teststand/index.ts';
 import { createVabWorkspace } from '../facilities/vab/index.ts';
-import { buildGalleryStage, buildVesselMesh } from '../hardware/index.ts';
 import type { GameSession } from '../program/session.ts';
-import { createWorldScene } from '../world/index.ts';
-import { createFlight } from './flight.ts';
+import { mountFlightOrGallery } from './flightScene.ts';
 import {
   navigate,
   resetSession,
-  resolveFlightBlueprint,
   routeForScene,
   saveSession,
   saveVabCraft,
@@ -64,136 +57,6 @@ function selectInitialVabCraft(session: GameSession, route: SceneRoute): { mode:
   }
   const matching = [...snap.savedCraft].reverse().find(c => c.mode === route.mode);
   return { mode: route.mode, blueprint: matching ? matching.blueprint : active.blueprint };
-}
-
-async function mountFlightOrGallery(ctx: SceneMountContext): Promise<MountedScene> {
-  const { route, backend, root, canvas, scene, camera, getSession } = ctx;
-  const isFlight = route.scene === 'flight';
-  const session = getSession();
-  const blueprint = isFlight ? resolveFlightBlueprint(route, session) : undefined;
-  const world = createWorldScene(scene, route, blueprint);
-  const tracker = isFlight ? new FlightRecordTracker() : null;
-  let recordedDebrief: FlightDebriefSummary | null = null;
-
-  const debrief = isFlight && blueprint ? new FlightDebriefOverlay({
-    root,
-    actions: {
-      onOpenLab: () => navigate(routeForScene('lab', route, getSession())),
-      onOpenVab: () => navigate(routeForScene('vab', route, getSession())),
-      onOpenSpaceCenter: () => navigate(routeForScene('spacecenter', route, getSession())),
-      onFlyAgain: () => navigate({ ...route, autostart: false }),
-      onDismiss: () => { recordedDebrief = null; },
-    },
-  }) : null;
-
-  const recover = () => {
-    if (!tracker || !debrief || !blueprint) return;
-    if (!recordedDebrief) {
-      const rec = tracker.getRecord();
-      const activeSession = getSession();
-      recordedDebrief = activeSession.recordFlightDebrief({
-        craftName: blueprint.name,
-        siteId: route.site,
-        durationSec: rec.durationSec,
-        peakAltitudeM: rec.peakAltitudeM,
-        peakMach: rec.peakMach,
-        peakDynamicPressurePa: rec.peakDynamicPressurePa,
-        peakGLoad: rec.peakGLoad,
-        telemetrySamples: rec.regimeSamples,
-        crewed: isCrewedBlueprint(blueprint),
-        outcome: rec.outcome,
-        regimeExposureSec: rec.regimeExposureSec,
-        regimeSampleCount: rec.regimeSampleCount,
-        ...(rec.anomalyCause ? { anomalyCause: rec.anomalyCause } : {}),
-      });
-      saveSession(activeSession);
-    }
-    debrief.show(recordedDebrief);
-  };
-
-  const heritage = session.getHeritage();
-  const assigned = heritage.roster.find(a => heritage.assignedCrewIds.includes(a.id));
-  const showCrew = Boolean(isFlight && blueprint && isCrewedBlueprint(blueprint) && assigned);
-  const experience = new ExperienceController({
-    root,
-    canvas,
-    camera,
-    route,
-    ...(isFlight ? { onRecover: recover } : {}),
-    ...(showCrew && assigned ? {
-      crew: {
-        name: assigned.name,
-        callsign: assigned.callsign,
-        role: assigned.role,
-        status: assigned.status,
-        portraitSeed: assigned.portraitSeed,
-      },
-    } : {}),
-  });
-
-  const flight = isFlight ? createFlight(route, experience, route.customCraftId ? blueprint : undefined) : null;
-  const vessel = blueprint ? buildVesselMesh(blueprint) : null;
-  if (vessel) {
-    world.craftFrame.add(vessel);
-    if (world.plume) world.plume.position.copy(vessel.plumeAnchor.position);
-  } else {
-    scene.add(buildGalleryStage(route.time));
-  }
-
-  const updateFallback = backend === 'webgl'
-    ? (await import('../world/webgl.ts')).enableWebGL(world, route, camera)
-    : undefined;
-
-  let rendered: FlightReply | null = null;
-  let lastSimTime = 0;
-
-  return {
-    render3d: true,
-    workspace: isFlight
-      ? {
-          scene: 'flight',
-          craftName: blueprint?.name,
-          getRecord: () => tracker?.getRecord() ?? null,
-          recover,
-          isDebriefVisible: () => debrief?.isVisible() ?? false,
-        }
-      : { scene: 'gallery' },
-    update(dtSec: number) {
-      flight?.advance(dtSec);
-      rendered = flight?.reply ?? null;
-      const snapshot = rendered?.snapshot ?? null;
-      if (snapshot && vessel) {
-        if (snapshot.simTimeSec < lastSimTime) {
-          tracker?.reset();
-          recordedDebrief = null;
-        }
-        const elapsed = Math.max(0, snapshot.simTimeSec - lastSimTime);
-        lastSimTime = snapshot.simTimeSec;
-        tracker?.record(snapshot);
-        world.updateWorld(snapshot, elapsed);
-        vessel.setControls(snapshot);
-        vessel.setGearDeployment(snapshot.gearDown ? 1 : 0);
-        const activeThrottle = snapshot.thrustN > 0 ? snapshot.throttle : 0;
-        vessel.setEngineVisual(activeThrottle, Math.min(1, activeThrottle * 0.75));
-      }
-      if (!flight || snapshot) {
-        experience.update(snapshot, dtSec);
-        updateFallback?.(snapshot);
-        return true;
-      }
-      return false;
-    },
-    getSnapshot: () => rendered?.snapshot ?? null,
-    getWorkerFrame: () => rendered,
-    minimumClearanceM: () => rendered && vessel ? rendered.snapshot.heightAboveSurfaceM + vessel.minimumWorldY() : NaN,
-    ...(flight?.stepAutostart && { stepAutostart: flight.stepAutostart }),
-    dispose() {
-      flight?.dispose();
-      debrief?.dispose();
-      experience.dispose();
-      world.dispose();
-    },
-  };
 }
 
 export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> {
@@ -358,6 +221,7 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
     case 'spaceport':
     case 'workbench':
     case 'heritage':
+    case 'contracts':
       return mountSlice2Scene(ctx);
   }
 }

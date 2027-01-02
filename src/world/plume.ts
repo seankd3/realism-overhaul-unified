@@ -16,7 +16,7 @@ export class ExhaustPlume extends Mesh<BoxGeometry, MeshBasicNodeMaterial> {
   private readonly vacuum = uniform(0);
   private readonly power = uniform(0);
   private readonly clock = uniform(0);
-  private readonly engine: EngineSpec;
+  private engine: EngineSpec;
 
   constructor(engine: EngineSpec) {
     const material = new MeshBasicNodeMaterial({
@@ -58,6 +58,11 @@ export class ExhaustPlume extends Mesh<BoxGeometry, MeshBasicNodeMaterial> {
       const energy = path.mul(this.power).mul(rare.mul(-0.82).add(1)).mul(5 / samples);
       return vec4(sum.mul(energy), 1);
     })();
+  }
+
+  setEngine(engine: EngineSpec) {
+    this.engine = engine;
+    this.name = 'Exhaust • ' + engine.name;
   }
 
   update(snap: SimSnapshot, ambientPressurePa: number) {

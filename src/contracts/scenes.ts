@@ -10,7 +10,8 @@ export type SceneId =
   | 'flight'
   | 'spaceport'
   | 'workbench'
-  | 'heritage';
+  | 'heritage'
+  | 'contracts';
 
 export type VabMode = 'hangar' | 'vab';
 
@@ -37,7 +38,8 @@ function isSceneId(value: string | null): value is SceneId {
     value === 'flight' ||
     value === 'spaceport' ||
     value === 'workbench' ||
-    value === 'heritage'
+    value === 'heritage' ||
+    value === 'contracts'
   );
 }
 
@@ -50,7 +52,7 @@ function isSiteId(value: string | null): value is SiteId {
 }
 
 function isCraftId(value: string | null): value is CraftId {
-  return value === 'xplane-0' || value === 'sounding-0';
+  return value === 'xplane-0' || value === 'sounding-0' || value === 'orbiter-1';
 }
 
 function isTimeOfDay(value: string | null): value is TimeOfDay {
@@ -82,7 +84,7 @@ export function parseSceneRoute(search: string): SceneRoute {
     craft = rawCraft;
   } else if (isCraftId(rawCraft)) {
     craft = rawCraft;
-    site = craft === 'sounding-0' ? 'cape' : 'desert';
+    site = craft === 'xplane-0' ? 'desert' : 'cape';
   } else if (isSiteId(rawSite)) {
     site = rawSite;
     craft = site === 'cape' ? 'sounding-0' : 'xplane-0';

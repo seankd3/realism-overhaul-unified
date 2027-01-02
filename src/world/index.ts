@@ -28,7 +28,7 @@ export class WorldScene {
     if (route.scene === 'flight') {
       const site = LAUNCH_SITES[route.site];
       const craft = blueprint ?? CRAFT_BLUEPRINTS[route.craft];
-      const part = craft.parts.find(p => p.engine);
+      const part = craft.parts.find(p => p.engine && (p.stage ?? 1) === 1) ?? craft.parts.find(p => p.engine);
       if (!part?.engine) throw new Error('Missing reference engine on ' + craft.id);
       this.plume = new ExhaustPlume(part.engine);
       this.plume.position.set(...part.offsetBodyM);
