@@ -265,8 +265,10 @@ export function solveCommsRoute(input: CommsRouteInput): CommsRouteResult {
     oneWayDelaySec: 0, effectiveDelaySec: input.isCrewed ? 0 : Infinity, dataRateKbps: 0,
     controlMode: input.isCrewed
       ? 'local-crew'
-      : reason === 'plasma-blackout' || avionicsTier >= AUTONOMOUS_AVIONICS_MIN_TIER
-        ? 'autonomous-program-only' : 'no-signal',
+      : reason === 'vessel-unpowered'
+        ? 'no-signal'
+        : avionicsTier >= AUTONOMOUS_AVIONICS_MIN_TIER
+          ? 'autonomous-program-only' : 'no-signal',
     reason, groundStationId: null,
   });
 

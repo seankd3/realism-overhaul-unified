@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Line, Mesh, MeshStandardMaterial, Points, Scene } from 'three/webgpu';
+import { Box3, Line, Mesh, MeshStandardMaterial, Points, Scene, Vector3 } from 'three/webgpu';
 import { EARTH_BODY, STANDARD_GRAVITY_MS2 } from '../../src/data/worlds.ts';
 import {
   DOCKING_CAPTURE_ENVELOPE,
@@ -120,7 +120,7 @@ describe('Karman Wave 8-3: 6-DOF Clohessy-Wiltshire Orbital Rendezvous & Magneti
     expect(afterBurn.axialClosingRateMS).toBeGreaterThan(0.18);
     expect(afterBurn.rcsDeltaVUsedMS).toBeGreaterThan(0.18);
 
-    // Off-axis and pitched capsule shifts COAS reticle predictably
+    // Off-axis and pitched capsule shifts COAS reticle predictably (symmetric for portAxisSign = -1 and +1)
     const offAxisSim = new OrbitalDockingSim({
       initialPosM: [5, -40, -4],
       initialAttitudeErrDeg: [2, -1, 0],
@@ -129,6 +129,16 @@ describe('Karman Wave 8-3: 6-DOF Clohessy-Wiltshire Orbital Rendezvous & Magneti
     expect(offSnap.reticleInView).toBe(true);
     expect(offSnap.reticleX).toBeGreaterThan(0);
     expect(offSnap.reticleY).toBeLessThan(0);
+
+    const offAxisPosPort = new OrbitalDockingSim({
+      portAxisSign: 1,
+      initialPosM: [5, 40, 4],
+      initialAttitudeErrDeg: [2, -1, 0],
+    });
+    const offPosSnap = offAxisPosPort.getSnapshot();
+    expect(offPosSnap.reticleInView).toBe(true);
+    expect(offPosSnap.reticleX).toBeCloseTo(offSnap.reticleX, 6);
+    expect(offPosSnap.reticleY).toBeCloseTo(offSnap.reticleY, 6);
 
     // Propellant depletion halts RCS thrust cleanly with zero NaNs
     const drySim = new OrbitalDockingSim({
@@ -143,17 +153,20 @@ describe('Karman Wave 8-3: 6-DOF Clohessy-Wiltshire Orbital Rendezvous & Magneti
     expect(depleted.rcsCommand).toEqual([0, 0, 0]);
     expect(depleted.relPosM.every(Number.isFinite)).toBe(true);
 
-    // Complete a manual docking inside the capture envelope -> soft-capture -> hard-docked -> unlocks auto-dock
+    // Complete a manual docking inside the capture envelope even when requestedMode was 'auto-dock' (downgraded to radar-corridor)
     const manualFinal = new OrbitalDockingSim({
       avionicsTier: 4,
       provenManualDockings: 0,
-      initialMode: 'radar-corridor',
+      initialMode: 'auto-dock',
       initialPosM: [0.2, -1.6, -0.15],
       initialVelMS: [0, 0.25, 0],
       initialAttitudeErrDeg: [1.5, -1.2, 0.8],
     });
+    expect(manualFinal.getSnapshot().mode).toBe('radar-corridor');
+    expect(manualFinal.getSnapshot().requestedMode).toBe('auto-dock');
     let sawSoftCapture = false;
     let snap = manualFinal.getSnapshot();
+    const prevProven = snap.provenManualDockings;
     for (let i = 0; i < 600 && snap.captureState !== 'hard-docked'; i++) {
       snap = manualFinal.step(0.02, { attitudeDamping: true });
       if (snap.captureState === 'soft-capture') sawSoftCapture = true;
@@ -161,8 +174,9 @@ describe('Karman Wave 8-3: 6-DOF Clohessy-Wiltshire Orbital Rendezvous & Magneti
     expect(sawSoftCapture).toBe(true);
     expect(snap.captureState).toBe('hard-docked');
     expect(snap.rangeM).toBe(0);
-    expect(snap.provenManualDockings).toBe(1);
+    expect(snap.provenManualDockings).toBe(prevProven + 1);
     expect(snap.autoDockUnlocked).toBe(true);
+    expect(snap.mode).toBe('auto-dock');
   });
 
   it('triggers physical elastic collision-bounce with impulse warning when closing faster than 1.2 m/s', () => {
@@ -342,5 +356,43 @@ describe('Karman Wave 8-3: 6-DOF Clohessy-Wiltshire Orbital Rendezvous & Magneti
 
     sharedHull.dispose();
     sharedGold.dispose();
+  });
+
+  it('anchors chaser noseRing flush with station dockingCollar at z=0 with cabin strictly outside station hull for both portAxisSign values', () => {
+    for (const portAxisSign of [-1, 1] as const) {
+      const rig = createDockingVisualRig({ portAxisSign });
+      rig.update({
+        relPosM: [0, 0, 0],
+        attitudeErrDeg: [0, 0, 0],
+        rcsCommand: [0, 0, 0],
+        captureState: 'hard-docked',
+        mode: 'auto-dock',
+        avionicsTier: 4,
+        inCorridor: true,
+        radarCorridorVisible: true,
+        portAxisSign,
+      }, 0);
+      rig.updateMatrixWorld(true);
+
+      const collarPos = rig.dockingCollar.getWorldPosition(new Vector3());
+      const noseRing = rig.chaserGroup.getObjectByName('chaser-nose-ring')!;
+      const cabin = rig.chaserGroup.getObjectByName('chaser-cabin')!;
+      expect(noseRing).toBeDefined();
+      expect(cabin).toBeDefined();
+
+      const nosePos = noseRing.getWorldPosition(new Vector3());
+      expect(nosePos.z).toBeCloseTo(collarPos.z, 6);
+      expect(collarPos.z).toBeCloseTo(0, 6);
+
+      const cabinBox = new Box3().setFromObject(cabin);
+      if (portAxisSign === -1) {
+        expect(cabinBox.max.z).toBeLessThanOrEqual(0);
+        expect(cabin.getWorldPosition(new Vector3()).z).toBeLessThan(0);
+      } else {
+        expect(cabinBox.min.z).toBeGreaterThanOrEqual(0);
+        expect(cabin.getWorldPosition(new Vector3()).z).toBeGreaterThan(0);
+      }
+      rig.dispose();
+    }
   });
 });

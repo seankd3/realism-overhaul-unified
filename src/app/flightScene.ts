@@ -84,6 +84,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
         ...(rec.anomalyCause ? { anomalyCause: rec.anomalyCause } : {}),
       });
       saveSession(activeSession);
+      cachedExploration = activeSession.getExploration();
     }
     debrief.show(recordedDebrief);
   };
@@ -95,11 +96,18 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
   }) : null;
   const aureliaOccluder = createOccludingBodyFromPack('aurelia');
   const vesselAntenna: AntennaClass = avionicsTier >= 4 ? 'xband-dish' : avionicsTier >= 2 ? 'sband-medium' : 'vhf-omni';
+  const heritage = session.getHeritage();
+  const assigned = heritage.roster.find(a => heritage.assignedCrewIds.includes(a.id));
+  const crewed = Boolean(isFlight && flightBlueprint && isCrewedBlueprint(flightBlueprint));
+  const showCrew = Boolean(crewed && assigned);
+  let cachedExploration = session.getExploration();
+  let commsAccumSec = 0;
+  let commsInitialized = false;
+  let lastBlackout = false;
 
   const evaluateFlightComms = (snap: SimSnapshot): FlightCommsDisplay => {
-    const activeSession = getSession();
-    const exploration = activeSession.getExploration();
-    const rotRad = snap.simTimeSec * EARTH_BODY.rotationRateRadS;
+    const exploration = cachedExploration;
+    const rotRad = snap.epochSec * EARTH_BODY.rotationRateRadS;
     const stations = createLaunchSiteGroundStations(exploration.controlCenterLevel, rotRad);
     const relayCount = Math.min(6, exploration.satellites.commsSats);
     const relays: CommsRelayNode[] = [];
@@ -142,10 +150,6 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
       : routeRes.reason === 'occluded' ? 'OCCLUDED' : 'NO SIGNAL';
     return { label: lostLabel, detail: `Comms lost (${routeRes.reason})`, tone: 'lost' };
   };
-  const heritage = session.getHeritage();
-  const assigned = heritage.roster.find(a => heritage.assignedCrewIds.includes(a.id));
-  const crewed = Boolean(isFlight && flightBlueprint && isCrewedBlueprint(flightBlueprint));
-  const showCrew = Boolean(crewed && assigned);
   const savedComponents = isFlight ? session.getSavedComponents() : [];
   const ivaEra = crewed ? resolveCockpitPanelEra(avionicsTier, savedComponents) : null;
   const ivaSafetyRules = crewed
@@ -317,7 +321,14 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
       }
       if (!flight || snapshot) {
         if (snapshot && isFlight) {
-          experience.setCommsStatus(evaluateFlightComms(snapshot));
+          commsAccumSec += Math.max(0, dtSec);
+          const inBlackout = snapshot.stagnationHeatFluxWM2 > 350_000;
+          if (!commsInitialized || commsAccumSec >= 0.25 || inBlackout !== lastBlackout) {
+            commsInitialized = true;
+            commsAccumSec = 0;
+            lastBlackout = inBlackout;
+            experience.setCommsStatus(evaluateFlightComms(snapshot));
+          }
         }
         experience.update(snapshot, dtSec);
         if (ivaActive && snapshot && ivaOverlay) {

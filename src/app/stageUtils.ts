@@ -20,9 +20,15 @@ export interface StageOrbitOptions {
   readonly minYAt?: (x: number, z: number) => number;
 }
 
+export interface StageOrbitBounds {
+  readonly minDistance?: number;
+  readonly maxDistance?: number;
+}
+
 export interface StageOrbitCamera {
   update(dtSec: number, target: Vector3, lookAtTarget?: Vector3): void;
-  reset(nextPreset?: StageOrbitPreset, snap?: boolean): void;
+  reset(nextPreset?: StageOrbitPreset, snap?: boolean, nextBounds?: StageOrbitBounds): void;
+  setBounds(minDistance: number, maxDistance: number): void;
   dispose(): void;
 }
 
@@ -54,7 +60,9 @@ export function createStageOrbitCamera(
   camera: PerspectiveCamera,
   options: StageOrbitOptions,
 ): StageOrbitCamera {
-  let preset: StageOrbitPreset = { ...options.initial };
+  let minDistance = options.minDistance;
+  let maxDistance = Math.max(minDistance, options.maxDistance);
+  let preset: StageOrbitPreset = { ...options.initial, distance: MathUtils.clamp(options.initial.distance, minDistance, maxDistance) };
   const current = { ...preset };
   const desired = { ...preset };
   const offset = new Vector3();
@@ -64,6 +72,12 @@ export function createStageOrbitCamera(
   const prevTouchAction = canvas.style.touchAction;
   let drag: { pointerId: number; x: number; y: number } | undefined;
   let disposed = false;
+
+  const clampDistances = () => {
+    preset = { ...preset, distance: MathUtils.clamp(preset.distance, minDistance, maxDistance) };
+    desired.distance = MathUtils.clamp(desired.distance, minDistance, maxDistance);
+    current.distance = MathUtils.clamp(current.distance, minDistance, maxDistance);
+  };
 
   canvas.style.touchAction = 'none';
   canvas.addEventListener('pointerdown', (e) => {
@@ -91,7 +105,7 @@ export function createStageOrbitCamera(
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const scale = Math.exp(MathUtils.clamp(e.deltaY * 0.001, -0.6, 0.6));
-    desired.distance = MathUtils.clamp(desired.distance * scale, options.minDistance, options.maxDistance);
+    desired.distance = MathUtils.clamp(desired.distance * scale, minDistance, maxDistance);
   }, { ...sig, passive: false });
   canvas.addEventListener('dblclick', () => {
     Object.assign(desired, preset);
@@ -102,7 +116,7 @@ export function createStageOrbitCamera(
       const response = dtSec > 0 ? 1 - Math.exp(-damping * dtSec) : 1;
       current.yaw = MathUtils.lerp(current.yaw, desired.yaw, response);
       current.elevation = MathUtils.lerp(current.elevation, desired.elevation, response);
-      current.distance = MathUtils.lerp(current.distance, desired.distance, response);
+      current.distance = MathUtils.clamp(MathUtils.lerp(current.distance, desired.distance, response), minDistance, maxDistance);
 
       offset.setFromSphericalCoords(current.distance, Math.PI / 2 - current.elevation, current.yaw);
       camera.position.copy(target).add(offset);
@@ -113,10 +127,28 @@ export function createStageOrbitCamera(
       camera.up.set(0, 1, 0);
       camera.lookAt(lookAtTarget);
     },
-    reset(nextPreset?: StageOrbitPreset, snap = false) {
+    setBounds(nextMinDistance: number, nextMaxDistance: number) {
+      if (Number.isFinite(nextMinDistance) && nextMinDistance > 0) minDistance = nextMinDistance;
+      if (Number.isFinite(nextMaxDistance) && nextMaxDistance > 0) maxDistance = Math.max(minDistance, nextMaxDistance);
+      else maxDistance = Math.max(minDistance, maxDistance);
+      clampDistances();
+    },
+    reset(nextPreset?: StageOrbitPreset, snap = false, nextBounds?: StageOrbitBounds) {
+      if (nextBounds) {
+        if (nextBounds.minDistance !== undefined && Number.isFinite(nextBounds.minDistance) && nextBounds.minDistance > 0) {
+          minDistance = nextBounds.minDistance;
+        }
+        if (nextBounds.maxDistance !== undefined && Number.isFinite(nextBounds.maxDistance) && nextBounds.maxDistance > 0) {
+          maxDistance = Math.max(minDistance, nextBounds.maxDistance);
+        } else {
+          maxDistance = Math.max(minDistance, maxDistance);
+        }
+      }
       if (nextPreset) preset = { ...nextPreset };
+      preset = { ...preset, distance: MathUtils.clamp(preset.distance, minDistance, maxDistance) };
       Object.assign(desired, preset);
       if (snap) Object.assign(current, preset);
+      else current.distance = MathUtils.clamp(current.distance, minDistance, maxDistance);
     },
     dispose() {
       if (disposed) return;

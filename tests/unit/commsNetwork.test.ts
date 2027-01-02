@@ -286,6 +286,32 @@ describe('3. Multi-Hop Relay Routing & Control Modes (solveCommsRoute)', () => {
     expect(blackout.reason).toBe('plasma-blackout');
     expect(blackout.controlMode).toBe('autonomous-program-only');
 
+    const blackoutTier2 = solveCommsRoute({
+      vesselPositionM: siteToPositionEci(0, 0, 65_000, EARTH_BODY.radiusM),
+      vesselAntenna: 'sband-medium',
+      isCrewed: false,
+      avionicsTier: 2,
+      groundStations: [subCinderGround],
+      occluders: [aurelia],
+      inPlasmaBlackout: true,
+    });
+    expect(blackoutTier2.connected).toBe(false);
+    expect(blackoutTier2.reason).toBe('plasma-blackout');
+    expect(blackoutTier2.controlMode).toBe('no-signal');
+
+    const unpoweredTier5 = solveCommsRoute({
+      vesselPositionM: siteToPositionEci(0, 0, 220_000, EARTH_BODY.radiusM),
+      vesselAntenna: 'sband-medium',
+      isCrewed: false,
+      avionicsTier: 5,
+      vesselPowered: false,
+      groundStations: [subCinderGround],
+      occluders: [aurelia],
+    });
+    expect(unpoweredTier5.connected).toBe(false);
+    expect(unpoweredTier5.reason).toBe('vessel-unpowered');
+    expect(unpoweredTier5.controlMode).toBe('no-signal');
+
     const occludedTier3 = solveCommsRoute({
       vesselPositionM: farCinderPos,
       vesselAntenna: 'xband-dish',

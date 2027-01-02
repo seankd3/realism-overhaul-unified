@@ -352,7 +352,7 @@ export class OrbitalDockingSim {
     const closingRateMS = rangeM > 1e-6 ? -(x * vx + y * vy + z * vz) / rangeM : axialClosingRateMS;
     const { axialM: axialDistanceM, lateralM: lateralErrorM, angleDeg: corridorAngleDeg, inCorridor } = this.corridorMetrics();
     const depth = Math.max(0.1, axialDistanceM), fov = DOCKING_CAPTURE_ENVELOPE.coasHalfFovDeg;
-    const relPitchDeg = Math.atan2(-x, depth) * RAD_TO_DEG - p, relYawDeg = Math.atan2(-z, depth) * RAD_TO_DEG - yaw;
+    const relPitchDeg = Math.atan2(-x, depth) * RAD_TO_DEG - p, relYawDeg = Math.atan2(this.portAxisSign * z, depth) * RAD_TO_DEG - yaw;
     const aMax = propKg > 1e-6 ? this.rcsMaxThrustN / massKg : 0;
     const stoppingDistanceM = axialClosingRateMS > 0
       ? (aMax > 0 ? (axialClosingRateMS * axialClosingRateMS) / (2 * aMax) : Number.POSITIVE_INFINITY) : 0;

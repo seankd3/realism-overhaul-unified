@@ -63,7 +63,7 @@ export interface WeatherForecastReport {
 }
 
 export type LaunchScrubCode =
-  | 'crosswind-limit' | 'surface-wind-limit' | 'lightning-squall-hold'
+  | 'crosswind-limit' | 'surface-wind-limit' | 'lightning-squall-hold' | 'storm-front-hold'
   | 'jet-shear-10km' | 'jet-shear-20km' | 'jet-shear-35km';
 export interface LaunchScrubReason { readonly code: LaunchScrubCode; readonly message: string; readonly measured: number; readonly limit: number; }
 export interface UnwarnedWeatherRisk { readonly code: 'jet-shear-10km' | 'jet-shear-20km' | 'jet-shear-35km'; readonly actualMS: number; readonly limitMS: number; readonly requiredTier: WeatherIntelTier; }
@@ -254,6 +254,7 @@ export function evaluateLaunchGoNoGo(weather: WorldWeatherSample, intelTier: Wea
   if (absXw > limits.maxCrosswindMS) knownHolds.push({ code: 'crosswind-limit', message: `Surface crosswind ${absXw.toFixed(1)} m/s exceeds ${limits.maxCrosswindMS.toFixed(1)} m/s limit.`, measured: absXw, limit: limits.maxCrosswindMS });
   if (weather.surfaceWindMS > limits.maxSurfaceWindMS) knownHolds.push({ code: 'surface-wind-limit', message: `Surface wind ${weather.surfaceWindMS.toFixed(1)} m/s exceeds ${limits.maxSurfaceWindMS.toFixed(1)} m/s limit.`, measured: weather.surfaceWindMS, limit: limits.maxSurfaceWindMS });
   if (weather.lightningActive || weather.stormIntensity === 'severe-squall') knownHolds.push({ code: 'lightning-squall-hold', message: `Severe squall lightning hold active at ${FRONTIER_AIRFIELDS[weather.siteId].name}.`, measured: weather.stormIndex, limit: 0.84 });
+  else if (!limits.allowStormLaunch && weather.stormIntensity === 'storm') knownHolds.push({ code: 'storm-front-hold', message: `Storm front hold active at ${FRONTIER_AIRFIELDS[weather.siteId].name}.`, measured: weather.stormIndex, limit: 0.65 });
 
   const checks: readonly [UnwarnedWeatherRisk['code'], number, number | null, number, WeatherIntelTier, string][] = [
     ['jet-shear-10km', weather.jetStreamShear.alt10kmMS, observedShear.alt10kmMS, limits.maxJetShear10kmMS, 'weather-station', '10 km'],
@@ -328,12 +329,21 @@ export function reduceLaunchCountdown(state: LaunchCountdownState, action: Launc
       const nextPhase = state.resumePhase ?? 'terminal-chilldown';
       return { ...state, weather, goNoGo, phase: nextPhase, resumePhase: null, tMinusSec: T_CHILLDOWN_SEC, lastRejection: null, completedPhases: appendPhase(state.completedPhases, nextPhase) };
     }
-    case 'SCRUB':
-      return state.clampsReleased ? state : { ...state, phase: 'hold', resumePhase: state.phase === 'hold' ? state.resumePhase : 'terminal-chilldown', enginesIgnited: false, enginesCutoff: state.enginesIgnited ? true : state.enginesCutoff, tMinusSec: T_CHILLDOWN_SEC, abortReason: action.reason ?? 'Manual Launch Director scrub hold.', lastRejection: null, completedPhases: appendPhase(state.completedPhases, 'hold') };
+    case 'SCRUB': {
+      if (state.clampsReleased) return state;
+      const resumePhase: CountdownPhase | null = state.phase === 'hold'
+        ? state.resumePhase
+        : state.phase === 'idle' || state.phase === 'rollout' || state.phase === 'propellant-load'
+          ? state.phase : 'terminal-chilldown';
+      return { ...state, phase: 'hold', resumePhase, enginesIgnited: false, enginesCutoff: state.enginesIgnited ? true : state.enginesCutoff, tMinusSec: T_CHILLDOWN_SEC, abortReason: action.reason ?? 'Manual Launch Director scrub hold.', lastRejection: null, completedPhases: appendPhase(state.completedPhases, 'hold') };
+    }
     case 'FAST_FORWARD': {
       if (!state.quickLaunchUnlocked) return { ...state, lastRejection: 'Automated Quick-Launch requires at least 1 proven launch of this vehicle family.' };
       const target = action.target ?? 't-3';
-      if (state.phase === 'hold-down-ignition' || state.phase === 'clamp-release') return finishFromIgnition(state, target, action.holdDown);
+      if (state.clampsReleased || state.phase === 'clamp-release') {
+        return target === 't-3' ? state : { ...state, phase: 'liftoff', tMinusSec: 0, clampsReleased: true, enginesIgnited: true, holdDownChecksPassed: true, lastRejection: null, completedPhases: appendPhase(state.completedPhases, 'liftoff') };
+      }
+      if (state.phase === 'hold-down-ignition') return finishFromIgnition(state, target, action.holdDown);
       const weather = action.weather ?? state.weather, goNoGo = evaluateLaunchGoNoGo(weather, state.intelTier, state.limits);
       const trail: CountdownPhase[] = [...state.completedPhases];
       for (const p of ['rollout', 'propellant-load'] as const) if (!trail.includes(p)) trail.push(p);

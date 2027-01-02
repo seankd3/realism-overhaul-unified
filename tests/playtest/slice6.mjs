@@ -166,12 +166,14 @@ try {
       const ws = window.__karman.workspace;
       const exp = ws.getExploration();
       const covText = document.querySelector('[data-ops="coverage"]')?.textContent ?? '';
+      const covNumeric = Number.parseFloat(covText);
       const wxText = document.querySelector('[data-ops="wx-wind"]')?.textContent ?? '';
       const cdText = document.querySelector('[data-ops="cd-phase"]')?.textContent ?? '';
       return {
         worldId: ws.getWorldId(),
         aureliaRegions: exp.worlds.aurelia.regions.length,
         covText,
+        covNumeric,
         wxText,
         cdText,
         weatherTier: ws.getWeatherReport().intelTier,
@@ -179,7 +181,16 @@ try {
       };
     });
     currentStep.ops = opsInfo;
-    check(currentStep, 'Aurelia Exploration Fog active with initial hub coverage > 0', opsInfo.worldId === 'aurelia' && opsInfo.aureliaRegions >= 2 && opsInfo.covText !== '0.0%');
+    check(
+      currentStep,
+      'Aurelia Exploration Fog active with initial hub coverage > 0',
+      opsInfo.worldId === 'aurelia'
+        && opsInfo.aureliaRegions >= 2
+        && opsInfo.covText !== '0.0%'
+        && opsInfo.covText !== '0.00%'
+        && Number.isFinite(opsInfo.covNumeric)
+        && opsInfo.covNumeric > 0,
+    );
     check(currentStep, 'Living Weather & Launch Director Countdown strip visible', opsInfo.wxText.includes('m/s') && opsInfo.cdText === 'IDLE');
     await assertNoHudOverlap(page, currentStep, ['.km-ops-topbar', '.km-ops-deck', '.km-ops-bottom']);
     await capture(page, currentStep, 'ops-globe-fog', true);

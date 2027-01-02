@@ -35,6 +35,13 @@ function formatAltKm(altM: number): string {
   return `${(altM / 1000).toFixed(1)} km`;
 }
 
+export function formatCoveragePercent(fraction: number): string {
+  const pct = Math.max(0, Math.min(100, (Number.isFinite(fraction) ? fraction : 0) * 100));
+  if (pct <= 0) return '0.0%';
+  if (pct < 0.1) return `${Math.max(0.01, pct).toFixed(2)}%`;
+  return `${pct.toFixed(1)}%`;
+}
+
 export function buildAureliaStormCells(epochSec: number): readonly GlobeStormCell[] {
   const safeEpoch = Number.isFinite(epochSec) && epochSec >= 0 ? epochSec : 0;
   const cells: GlobeStormCell[] = [];
@@ -83,6 +90,10 @@ export class FlightMapController {
   private lastPeHtml = '';
   private lastStormBucket = -1;
   private cachedStormCells: readonly GlobeStormCell[] = [];
+  private cachedExploration: ExplorationFogState;
+  private cachedProvenRouteIds: readonly string[] = [];
+  private sessionSyncAccumSec = 0;
+  private lastDistanceSent = -1;
 
   constructor(
     private readonly scene: Scene,
@@ -143,6 +154,7 @@ export class FlightMapController {
       this.desiredDistance = MathUtils.clamp(this.desiredDistance * scale, 8.5, 160);
     }, { signal, passive: false });
 
+    this.cachedExploration = this.fallbackExploration;
     this.syncExplorationOverlay();
   }
 
@@ -175,24 +187,26 @@ export class FlightMapController {
   }
 
   private syncExplorationOverlay(): void {
-    const exploration = this.options?.getExploration?.() ?? this.fallbackExploration;
-    const provenRouteIds = this.options?.getProvenRouteIds?.() ?? [];
+    this.cachedExploration = this.options?.getExploration?.() ?? this.fallbackExploration;
+    this.cachedProvenRouteIds = this.options?.getProvenRouteIds?.() ?? [];
     const epochSec = this.options?.getEpochSec?.() ?? 0;
     const stormBucket = Math.floor(Math.max(0, epochSec) / 600);
     if (stormBucket !== this.lastStormBucket) {
       this.lastStormBucket = stormBucket;
       this.cachedStormCells = buildAureliaStormCells(epochSec);
     }
-    this.globeOverlay.update(exploration, {
+    this.sessionSyncAccumSec = 0;
+    this.lastDistanceSent = this.distance;
+    this.globeOverlay.update(this.cachedExploration, {
       worldId: 'aurelia',
-      provenRouteIds,
+      provenRouteIds: this.cachedProvenRouteIds,
       stormCells: this.cachedStormCells,
       cameraDistanceUnits: this.distance,
     });
-    const caps = getControlCenterCapabilities(exploration);
-    const covPct = (getWorldCoverageFraction(exploration, 'aurelia') * 100).toFixed(1);
-    const discoveredCount = getDiscoveredAirfields(exploration).length;
-    const expText = `LV${caps.level} ${caps.label.toUpperCase()} · AURELIA EXPLORED ${covPct}% · ${discoveredCount}/${FRONTIER_AIRFIELD_LIST.length} AIRFIELDS`;
+    const caps = getControlCenterCapabilities(this.cachedExploration);
+    const covPct = formatCoveragePercent(getWorldCoverageFraction(this.cachedExploration, 'aurelia'));
+    const discoveredCount = getDiscoveredAirfields(this.cachedExploration).length;
+    const expText = `LV${caps.level} ${caps.label.toUpperCase()} · AURELIA EXPLORED ${covPct} · ${discoveredCount}/${FRONTIER_AIRFIELD_LIST.length} AIRFIELDS`;
     if (expText !== this.lastExplorationText) {
       this.lastExplorationText = expText;
       this.explorationLine.textContent = expText;
@@ -216,7 +230,18 @@ export class FlightMapController {
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
 
-    this.syncExplorationOverlay();
+    this.sessionSyncAccumSec += Math.max(0, dtSec);
+    if (this.sessionSyncAccumSec >= 0.5) {
+      this.syncExplorationOverlay();
+    } else if (Math.abs(this.distance - this.lastDistanceSent) > 1e-3) {
+      this.lastDistanceSent = this.distance;
+      this.globeOverlay.update(this.cachedExploration, {
+        worldId: 'aurelia',
+        provenRouteIds: this.cachedProvenRouteIds,
+        stormCells: this.cachedStormCells,
+        cameraDistanceUnits: this.distance,
+      });
+    }
     if (!snapshot) return;
 
     const orbit = this.orbitMap.update(

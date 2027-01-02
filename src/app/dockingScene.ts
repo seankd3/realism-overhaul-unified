@@ -6,6 +6,7 @@ import {
   createOccludingBodyFromPack,
   siteToPositionEci,
   solveCommsRoute,
+  type CommsRelayNode,
 } from '../program/commsNetwork.ts';
 import {
   createOrbitalDockingSim,
@@ -77,7 +78,9 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
 
   let sim = createSim();
   let snap: DockingSnapshot = sim.getSnapshot();
-  let recordedCurrentDocking = false;
+  let cachedExploration = getSession().getExploration();
+  let commsAccumSec = 0;
+  let lastCommsDisplay: { label: string; tone: 'good' | 'warn' } = { label: 'LOCAL CREW', tone: 'good' };
 
   const rig = createDockingVisualRig({ corridorLengthM: 120, corridorHalfAngleDeg: 12, portAxisSign: -1 });
   scene.add(rig);
@@ -166,22 +169,52 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
   const modeBtns = Array.from(hud.querySelectorAll<HTMLButtonElement>('[data-dock-mode]'));
   const aureliaOccluder = createOccludingBodyFromPack('aurelia');
 
-  const sampleCommsLabel = (): string => {
-    const exp = getSession().getExploration();
-    const stations = createLaunchSiteGroundStations(exp.controlCenterLevel);
+  const evaluateDockingComms = (): { label: string; tone: 'good' | 'warn' } => {
+    const exp = cachedExploration;
+    const rotRad = snap.simTimeSec * EARTH_BODY.rotationRateRadS;
+    const stations = createLaunchSiteGroundStations(exp.controlCenterLevel, rotRad);
     const cape = LAUNCH_SITES.cape;
-    const orbitalPos = siteToPositionEci(cape.latDeg, cape.lonDeg, 400_000, EARTH_BODY.radiusM);
+    const orbitalPos = siteToPositionEci(
+      cape.latDeg, cape.lonDeg, snap.orbitAltM, EARTH_BODY.radiusM, [0, 0, 0], snap.meanMotionRadS * snap.simTimeSec,
+    );
+    const relayCount = Math.min(6, exp.satellites.commsSats);
+    const relays: CommsRelayNode[] = [];
+    const relayR = EARTH_BODY.radiusM + 1_200_000;
+    for (let i = 0; i < relayCount; i++) {
+      const lon = (Math.PI * 2 * i) / relayCount + rotRad * 0.25;
+      relays.push({
+        id: `dock-relay-${i + 1}`,
+        positionM: [relayR * Math.cos(lon), relayR * Math.sin(lon), 0],
+        antennaClass: 'sband-medium',
+        active: true,
+      });
+    }
     const res = solveCommsRoute({
       vesselId: 'docking-chaser',
       vesselPositionM: orbitalPos,
       vesselAntenna: 'sband-medium',
-      isCrewed: false,
+      isCrewed: true,
       avionicsTier: resolveEffectiveTier(),
       groundStations: stations,
+      relays,
       occluders: [aureliaOccluder],
     });
-    if (!res.connected) return 'LOCAL CREW';
-    return `${res.routeKind.toUpperCase()} ${Math.round(res.signalStrength * 100)}%`;
+    if (res.connected) {
+      return {
+        label: `LOCAL CREW · ${res.routeKind.toUpperCase()} ${Math.round(res.signalStrength * 100)}%`,
+        tone: 'good',
+      };
+    }
+    const lossTag = res.reason === 'occluded' ? 'LOS OCCLUDED'
+      : res.reason === 'out-of-range' ? 'OUT OF RANGE'
+        : res.reason.toUpperCase();
+    return { label: `LOCAL CREW · ${lossTag}`, tone: 'warn' };
+  };
+
+  const refreshComms = (reloadExploration = false) => {
+    if (reloadExploration) cachedExploration = getSession().getExploration();
+    lastCommsDisplay = evaluateDockingComms();
+    commsAccumSec = 0;
   };
 
   const syncVisuals = (dtSec: number) => {
@@ -204,7 +237,8 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
     statusEl.textContent = label;
     statusEl.dataset.tone = snap.captureState === 'hard-docked' ? 'docked'
       : snap.captureState === 'collision-bounce' ? 'warn' : 'good';
-    commsEl.textContent = sampleCommsLabel();
+    commsEl.textContent = lastCommsDisplay.label;
+    commsEl.dataset.tone = lastCommsDisplay.tone;
 
     const px = (snap.reticleX * 76).toFixed(1);
     const py = (-snap.reticleY * 76).toFixed(1);
@@ -230,16 +264,13 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
     attitudeDamping: true,
   });
 
-  const recordManualCaptureIfNeeded = (prevState: DockingSnapshot['captureState']) => {
-    if (recordedCurrentDocking || prevState === 'hard-docked' || snap.captureState !== 'hard-docked') return;
-    recordedCurrentDocking = true;
-    if (snap.mode !== 'auto-dock') {
-      const active = getSession();
-      const proven = active.recordManualDocking();
-      saveSession(active);
-      sim.setAvionicsProgress(resolveEffectiveTier(), proven, false);
-      snap = sim.getSnapshot();
-    }
+  const persistManualDockingIfProven = (prevProven: number) => {
+    if (snap.provenManualDockings <= prevProven) return;
+    const active = getSession();
+    const proven = active.recordManualDocking();
+    saveSession(active);
+    sim.setAvionicsProgress(resolveEffectiveTier(), proven, false);
+    snap = sim.getSnapshot();
   };
 
   const workspace: DockingWorkspaceHandle = {
@@ -248,14 +279,22 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
     setMode(mode) {
       const activeMode = sim.setMode(mode);
       snap = sim.getSnapshot();
+      refreshComms(false);
       syncVisuals(0);
       syncHud();
       return activeMode;
     },
     stepAutoDock() {
-      sim.setAvionicsProgress(resolveEffectiveTier(), getSession().getProvenManualDockings(), true);
-      snap = sim.runAutoDock(360, 0.01);
-      recordedCurrentDocking = snap.captureState === 'hard-docked';
+      const active = getSession();
+      const tier = resolveEffectiveTier();
+      sim.setAvionicsProgress(tier, active.getProvenManualDockings(), true);
+      try {
+        snap = sim.runAutoDock(360, 0.01);
+      } finally {
+        sim.setAvionicsProgress(tier, active.getProvenManualDockings(), false);
+        snap = sim.getSnapshot();
+      }
+      refreshComms(true);
       syncVisuals(0.05);
       syncHud();
       return snap;
@@ -263,8 +302,8 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
     reset() {
       sim = createSim();
       snap = sim.getSnapshot();
-      recordedCurrentDocking = false;
       orbit.reset(INITIAL_CAMERA, true);
+      refreshComms(true);
       syncVisuals(0);
       syncHud();
       return snap;
@@ -300,6 +339,7 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
     window.addEventListener('blur', () => { heldKeys.clear(); }, sig);
   }
 
+  refreshComms(true);
   syncVisuals(0);
   syncHud();
 
@@ -310,10 +350,12 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
       if (disposed) return false;
       const stepDt = Math.min(0.05, Math.max(0, dtSec));
       if (stepDt > 0) {
-        const prevState = snap.captureState;
+        const prevProven = snap.provenManualDockings;
         snap = sim.step(stepDt, readPilotInput());
-        recordManualCaptureIfNeeded(prevState);
+        persistManualDockingIfProven(prevProven);
       }
+      commsAccumSec += Math.max(0, dtSec);
+      if (commsAccumSec >= 0.25) refreshComms(false);
       syncVisuals(dtSec);
       syncHud();
       return true;

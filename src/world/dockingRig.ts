@@ -217,17 +217,22 @@ export class DockingVisualRig extends Group {
     }
     this.corridorGroup.visible = false;
 
-    // 3. Chaser Crew Capsule + 12 Visual RCS Thruster Plume Puffs
+    // 3. Chaser Crew Capsule + 12 Visual RCS Thruster Plume Puffs (noseRing anchored at local z = 0)
     this.chaserGroup.name = 'chaser-crew-capsule';
+    const chaserHull = new Group();
+    chaserHull.name = 'chaser-hull';
+    chaserHull.position.z = -2.12;
+    this.chaserGroup.add(chaserHull);
+
     const cabin = new Mesh(this.ownGeo(new CylinderGeometry(0.72, 1.48, 2.1, 24)), hullMat);
     cabin.name = 'chaser-cabin'; cabin.rotation.x = Math.PI / 2; cabin.position.z = 1.05;
     const serviceMod = new Mesh(this.ownGeo(new CylinderGeometry(1.48, 1.48, 1.75, 24)), goldMat);
     serviceMod.name = 'chaser-service-module'; serviceMod.rotation.x = Math.PI / 2; serviceMod.position.z = -0.88;
     const noseRing = new Mesh(this.ownGeo(new TorusGeometry(0.68, 0.09, 12, 24)), darkMat);
-    noseRing.position.z = 2.12;
+    noseRing.name = 'chaser-nose-ring'; noseRing.position.z = 2.12;
     const heatRing = new Mesh(this.ownGeo(new CylinderGeometry(1.52, 1.52, 0.24, 24)), darkMat);
     heatRing.rotation.x = Math.PI / 2;
-    this.chaserGroup.add(cabin, serviceMod, noseRing, heatRing);
+    chaserHull.add(cabin, serviceMod, noseRing, heatRing);
 
     const plumeGeo = this.ownGeo(new ConeGeometry(0.16, 1.05, 10, 1, true));
     plumeGeo.translate(0, -0.525, 0);
@@ -238,7 +243,7 @@ export class DockingVisualRig extends Group {
       this.plumeMaterials.push(mat);
       const mesh = new Mesh(plumeGeo, mat);
       mesh.name = name; mesh.position.set(px, py, pz); mesh.rotation.set(rx, ry, rz); mesh.visible = false;
-      this.chaserGroup.add(mesh);
+      chaserHull.add(mesh);
       return { name, axis, commandSign: sign, mesh };
     });
 

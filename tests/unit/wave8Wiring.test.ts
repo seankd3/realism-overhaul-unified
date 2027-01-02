@@ -1,14 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Scene } from 'three/webgpu';
 import { formatSceneRoute, parseSceneRoute } from '../../src/contracts/scenes.ts';
+import { DEFAULT_WORLD_PACK_ID, WORLD_PACKS, packBody } from '../../src/data/karmanSystem.ts';
+import { getFrontierAirfield } from '../../src/data/frontierNetwork.ts';
 import { MATERIAL_IDS } from '../../src/data/materials.ts';
 import { resolveSlice2Route } from '../../src/facilities/spacecenter/catalog.ts';
 import { getMaterial } from '../../src/hardware/materials.ts';
-import { getWorldCoverageFraction } from '../../src/program/explorationFog.ts';
+import { getWorldCoverageFraction, isPointExplored } from '../../src/program/explorationFog.ts';
 import { GameSession } from '../../src/program/session.ts';
+import { globeRadiusUnitsForWorld } from '../../src/world/globeOverlay.ts';
 import { mountDockingScene, type DockingWorkspaceHandle } from '../../src/app/dockingScene.ts';
-import { FlightMapController } from '../../src/app/flightMap.ts';
-import { mountOpsGlobeScene, type OpsGlobeWorkspaceHandle } from '../../src/app/opsGlobeScene.ts';
+import { FlightMapController, formatCoveragePercent } from '../../src/app/flightMap.ts';
+import { mountOpsGlobeScene, worldLinkRangeM, type OpsGlobeWorkspaceHandle } from '../../src/app/opsGlobeScene.ts';
 
 class StubElement extends EventTarget {
   className = '';
@@ -364,5 +367,122 @@ describe('Wave 8 routes, GameSession persistence, and live 3D scene wiring', () 
     expect(scene.children).toHaveLength(0);
     expect(root.children).toHaveLength(0);
     expect(overlay.parent).toBeNull();
+  });
+
+  it('enforces per-world Ops Globe camera minDistance, karmanSystem link ranges, coverage formatting, and live countdown sync (B2/B3/B5)', () => {
+    const pack = WORLD_PACKS[DEFAULT_WORLD_PACK_ID];
+    const aureliaOrbit = packBody(pack, 'aurelia').orbit!.semiMajorAxisM;
+    expect(worldLinkRangeM('aurelia')).toBe(400_000);
+    expect(worldLinkRangeM('cinder')).toBe(packBody(pack, 'cinder').orbit!.semiMajorAxisM);
+    expect(worldLinkRangeM('veridis')).toBe(Math.abs(packBody(pack, 'veridis').orbit!.semiMajorAxisM - aureliaOrbit));
+    expect(worldLinkRangeM('kestrel')).toBe(Math.abs(packBody(pack, 'kestrel').orbit!.semiMajorAxisM - aureliaOrbit));
+
+    expect(formatCoveragePercent(0)).toBe('0.0%');
+    expect(formatCoveragePercent(0.000069)).toBe('0.01%');
+    expect(formatCoveragePercent(0.1234)).toBe('12.3%');
+
+    const { root, canvas } = installStubDocument();
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(48, 16 / 9, 0.15, 60_000);
+    const session = new GameSession();
+
+    const mounted = mountOpsGlobeScene({
+      route: parseSceneRoute('?scene=ops&fresh=1'),
+      backend: 'webgpu',
+      root: root as unknown as HTMLElement,
+      canvas: canvas as unknown as HTMLCanvasElement,
+      scene,
+      camera,
+      getSession: () => session,
+      setSession: () => {},
+    });
+
+    const ws = mounted.workspace as OpsGlobeWorkspaceHandle;
+    const hudEl = root.children[0]!;
+    const covText = hudEl.querySelector('[data-ops="coverage"]')?.textContent ?? '';
+    expect(covText).not.toBe('0.0%');
+    expect(covText).not.toBe('0.00%');
+    expect(Number.parseFloat(covText)).toBeGreaterThan(0);
+
+    // B2: Zooming hard in on Aurelia/Veridis/Kestrel/Cinder never drops camera below radiusUnits * 1.15
+    for (const w of ['aurelia', 'veridis', 'kestrel', 'cinder'] as const) {
+      ws.setWorld(w);
+      const minExpected = globeRadiusUnitsForWorld(w) * 1.15;
+      for (let i = 0; i < 20; i++) {
+        const wheelEv = Object.assign(new Event('wheel', { cancelable: true }), { deltaY: -10_000 });
+        canvas.dispatchEvent(wheelEv);
+      }
+      for (let i = 0; i < 10; i++) mounted.update(0.25);
+      expect(camera.position.length()).toBeGreaterThanOrEqual(minExpected - 1e-6);
+    }
+
+    // B3: Live intelTier and provenLaunchCount sync into idle countdown automatically
+    ws.setWorld('aurelia');
+    expect(ws.getCountdownState().intelTier).toBe('windsock');
+    expect(ws.getCountdownState().quickLaunchUnlocked).toBe(false);
+    session.recordSatelliteScan('aurelia', 52, 400, 'weather');
+    session.recordProvenLaunch('orbiter-1');
+    const syncedCd = ws.getCountdownState();
+    expect(syncedCd.intelTier).toBe('weather-satellite');
+    expect(syncedCd.quickLaunchUnlocked).toBe(true);
+
+    mounted.dispose();
+  });
+
+  it('reveals both airfields in exploration fog on qualified frontier route proof and keeps docking override & comms clean (B4/B5)', () => {
+    const session = new GameSession();
+    const northRidge = getFrontierAirfield('north-ridge');
+    expect(isPointExplored(session.getExploration(), 'aurelia', northRidge.latDeg, northRidge.lonDeg)).toBe(false);
+
+    const proveRes = session.proveFrontierRoute(
+      {
+        originId: 'desert',
+        destinationId: 'north-ridge',
+        aircraftBlueprintId: 'xplane-0',
+        manualTakeoff: true,
+        reachedCruise: true,
+        manualLanding: true,
+        landedSafely: true,
+        payloadKg: 1200,
+        fuelBurnKg: 420,
+        flightDurationSec: 3600,
+        epochSec: 10_000,
+      },
+      {
+        takeoffRollSeaLevelM: 320,
+        landingRollSeaLevelM: 300,
+        maxCrosswindMS: 18,
+      },
+    );
+    expect(proveRes.qualified).toBe(true);
+    expect(isPointExplored(session.getExploration(), 'aurelia', northRidge.latDeg, northRidge.lonDeg)).toBe(true);
+
+    // B4 + B5: Docking stepAutoDock does not leak allowAutoDockOverride; comms reports LOCAL CREW + real ground link
+    const { root, canvas } = installStubDocument();
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(48, 16 / 9, 0.15, 60_000);
+    const mounted = mountDockingScene({
+      route: parseSceneRoute('?scene=docking'),
+      backend: 'webgpu',
+      root: root as unknown as HTMLElement,
+      canvas: canvas as unknown as HTMLCanvasElement,
+      scene,
+      camera,
+      getSession: () => session,
+      setSession: () => {},
+    });
+
+    const ws = mounted.workspace as DockingWorkspaceHandle;
+    const hudEl = root.children[0]!;
+    const commsText = hudEl.querySelector('[data-dock="comms"]')?.textContent ?? '';
+    expect(commsText).toContain('LOCAL CREW');
+    expect(commsText).toContain('DIRECT');
+
+    const docked = ws.stepAutoDock();
+    expect(docked.captureState).toBe('hard-docked');
+    expect(docked.autoDockUnlocked).toBe(false);
+    expect(ws.setMode('auto-dock')).toBe('radar-corridor');
+
+    mounted.dispose();
   });
 });

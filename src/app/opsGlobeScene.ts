@@ -1,6 +1,7 @@
 import { AmbientLight, Color, DirectionalLight, Group, MeshPhongMaterial, Vector3 } from 'three/webgpu';
 import { formatSceneRoute, type SceneId } from '../contracts/scenes.ts';
 import { FRONTIER_AIRFIELD_LIST } from '../data/frontierNetwork.ts';
+import { DEFAULT_WORLD_PACK_ID, WORLD_PACKS, packBody } from '../data/karmanSystem.ts';
 import { EARTH_BODY, LAUNCH_SITES } from '../data/worlds.ts';
 import {
   createLaunchSiteGroundStations, createOccludingBodyFromPack, siteToPositionEci, solveCommsRoute,
@@ -14,28 +15,26 @@ import {
 import type { ControlCenterUpgradeResult } from '../program/session.ts';
 import { CONTROL_CENTER_UPGRADE_COSTS } from '../program/sessionWave8.ts';
 import {
-  forecastWeatherWindow, LaunchCountdownMachine, resolveWeatherIntelTier, sampleWorldWeather,
-  type LaunchCountdownState, type WeatherForecastReport, type WorldWeatherSample,
+  evaluateLaunchGoNoGo, forecastWeatherWindow, LaunchCountdownMachine, resolveWeatherIntelTier, sampleWorldWeather,
+  type LaunchCountdownState, type LaunchWeatherLimits, type WeatherForecastReport, type WeatherIntelTier, type WorldWeatherSample,
 } from '../program/weatherAndCountdown.ts';
-import { createGlobeOverlayRig, globeRadiusUnitsForWorld } from '../world/globeOverlay.ts';
+import { createGlobeOverlayRig, globeRadiusUnitsForWorld, type GlobeStormCell } from '../world/globeOverlay.ts';
 import { OrbitMapScene } from '../world/orbitMap.ts';
-import { buildAureliaStormCells } from './flightMap.ts';
+import { buildAureliaStormCells, formatCoveragePercent } from './flightMap.ts';
 import type { MountedScene, SceneMountContext } from './scenes.ts';
 import { navigate, routeForScene, saveSession } from './sessionHost.ts';
 import { createStageOrbitCamera } from './stageUtils.ts';
 import './opsGlobeScene.css';
 
-interface WorldStyle {
-  readonly label: string; readonly color: number; readonly emissive: number;
-  readonly yaw: number; readonly elevation: number; readonly linkRangeM: number; readonly linkTargetLabel: string;
-}
-
-const WORLD_STYLES: Readonly<Record<ExplorationWorldId, WorldStyle>> = {
-  aurelia: { label: 'Aurelia', color: 0x1b4f8a, emissive: 0x071422, yaw: -0.15, elevation: 0.48, linkRangeM: 384_400_000, linkTargetLabel: 'Cinder Orbit' },
-  cinder: { label: 'Cinder', color: 0x7d828c, emissive: 0x181a1f, yaw: 0.42, elevation: 0.34, linkRangeM: 384_400_000, linkTargetLabel: 'Cinder Relay' },
-  veridis: { label: 'Veridis', color: 0x1d6b59, emissive: 0x09241e, yaw: 0.32, elevation: 0.38, linkRangeM: 45_000_000_000, linkTargetLabel: 'Veridis Deep-Space' },
-  kestrel: { label: 'Kestrel', color: 0xa44d31, emissive: 0x26110a, yaw: -0.42, elevation: 0.32, linkRangeM: 82_000_000_000, linkTargetLabel: 'Kestrel Deep-Space' },
+const WORLD_STYLES: Readonly<Record<ExplorationWorldId, { readonly label: string; readonly color: number; readonly emissive: number; readonly yaw: number; readonly elevation: number; readonly linkTargetLabel: string }>> = {
+  aurelia: { label: 'Aurelia', color: 0x1b4f8a, emissive: 0x071422, yaw: -0.15, elevation: 0.48, linkTargetLabel: 'Aurelia LEO' },
+  cinder: { label: 'Cinder', color: 0x7d828c, emissive: 0x181a1f, yaw: 0.42, elevation: 0.34, linkTargetLabel: 'Cinder Relay' },
+  veridis: { label: 'Veridis', color: 0x1d6b59, emissive: 0x09241e, yaw: 0.32, elevation: 0.38, linkTargetLabel: 'Veridis Deep-Space' },
+  kestrel: { label: 'Kestrel', color: 0xa44d31, emissive: 0x26110a, yaw: -0.42, elevation: 0.32, linkTargetLabel: 'Kestrel Deep-Space' },
 };
+const DEFAULT_PACK = WORLD_PACKS[DEFAULT_WORLD_PACK_ID];
+const AURELIA_ORBIT_M = packBody(DEFAULT_PACK, 'aurelia').orbit!.semiMajorAxisM;
+const AURELIA_LEO_ALT_M = 400_000, AURELIA_R_UNITS = globeRadiusUnitsForWorld('aurelia');
 const NAV_ITEMS: readonly (readonly [string, SceneId])[] = [
   ['Space Center', 'spacecenter'], ['Ops Globe', 'ops'], ['Orbital Docking', 'docking'], ['Frontier', 'frontier'], ['Reentry', 'reentry'],
 ];
@@ -44,7 +43,17 @@ const RECON_POINTS: readonly (readonly [number, number])[] = [
   [35.42, -117.06], [27.59, -80.29], [30.30, -81.54], [35.05, -116.08], [26.44, -79.05],
 ];
 const NOMINAL_HOLD_DOWN = { chamberPressureRatio: 0.98, thrustRatio: 0.99, turbopumpNominal: true } as const;
-const AURELIA_R_UNITS = globeRadiusUnitsForWorld('aurelia');
+
+export function worldLinkRangeM(worldId: ExplorationWorldId): number {
+  if (worldId === 'aurelia') return AURELIA_LEO_ALT_M;
+  const body = packBody(DEFAULT_PACK, worldId);
+  return body.parentId === 'aurelia' ? body.orbit!.semiMajorAxisM : Math.abs(body.orbit!.semiMajorAxisM - AURELIA_ORBIT_M);
+}
+
+function worldCameraBounds(worldId: ExplorationWorldId) {
+  const r = globeRadiusUnitsForWorld(worldId);
+  return { minDistance: r * 1.15, maxDistance: r * 14, distance: r * 2.65 };
+}
 
 export interface OpsGlobeWorkspaceHandle {
   readonly scene: 'ops';
@@ -63,7 +72,7 @@ const formatShear = (v: number | null) => (v === null ? '—' : `${v.toFixed(0)}
 const formatDelay = (sec: number) => (!Number.isFinite(sec) ? '∞' : sec >= 60 ? `${(sec / 60).toFixed(1)} min` : `${sec.toFixed(2)} s`);
 
 function evaluateOpsComms(worldId: ExplorationWorldId, exploration: ExplorationFogState): CommsRouteResult {
-  const style = WORLD_STYLES[worldId], cape = LAUNCH_SITES.cape;
+  const cape = LAUNCH_SITES.cape, rangeM = worldLinkRangeM(worldId);
   const relays: CommsRelayNode[] = Array.from({ length: Math.min(4, exploration.satellites.commsSats) }, (_, i) => ({
     id: `ops-relay-${i + 1}`,
     positionM: siteToPositionEci(cape.latDeg + (i - 1) * 14, cape.lonDeg + i * 18, 2_200_000, EARTH_BODY.radiusM),
@@ -71,15 +80,19 @@ function evaluateOpsComms(worldId: ExplorationWorldId, exploration: ExplorationF
     active: true,
   }));
   return solveCommsRoute({
-    vesselId: `${worldId}-link`,
-    vesselPositionM: siteToPositionEci(cape.latDeg, cape.lonDeg, style.linkRangeM, EARTH_BODY.radiusM),
-    vesselAntenna: style.linkRangeM > 1e9 ? 'deep-space-ka' : 'xband-dish',
-    isCrewed: false,
-    avionicsTier: 4,
-    groundStations: createLaunchSiteGroundStations(exploration.controlCenterLevel),
-    relays,
-    occluders: [createOccludingBodyFromPack('aurelia')],
+    vesselId: `${worldId}-link`, vesselPositionM: siteToPositionEci(cape.latDeg, cape.lonDeg, rangeM, EARTH_BODY.radiusM),
+    vesselAntenna: rangeM > 1e9 ? 'deep-space-ka' : rangeM > 1e7 ? 'xband-dish' : 'sband-medium',
+    isCrewed: false, avionicsTier: 4, groundStations: createLaunchSiteGroundStations(exploration.controlCenterLevel),
+    relays, occluders: [createOccludingBodyFromPack('aurelia')],
   });
+}
+
+function findNextGoWeather(startEpochSec: number, intelTier: WeatherIntelTier, limits?: Partial<LaunchWeatherLimits>): WorldWeatherSample {
+  for (let h = 0; h <= 72; h++) {
+    const sample = sampleWorldWeather('cape', startEpochSec + h * 3_600);
+    if (evaluateLaunchGoNoGo(sample, intelTier, limits).go) return sample;
+  }
+  return sampleWorldWeather('cape', startEpochSec);
 }
 
 function buildCountdownMachine(session: ReturnType<SceneMountContext['getSession']>, weatherReport: WeatherForecastReport): LaunchCountdownMachine {
@@ -104,15 +117,21 @@ export function mountOpsGlobeScene(ctx: SceneMountContext): MountedScene {
   globeRoot.add(ambientLight, sunLight, orbitMap, globeOverlay);
   scene.add(globeRoot);
   const origin = new Vector3(), events = new AbortController();
+  const initBounds = worldCameraBounds('aurelia');
   const orbit = createStageOrbitCamera(canvas, camera, {
-    initial: { yaw: WORLD_STYLES.aurelia.yaw, elevation: WORLD_STYLES.aurelia.elevation, distance: AURELIA_R_UNITS * 2.65 },
-    minElevation: -1.35, maxElevation: 1.35, minDistance: 1.9, maxDistance: 140,
+    initial: { yaw: WORLD_STYLES.aurelia.yaw, elevation: WORLD_STYLES.aurelia.elevation, distance: initBounds.distance },
+    minElevation: -1.35, maxElevation: 1.35, minDistance: initBounds.minDistance, maxDistance: initBounds.maxDistance,
   });
 
-  const sampleCurrentWeatherReport = (): WeatherForecastReport => {
-    const active = getSession(), exp = active.getExploration();
+  let cachedExp = getSession().getExploration(), cachedEpochSec = getSession().getProgramState().epochSec;
+  let cachedProvenRouteIds: readonly string[] = getSession().getFrontier().provenRoutes.map(r => r.id);
+  let cachedProvenCount = getSession().getProvenLaunchCount('orbiter-1');
+  let cachedStormCells: readonly GlobeStormCell[] = buildAureliaStormCells(cachedEpochSec);
+  let lastCamDist = -1, lastBandText = '', syncAccumSec = 0;
+
+  const sampleCurrentWeatherReport = (exp = cachedExp, epochSec = cachedEpochSec): WeatherForecastReport => {
     const intelTier = resolveWeatherIntelTier({ hasWeatherStation: exp.weatherStationsOnline >= 1, weatherSatCount: exp.satellites.weatherSats });
-    return forecastWeatherWindow('cape', active.getProgramState().epochSec, { intelTier, weatherSatCount: exp.satellites.weatherSats });
+    return forecastWeatherWindow('cape', epochSec, { intelTier, weatherSatCount: exp.satellites.weatherSats });
   };
   let weatherReport = sampleCurrentWeatherReport(), countdown = buildCountdownMachine(getSession(), weatherReport);
 
@@ -188,38 +207,55 @@ export function mountOpsGlobeScene(ctx: SceneMountContext): MountedScene {
   const quickBtn = hud.querySelector<HTMLButtonElement>('[data-ops-cd="quick"]')!;
   const worldBtns = Array.from(hud.querySelectorAll<HTMLButtonElement>('[data-ops-world]'));
 
+  const updateCameraBandAndOverlay = (force = false) => {
+    const camDist = camera.position.length();
+    if (!force && Math.abs(camDist - lastCamDist) <= 1e-3) return;
+    lastCamDist = camDist;
+    globeOverlay.update(cachedExp, {
+      worldId, provenRouteIds: cachedProvenRouteIds,
+      stormCells: worldId === 'aurelia' ? cachedStormCells : [], cameraDistanceUnits: camDist,
+    });
+    const nextBand = `${WORLD_STYLES[worldId].label.toUpperCase()} · ${computeSeamlessZoomBand(camDist, globeRadiusUnitsForWorld(worldId)).band.toUpperCase()} BAND`;
+    if (nextBand !== lastBandText) { lastBandText = nextBand; bandEl.textContent = nextBand; }
+  };
+
   const syncGlobeVisuals = () => {
-    const active = getSession(), exp = active.getExploration();
     const radiusUnits = globeRadiusUnitsForWorld(worldId), style = WORLD_STYLES[worldId];
     orbitMap.scale.setScalar(radiusUnits / AURELIA_R_UNITS);
     const mat = orbitMap.planet.material as MeshPhongMaterial;
     mat.color.setHex(style.color); mat.emissive.setHex(style.emissive);
     const orbitR = EARTH_BODY.radiusM + 220_000, orbitV = Math.sqrt(EARTH_BODY.muM3S2 / orbitR);
     orbitMap.update([orbitR, 0, 0], [0, orbitV * Math.cos(0.49), orbitV * Math.sin(0.49)], EARTH_BODY.muM3S2, EARTH_BODY.radiusM);
+    updateCameraBandAndOverlay(true);
+  };
 
-    const camDist = camera.position.length();
-    globeOverlay.update(exp, {
-      worldId,
-      provenRouteIds: active.getFrontier().provenRoutes.map(r => r.id),
-      stormCells: worldId === 'aurelia' ? buildAureliaStormCells(active.getProgramState().epochSec) : [],
-      cameraDistanceUnits: camDist,
-    });
-    bandEl.textContent = `${style.label.toUpperCase()} · ${computeSeamlessZoomBand(camDist, radiusUnits).band.toUpperCase()} BAND`;
+  const refreshSessionCache = () => {
+    const active = getSession();
+    cachedExp = active.getExploration();
+    cachedProvenRouteIds = active.getFrontier().provenRoutes.map(r => r.id);
+    cachedEpochSec = active.getProgramState().epochSec;
+    cachedProvenCount = active.getProvenLaunchCount('orbiter-1');
+    cachedStormCells = buildAureliaStormCells(cachedEpochSec);
+    weatherReport = sampleCurrentWeatherReport(cachedExp, cachedEpochSec);
+    const cd = countdown.state;
+    if (cd.phase === 'idle' && (cd.intelTier !== weatherReport.intelTier || cd.provenLaunchCount !== cachedProvenCount || cd.epochSec !== cachedEpochSec)) {
+      countdown = buildCountdownMachine(active, weatherReport);
+    }
+    syncAccumSec = 0;
   };
 
   const syncHud = () => {
-    const active = getSession(), snap = active.getSnapshot(), exp = active.getExploration();
+    const active = getSession(), funds = active.getProgramState().funds, exp = cachedExp;
     const caps = getControlCenterCapabilities(exp);
-    weatherReport = sampleCurrentWeatherReport();
 
-    fundsEl.textContent = formatFunds(snap.funds);
+    fundsEl.textContent = formatFunds(funds);
     ccLevelEl.textContent = `LV ${caps.level} · ${caps.label.toUpperCase()}`;
-    covEl.textContent = `${(getWorldCoverageFraction(exp, worldId) * 100).toFixed(1)}%`;
+    covEl.textContent = formatCoveragePercent(getWorldCoverageFraction(exp, worldId));
     airfieldsEl.textContent = worldId === 'aurelia' ? `${getDiscoveredAirfields(exp).length} / ${FRONTIER_AIRFIELD_LIST.length}` : 'ORBITAL SCAN';
     satsEl.textContent = `MAP ${exp.satellites.mappingSats} · WX ${exp.satellites.weatherSats} · GPS ${exp.satellites.gpsSats} · COM ${exp.satellites.commsSats}`;
     if (caps.level < 3) {
       const nextLv = (caps.level + 1) as 2 | 3, cost = CONTROL_CENTER_UPGRADE_COSTS[nextLv];
-      upgradeBtn.disabled = snap.funds < cost;
+      upgradeBtn.disabled = funds < cost;
       upgradeBtn.textContent = `Upgrade Lv ${nextLv} ($${Math.round(cost / 1_000)}k)`;
     } else {
       upgradeBtn.disabled = true; upgradeBtn.textContent = 'Control Center Max (Lv 3)';
@@ -253,34 +289,24 @@ export function mountOpsGlobeScene(ctx: SceneMountContext): MountedScene {
   const selectWorld = (next: ExplorationWorldId) => {
     if (disposed) return;
     worldId = next;
-    const style = WORLD_STYLES[next];
-    orbit.reset({ yaw: style.yaw, elevation: style.elevation, distance: globeRadiusUnitsForWorld(next) * 2.65 }, true);
+    const style = WORLD_STYLES[next], bounds = worldCameraBounds(next);
+    orbit.setBounds(bounds.minDistance, bounds.maxDistance);
+    orbit.reset({ yaw: style.yaw, elevation: style.elevation, distance: bounds.distance }, true);
     orbit.update(0, origin);
-    syncGlobeVisuals(); syncHud();
-  };
-
-  const clearLaunchWeather = (): WorldWeatherSample => {
-    const sample = sampleWorldWeather('cape', getSession().getProgramState().epochSec);
-    return {
-      ...sample, surfaceWindMS: Math.min(sample.surfaceWindMS, 6.0), crosswindMS: Math.min(Math.abs(sample.crosswindMS), 4.0),
-      stormIntensity: 'clear', lightningActive: false, jetStreamShear: { alt10kmMS: 18, alt20kmMS: 14, alt35kmMS: 16 },
-    };
+    refreshSessionCache(); syncGlobeVisuals(); syncHud();
   };
 
   const workspace: OpsGlobeWorkspaceHandle = {
-    scene: 'ops',
-    getWorldId: () => worldId,
-    setWorld: selectWorld,
-    getExploration: () => getSession().getExploration(),
+    scene: 'ops', getWorldId: () => worldId, setWorld: selectWorld, getExploration: () => getSession().getExploration(),
     upgradeControlCenter(targetLevel) {
       const active = getSession(), res = active.upgradeControlCenter(targetLevel);
       if (res.ok) saveSession(active);
-      syncGlobeVisuals(); syncHud();
-      return res;
+      refreshSessionCache(); syncGlobeVisuals(); syncHud(); return res;
     },
     stepCountdownToLiftoff() {
-      const wx = clearLaunchWeather();
-      if (countdown.state.phase === 'liftoff' || countdown.state.phase === 'pad-abort') countdown = buildCountdownMachine(getSession(), sampleCurrentWeatherReport());
+      refreshSessionCache();
+      if (countdown.state.phase === 'liftoff' || countdown.state.phase === 'pad-abort') countdown = buildCountdownMachine(getSession(), weatherReport);
+      const wx = findNextGoWeather(cachedEpochSec, countdown.state.intelTier, countdown.state.limits);
       if (countdown.state.phase === 'idle') countdown.beginRollout();
       if (countdown.state.phase === 'rollout') countdown.completeRollout();
       if (countdown.state.phase === 'propellant-load') countdown.completePropellantLoad(wx);
@@ -288,8 +314,8 @@ export function mountOpsGlobeScene(ctx: SceneMountContext): MountedScene {
       if (countdown.state.phase === 'terminal-chilldown' || countdown.state.phase === 'hold-down-ignition' || countdown.state.phase === 'clamp-release') countdown.tick(12, wx, NOMINAL_HOLD_DOWN);
       syncHud(); return countdown.state;
     },
-    getCountdownState: () => countdown.state,
-    getWeatherReport: () => weatherReport,
+    getCountdownState: () => { refreshSessionCache(); syncHud(); return countdown.state; },
+    getWeatherReport: () => { refreshSessionCache(); syncHud(); return weatherReport; },
   };
 
   hud.addEventListener('click', e => {
@@ -308,25 +334,27 @@ export function mountOpsGlobeScene(ctx: SceneMountContext): MountedScene {
     if (el.dataset.opsAction === 'deploy-sat') {
       const active = getSession();
       active.recordSatelliteScan(worldId, 48 + (satDeployIndex % 4) * 11, 640, SAT_ROLES[satDeployIndex % SAT_ROLES.length]!);
-      satDeployIndex++; saveSession(active); syncGlobeVisuals(); syncHud(); return;
+      satDeployIndex++; saveSession(active); refreshSessionCache(); syncGlobeVisuals(); syncHud(); return;
     }
     if (el.dataset.opsAction === 'recon') {
       const [lat, lon] = RECON_POINTS[reconIndex % RECON_POINTS.length]!, active = getSession();
       active.revealExplorationByFlight(worldId, lat, lon, 240);
-      reconIndex++; saveSession(active); syncGlobeVisuals(); syncHud(); return;
+      reconIndex++; saveSession(active); refreshSessionCache(); syncGlobeVisuals(); syncHud(); return;
     }
     const cdAction = el.dataset.opsCd;
+    refreshSessionCache();
     if (cdAction === 'rollout') countdown.beginRollout();
     else if (cdAction === 'propellant') countdown.completeRollout();
     else if (cdAction === 'start') {
-      const wx = sampleWorldWeather('cape', getSession().getProgramState().epochSec);
+      const wx = sampleWorldWeather('cape', cachedEpochSec);
       if (countdown.state.phase === 'hold') countdown.resumeFromHold(wx); else countdown.completePropellantLoad(wx);
-    } else if (cdAction === 'quick') countdown.fastForward('liftoff', clearLaunchWeather(), NOMINAL_HOLD_DOWN);
-    else if (cdAction === 'reset') countdown = buildCountdownMachine(getSession(), sampleCurrentWeatherReport());
+    } else if (cdAction === 'quick') {
+      countdown.fastForward('liftoff', sampleWorldWeather('cape', cachedEpochSec), NOMINAL_HOLD_DOWN);
+    } else if (cdAction === 'reset') countdown = buildCountdownMachine(getSession(), weatherReport);
     syncHud();
   }, { signal: events.signal });
 
-  orbit.update(0, origin); syncGlobeVisuals(); syncHud();
+  orbit.update(0, origin); refreshSessionCache(); syncGlobeVisuals(); syncHud();
 
   return {
     render3d: true, workspace,
@@ -338,7 +366,12 @@ export function mountOpsGlobeScene(ctx: SceneMountContext): MountedScene {
         countdown.tick(Math.min(0.1, dtSec), undefined, NOMINAL_HOLD_DOWN);
         syncHud();
       }
-      syncGlobeVisuals();
+      syncAccumSec += Math.max(0, dtSec);
+      if (syncAccumSec >= 0.5 || getSession().getProvenLaunchCount('orbiter-1') !== cachedProvenCount) {
+        refreshSessionCache(); updateCameraBandAndOverlay(true); syncHud();
+      } else {
+        updateCameraBandAndOverlay(false);
+      }
       return true;
     },
     getSnapshot: () => null, getWorkerFrame: () => null, minimumClearanceM: () => NaN,

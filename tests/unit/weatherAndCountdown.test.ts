@@ -208,6 +208,12 @@ describe('Launch Director Go / No-Go Rules & Hold-Down Countdown Engine', () => 
     const squall = calmWeatherFixture({ stormIntensity: 'severe-squall', stormIndex: 0.91, lightningActive: true });
     expect(evaluateLaunchGoNoGo(squall, 'windsock').knownHolds.map(h => h.code)).toContain('lightning-squall-hold');
 
+    const stormFront = calmWeatherFixture({ stormIntensity: 'storm', stormIndex: 0.72, lightningActive: false });
+    const stormHold = evaluateLaunchGoNoGo(stormFront, 'windsock');
+    expect(stormHold.go).toBe(false);
+    expect(stormHold.knownHolds.map(h => h.code)).toContain('storm-front-hold');
+    expect(evaluateLaunchGoNoGo(stormFront, 'windsock', { allowStormLaunch: true }).go).toBe(true);
+
     const hiddenShear10 = calmWeatherFixture({ jetStreamShear: { alt10kmMS: 54, alt20kmMS: 20, alt35kmMS: 20 } });
     const windsockEval = evaluateLaunchGoNoGo(hiddenShear10, 'windsock');
     expect(windsockEval.go).toBe(true);
@@ -374,5 +380,52 @@ describe('Launch Director Go / No-Go Rules & Hold-Down Countdown Engine', () => 
     expect(abortedFast.state.clampsReleased).toBe(false);
     expect(abortedFast.state.vehicleLost).toBe(false);
     expect(abortedFast.state.crewLost).toBe(false);
+  });
+
+  it('preserves pre-terminal phase on SCRUB and prevents FAST_FORWARD t-3 from rewinding clamp-release', () => {
+    const clear = calmWeatherFixture();
+    // SCRUB in idle, rollout, and propellant-load must resume to that exact phase (never skip hands-on prep)
+    for (const startPhase of ['idle', 'rollout', 'propellant-load'] as const) {
+      const m = new LaunchCountdownMachine({
+        vehicleFamilyId: 'kestrel-1',
+        siteId: 'cape',
+        epochSec: 10_000,
+        intelTier: 'windsock',
+        provenLaunchCount: 0,
+        weather: clear,
+      });
+      if (startPhase === 'rollout' || startPhase === 'propellant-load') m.beginRollout();
+      if (startPhase === 'propellant-load') m.completeRollout();
+      expect(m.state.phase).toBe(startPhase);
+      m.scrub('Range hold');
+      expect(m.state.phase).toBe('hold');
+      expect(m.state.resumePhase).toBe(startPhase);
+      m.resumeFromHold(clear);
+      expect(m.state.phase).toBe(startPhase);
+    }
+
+    // Once clampsReleased is true (clamp-release), FAST_FORWARD target='t-3' must NOT rewind back to hold-down-ignition
+    const clamped = new LaunchCountdownMachine({
+      vehicleFamilyId: 'kestrel-1',
+      siteId: 'cape',
+      epochSec: 10_000,
+      intelTier: 'weather-satellite',
+      provenLaunchCount: 2,
+      weather: clear,
+    });
+    clamped.fastForward('t-3', clear, { chamberPressureRatio: 0.99, thrustRatio: 0.99 });
+    clamped.tick(3, clear, { chamberPressureRatio: 0.99, thrustRatio: 0.99 });
+    expect(clamped.state.phase).toBe('clamp-release');
+    expect(clamped.state.clampsReleased).toBe(true);
+    expect(clamped.state.tMinusSec).toBe(0);
+
+    clamped.fastForward('t-3', clear, { chamberPressureRatio: 0.99, thrustRatio: 0.99 });
+    expect(clamped.state.phase).toBe('clamp-release');
+    expect(clamped.state.clampsReleased).toBe(true);
+    expect(clamped.state.tMinusSec).toBe(0);
+
+    clamped.fastForward('liftoff', clear, { chamberPressureRatio: 0.5, thrustRatio: 0.5 });
+    expect(clamped.state.phase).toBe('liftoff');
+    expect(clamped.state.clampsReleased).toBe(true);
   });
 });

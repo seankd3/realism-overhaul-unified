@@ -5,6 +5,7 @@ import type {
   CertifiedEngineEntry, CustomCraftEntry, FlightDebriefSummary, GameSessionSnapshot, SavedComponentEntry,
 } from '../contracts/session.ts';
 import { SOUNDING_0, XPLANE_0 } from '../data/craft.ts';
+import { getFrontierAirfield } from '../data/frontierNetwork.ts';
 import { DISCIPLINES, type ProgramCapabilities } from '../data/tech.ts';
 import { analyzeEngine, designKey } from './engineArchitect.ts';
 import { assignCrewToMission, retireCraftToHall, type HeritageState, type RetireCraftInput } from './crew.ts';
@@ -137,6 +138,9 @@ export class GameSession {
     const out = applyFrontierProve(this.frontier, this.programState, report, spec);
     this.frontier = out.frontier; this.programState = out.programState;
     this.wave8 = { ...this.wave8, exploration: syncWeatherStationsWithFrontier(this.wave8.exploration, this.frontier) };
+    if (out.result.qualified) {
+      for (const f of [getFrontierAirfield(report.originId), getFrontierAirfield(report.destinationId)]) this.wave8 = applyRevealExplorationByFlight(this.wave8, 'aurelia', f.latDeg, f.lonDeg, 90);
+    }
     if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
     return out.result;
   }
