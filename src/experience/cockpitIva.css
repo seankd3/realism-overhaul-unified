@@ -1,0 +1,498 @@
+.km-iva {
+  --iva-ink: #fff6e3;
+  --iva-dim: #b9bab0;
+  --iva-green: #89e8bc;
+  --iva-emerald: #4bff9a;
+  --iva-cyan: #67e3ff;
+  --iva-amber: #ffc477;
+  --iva-red: #ff6b68;
+  --iva-mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  --iva-tx: 0px;
+  --iva-ty: 0px;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--iva-ink);
+  font: 500 12px/1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.km-iva[hidden],
+.km-iva[data-visible="false"] {
+  display: none;
+}
+.km-iva *,
+.km-iva *::before,
+.km-iva *::after {
+  box-sizing: border-box;
+}
+
+.km-iva-rig {
+  position: absolute;
+  inset: -6px;
+  transform: translate3d(var(--iva-tx), var(--iva-ty), 0);
+  will-change: transform;
+}
+
+/* Upper 65% unobstructed live 3D viewport framed by minimal canopy struts */
+.km-iva-canopy {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.km-iva-topbar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgb(16 20 23 / 86%);
+  border: 1px solid rgb(238 225 187 / 32%);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 55%);
+  pointer-events: auto;
+  z-index: 2;
+}
+.km-iva-craft {
+  font: 700 11px/1.1 var(--iva-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--iva-ink);
+}
+.km-iva-era-tag {
+  padding: 2px 7px;
+  border-radius: 4px;
+  font: 700 10px/1.2 var(--iva-mono);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--iva-amber);
+  background: rgb(255 196 119 / 14%);
+  border: 1px solid rgb(255 196 119 / 38%);
+}
+.km-iva[data-era="digital"] .km-iva-era-tag {
+  color: var(--iva-emerald);
+  background: rgb(75 255 154 / 14%);
+  border-color: rgb(75 255 154 / 40%);
+}
+.km-iva[data-era="glass"] .km-iva-era-tag {
+  color: var(--iva-cyan);
+  background: rgb(103 227 255 / 14%);
+  border-color: rgb(103 227 255 / 42%);
+}
+.km-iva-close {
+  border: 1px solid rgb(238 225 187 / 30%);
+  border-radius: 4px;
+  background: rgb(255 246 227 / 6%);
+  color: var(--iva-ink);
+  padding: 3px 8px;
+  font: 700 10px/1.2 var(--iva-mono);
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.km-iva-close:hover {
+  border-color: var(--iva-amber);
+  color: var(--iva-amber);
+  background: rgb(255 196 119 / 16%);
+}
+.km-iva-close kbd {
+  color: var(--iva-amber);
+  font-family: var(--iva-mono);
+}
+
+/* Lower 34% instrument bay leaving upper 65%+ viewport open */
+.km-iva-bay-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: clamp(208px, 34%, 312px);
+  padding: 12px clamp(14px, 3vw, 44px) 12px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  background: linear-gradient(
+    to bottom,
+    rgb(18 21 24 / 92%) 0%,
+    rgb(14 16 19 / 97%) 18%,
+    rgb(10 12 14 / 99%) 100%
+  );
+  border-top: 2px solid rgb(214 203 176 / 26%);
+  box-shadow: inset 0 2px 0 rgb(255 243 214 / 12%), 0 -10px 28px rgb(0 0 0 / 62%);
+}
+
+.km-iva-bay {
+  width: min(1220px, 100%);
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Shared annunciator lamp tiles */
+.km-iva-lamp {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 7px;
+  border-radius: 4px;
+  border: 1px solid rgb(255 246 227 / 14%);
+  background: rgb(12 14 16 / 90%);
+  color: rgb(156 156 148 / 45%);
+  font: 700 10px/1.1 var(--iva-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: center;
+  transition: color 90ms ease, background-color 90ms ease, border-color 90ms ease, box-shadow 90ms ease;
+}
+.km-iva-lamp[data-lit="true"][data-tone="amber"] {
+  color: #211404;
+  background: #ffb955;
+  border-color: #ffe2ad;
+  box-shadow: 0 0 12px rgb(255 185 85 / 65%), inset 0 1px rgb(255 255 255 / 45%);
+}
+.km-iva-lamp[data-lit="true"][data-tone="crimson"] {
+  color: #fff3f2;
+  background: #d83634;
+  border-color: #ff9c9a;
+  box-shadow: 0 0 14px rgb(255 77 74 / 72%), inset 0 1px rgb(255 255 255 / 35%);
+}
+.km-iva-lamp[data-lit="true"][data-tone="green"] {
+  color: #072216;
+  background: #6ee6a8;
+  border-color: #c8ffdf;
+  box-shadow: 0 0 12px rgb(110 230 168 / 60%), inset 0 1px rgb(255 255 255 / 45%);
+}
+
+/* ==================== ERA 1: 1950s ANALOG STEAM GAUGES ==================== */
+.km-iva[data-era="analog"] .km-iva-bay-wrap {
+  background:
+    radial-gradient(circle at 50% 0%, rgb(62 56 46 / 34%), transparent 68%),
+    linear-gradient(180deg, #242628 0%, #17191b 100%);
+  border-top-color: #7c715e;
+}
+.km-iva-analog {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr)) 136px;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+}
+.km-iva-dial-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 42%, #1d2023, #111315 80%);
+  border: 1px solid rgb(228 214 182 / 18%);
+  box-shadow: inset 0 2px 10px rgb(0 0 0 / 70%);
+  min-width: 0;
+}
+.km-iva-dial-card svg {
+  width: min(100%, 152px);
+  max-height: 156px;
+  height: auto;
+  display: block;
+  filter: drop-shadow(0 3px 6px rgb(0 0 0 / 60%));
+}
+.km-iva-dial-label {
+  font: 700 9.5px/1 var(--iva-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #cabfa5;
+}
+.km-iva-analog-side {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #121416;
+  border: 1px solid rgb(228 214 182 / 20%);
+}
+.km-iva-annunciators {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+.km-iva-analog-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-top: 5px;
+  border-top: 1px solid rgb(255 246 227 / 12%);
+  font: 600 10px/1.1 var(--iva-mono);
+  color: #d6c8a8;
+}
+.km-iva-analog-meta b {
+  color: var(--iva-amber);
+  font-size: 11px;
+}
+
+/* ==================== ERA 2: 1960s APOLLO DSKY ==================== */
+.km-iva[data-era="digital"] .km-iva-bay-wrap {
+  background: linear-gradient(180deg, #1b2022 0%, #101415 100%);
+  border-top-color: rgb(75 255 154 / 38%);
+}
+.km-iva-dsky {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr) 230px;
+  gap: 12px;
+  width: 100%;
+}
+.km-iva-dsky-panel {
+  border-radius: 7px;
+  background: #0d1213;
+  border: 1px solid rgb(160 184 172 / 24%);
+  box-shadow: inset 0 2px 12px rgb(0 0 0 / 75%);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+}
+.km-iva-dsky-lamps {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  height: 100%;
+}
+.km-iva-dsky-lamps .km-iva-lamp {
+  min-height: 36px;
+  font-size: 9.5px;
+}
+.km-iva-dsky-lamps .km-iva-lamp[data-lamp="master-alarm"],
+.km-iva-dsky-lamps .km-iva-lamp[data-lamp="les-arm"] {
+  grid-column: span 2;
+}
+.km-iva-dsky-head {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.km-iva-dsky-cell {
+  background: #050a07;
+  border: 1px solid rgb(75 255 154 / 24%);
+  border-radius: 4px;
+  padding: 5px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.km-iva-dsky-cell span {
+  font: 700 9px/1 var(--iva-mono);
+  letter-spacing: 0.09em;
+  color: rgb(146 218 176 / 68%);
+  text-transform: uppercase;
+}
+.km-iva-dsky-cell b {
+  font: 700 clamp(13px, 1.35vw, 17px)/1.15 var(--iva-mono);
+  color: var(--iva-emerald);
+  text-shadow: 0 0 8px rgb(75 255 154 / 45%);
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.km-iva-dsky-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.km-iva-dsky-fdai {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.km-iva-dsky-fdai svg {
+  width: 112px;
+  height: 112px;
+  display: block;
+}
+.km-iva-dsky-att-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.km-iva-dsky-att-row .km-iva-dsky-cell {
+  padding: 4px 5px;
+  text-align: center;
+}
+.km-iva-dsky-att-row .km-iva-dsky-cell b {
+  font-size: 12px;
+}
+
+/* ==================== ERA 3: MODERN GLASS MFD ==================== */
+.km-iva[data-era="glass"] .km-iva-bay-wrap {
+  background: linear-gradient(180deg, rgb(12 18 26 / 94%) 0%, rgb(7 11 16 / 98%) 100%);
+  border-top-color: rgb(103 227 255 / 44%);
+}
+.km-iva-glass {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(210px, 0.85fr) minmax(240px, 1fr);
+  gap: 12px;
+  width: 100%;
+}
+.km-iva-glass-card {
+  border-radius: 8px;
+  background: linear-gradient(175deg, rgb(14 23 33 / 92%), rgb(8 13 20 / 96%));
+  border: 1px solid rgb(103 227 255 / 26%);
+  box-shadow: inset 0 1px 0 rgb(156 235 255 / 12%), 0 4px 16px rgb(0 0 0 / 50%);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  overflow: hidden;
+}
+.km-iva-pfd-svg {
+  width: 100%;
+  height: 100%;
+  max-height: 244px;
+  display: block;
+}
+.km-iva-glass-title {
+  font: 700 9.5px/1 var(--iva-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--iva-cyan);
+  margin-bottom: 6px;
+}
+.km-iva-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.km-iva-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.km-iva-bar-head {
+  display: flex;
+  justify-content: space-between;
+  font: 600 10.5px/1.1 var(--iva-mono);
+  color: var(--iva-dim);
+}
+.km-iva-bar-head b {
+  color: var(--iva-ink);
+}
+.km-iva-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 9%);
+  overflow: hidden;
+}
+.km-iva-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #42c9ff, #6dffb0);
+  transition: width 70ms linear;
+}
+.km-iva-bar-fill[data-tone="caution"] {
+  background: linear-gradient(90deg, #ffae42, #ffd877);
+}
+.km-iva-bar-fill[data-tone="critical"] {
+  background: linear-gradient(90deg, #ff4747, #ff8d7a);
+}
+.km-iva-glass-pills {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+}
+.km-iva-glass-pills .km-iva-lamp {
+  padding: 4px 3px;
+  font-size: 9px;
+}
+.km-iva-safety-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+}
+.km-iva-safety-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: rgb(16 26 38 / 88%);
+  border: 1px solid rgb(103 227 255 / 18%);
+  font: 500 10.5px/1.2 var(--iva-mono);
+}
+.km-iva-safety-rule {
+  min-width: 0;
+  color: var(--iva-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.km-iva-safety-rule em {
+  font-style: normal;
+  color: var(--iva-cyan);
+}
+.km-iva-safety-lamp {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font: 700 9px/1.2 var(--iva-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid rgb(255 255 255 / 18%);
+  color: var(--iva-dim);
+  background: rgb(255 255 255 / 6%);
+}
+.km-iva-safety-card[data-status="armed"] {
+  border-color: rgb(109 255 176 / 38%);
+}
+.km-iva-safety-card[data-status="armed"] .km-iva-safety-lamp {
+  color: var(--iva-emerald);
+  border-color: rgb(75 255 154 / 52%);
+  background: rgb(75 255 154 / 16%);
+}
+.km-iva-safety-card[data-status="triggered"],
+.km-iva-safety-card[data-status="fault"] {
+  border-color: rgb(255 107 104 / 65%);
+  background: rgb(56 20 22 / 75%);
+}
+.km-iva-safety-card[data-status="triggered"] .km-iva-safety-lamp,
+.km-iva-safety-card[data-status="fault"] .km-iva-safety-lamp {
+  color: #fff3f2;
+  border-color: #ff9c9a;
+  background: #d83634;
+  box-shadow: 0 0 10px rgb(255 82 78 / 65%);
+}
+
+@media (max-width: 960px) {
+  .km-iva-analog {
+    grid-template-columns: repeat(5, minmax(0, 1fr)) 104px;
+    gap: 6px;
+  }
+  .km-iva-dsky {
+    grid-template-columns: 140px minmax(0, 1fr) 170px;
+  }
+  .km-iva-glass {
+    grid-template-columns: minmax(0, 1.3fr) minmax(160px, 0.8fr) minmax(180px, 1fr);
+  }
+}
