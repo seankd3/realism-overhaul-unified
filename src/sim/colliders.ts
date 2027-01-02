@@ -43,6 +43,7 @@ class ContactRig {
   constructor(craft: VesselBlueprint) {
     const rocket = craft.initialOrientation === 'vertical-pad';
     for (const part of craft.parts) {
+      if (part.kind === 'payload') continue;
       const [x, y, z] = part.offsetBodyM;
       if (part.kind === 'gear') {
         for (const station of GEAR_STATIONS) {

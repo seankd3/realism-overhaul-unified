@@ -1,11 +1,11 @@
 import type {
   AvionicsTier, FlightDebriefSummary, FlightReply,
 } from '../contracts/index.ts';
-import { isCrewedBlueprint } from '../contracts/hardware.ts';
+import { isCrewedBlueprint, partStage, stageCount } from '../contracts/hardware.ts';
 import { FlightDebriefOverlay, FlightRecordTracker } from '../experience/debrief.ts';
 import { ExperienceController } from '../experience/index.ts';
 import { buildGalleryStage, buildVesselMesh } from '../hardware/index.ts';
-import { getPayloadContract } from '../program/payloads.ts';
+import { getPayloadContract, withActivePayload } from '../program/payloads.ts';
 import { createWorldScene } from '../world/index.ts';
 import { createFlight } from './flight.ts';
 import { FlightMapController } from './flightMap.ts';
@@ -17,7 +17,14 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
   const isFlight = route.scene === 'flight';
   const session = getSession();
   const blueprint = isFlight ? resolveFlightBlueprint(route, session) : undefined;
-  const world = createWorldScene(scene, route, blueprint);
+  const activeContractId = isFlight ? session.getActiveContractId() : null;
+  const activeContract = activeContractId ? getPayloadContract(activeContractId) : undefined;
+  const carriesPayload = Boolean(activeContract && blueprint?.initialOrientation === 'vertical-pad');
+  const flightBlueprint = blueprint && carriesPayload && activeContract
+    ? withActivePayload(blueprint, activeContract)
+    : blueprint;
+  const totalStages = flightBlueprint ? stageCount(flightBlueprint) : 1;
+  const world = createWorldScene(scene, route, flightBlueprint);
   const tracker = isFlight ? new FlightRecordTracker() : null;
   let recordedDebrief: FlightDebriefSummary | null = null;
 
@@ -52,6 +59,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
         peakGLoad: rec.peakGLoad,
         telemetrySamples: rec.regimeSamples,
         crewed: isCrewedBlueprint(blueprint),
+        carriesPayload,
         outcome: rec.outcome,
         regimeExposureSec: rec.regimeExposureSec,
         regimeSampleCount: rec.regimeSampleCount,
@@ -95,12 +103,15 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
   });
 
   const flight = isFlight
-    ? createFlight(route, experience, route.customCraftId ? blueprint : undefined, avionicsTier)
+    ? createFlight(
+        route,
+        experience,
+        route.customCraftId || carriesPayload ? flightBlueprint : undefined,
+        avionicsTier,
+      )
     : null;
 
-  const activeContractId = session.getActiveContractId();
-  const activeContract = activeContractId ? getPayloadContract(activeContractId) : undefined;
-  const vesselOptions = activeContract && blueprint?.initialOrientation === 'vertical-pad'
+  const vesselOptions = carriesPayload && activeContract
     ? {
         activePayloadArchetype: activeContract.visualArchetype,
         payloadDiameterM: activeContract.diameterM,
@@ -108,7 +119,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
       }
     : undefined;
 
-  const vessel = blueprint ? buildVesselMesh(blueprint, vesselOptions) : null;
+  const vessel = flightBlueprint ? buildVesselMesh(flightBlueprint, vesselOptions) : null;
   if (vessel) {
     world.craftFrame.add(vessel);
     if (world.plume) world.plume.position.copy(vessel.plumeAnchor.position);
@@ -155,7 +166,9 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
           vessel.setActiveStage(stage);
           if (world.plume) {
             world.plume.position.copy(vessel.plumeAnchor.position);
-            const stageEngine = blueprint?.parts.find(p => p.engine && (p.stage ?? 1) === stage)?.engine;
+            const stageEngine = flightBlueprint?.parts.find(
+              p => p.engine && partStage(p, totalStages) === stage,
+            )?.engine;
             if (stageEngine) world.plume.setEngine(stageEngine);
           }
         }

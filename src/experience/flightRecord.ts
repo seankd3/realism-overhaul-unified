@@ -116,17 +116,21 @@ export class FlightRecordTracker {
       }
       if (snapshot.altitudeM >= 15_000) this._milestones.add('Stratosphere (15 km)');
       if (snapshot.altitudeM >= KARMAN_LINE_M) this._milestones.add('Karman Line (100 km)');
+      const el = snapshot.orbitalElements;
+      const pe = el?.periapsisAltM ?? snapshot.perigeeAltM;
+      const ap = el?.apoapsisAltM ?? snapshot.apogeeAltM;
+      const inc = el?.inclinationRad ?? 0;
+      if (Number.isFinite(pe) && Number.isFinite(ap) && Number.isFinite(inc)) {
+        const better = !this.bestOrbit
+          || (pe > 0 && pe >= this.bestOrbit.periapsisAltM)
+          || (this.bestOrbit.periapsisAltM <= 0 && (pe > 0 || ap >= this.bestOrbit.apoapsisAltM));
+        if (better) {
+          this.bestOrbit = { periapsisAltM: pe, apoapsisAltM: ap, inclinationRad: inc };
+        }
+      }
       if (snapshot.phase === 'orbit' && snapshot.perigeeAltM > EARTH_BODY.atmosphereHeightM && snapshot.perigeeAltM <= snapshot.altitudeM + 1) {
         this._milestones.add('Earth Orbit');
         if (!this.orbitSample || snapshot.perigeeAltM > this.orbitSample.perigeeAltM) this.orbitSample = pickTelemetry(snapshot);
-        const pe = snapshot.periapsisM ?? snapshot.perigeeAltM;
-        const ap = snapshot.apoapsisM ?? snapshot.apogeeAltM;
-        const inc = snapshot.orbitalElements?.inclinationRad ?? ((snapshot.inclinationDeg ?? 0) * Math.PI / 180);
-        if (Number.isFinite(pe) && Number.isFinite(ap) && Number.isFinite(inc)) {
-          if (!this.bestOrbit || pe >= this.bestOrbit.periapsisAltM) {
-            this.bestOrbit = { periapsisAltM: pe, apoapsisAltM: ap, inclinationRad: inc };
-          }
-        }
       }
       if (
         snapshot.maxAltitudeM >= KARMAN_LINE_M && snapshot.altitudeM < KARMAN_LINE_M

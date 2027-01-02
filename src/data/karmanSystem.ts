@@ -122,8 +122,8 @@ const KARMAN_UNCHARTED: WorldPack = {
       ...physicsOf(EARTH_BODY),
       orbit: { semiMajorAxisM: 1.53e11, eccentricity: 0.017, inclinationRad: 0, initialPhaseRad: 1.18 },
       sites: [
-        siteFrom(LAUNCH_SITES.cape, 'coastal-cape', 'Coastal Cape Launch Complex'),
-        siteFrom(LAUNCH_SITES.desert, 'salt-flats', 'Mojave Salt Flats Flight Range'),
+        siteFrom(LAUNCH_SITES.cape, LAUNCH_SITES.cape.id, 'Coastal Cape Launch Complex'),
+        siteFrom(LAUNCH_SITES.desert, LAUNCH_SITES.desert.id, 'Mojave Salt Flats Flight Range'),
         { id: 'high-canyon', name: 'High Canyon Rim Pad', latDeg: 36.06, lonDeg: -112.14, elevationM: 2_100,
           headingDeg: 90, surfaceType: 'pad' },
         { id: 'polar', name: 'Polar Ice Shelf Launch Site', latDeg: 78.23, lonDeg: 15.65, elevationM: 40,

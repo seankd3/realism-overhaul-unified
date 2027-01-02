@@ -5,8 +5,10 @@ const actions: Partial<Record<string, PilotAction>> = {
   KeyG: 'gear', KeyZ: 'full', KeyX: 'cut', Space: 'stage', KeyR: 'reset',
 };
 
+const stickKeys = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE']);
+
 const bindings = new Set([
-  'BracketLeft', 'BracketRight', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
+  'BracketLeft', 'BracketRight', ...stickKeys, 'ShiftLeft', 'ShiftRight',
   'ControlLeft', 'ControlRight', 'KeyB', ...Object.keys(actions),
 ]);
 
@@ -48,6 +50,7 @@ export class FlightInputController {
       event.preventDefault();
       if (event.repeat || this.keys.has(code)) return;
       if (code === 'KeyR') this.keys.clear();
+      if (stickKeys.has(code)) this.pendingGuidance = undefined;
       this.pilotActive = true;
       this.keys.add(code);
       const action = actions[code];

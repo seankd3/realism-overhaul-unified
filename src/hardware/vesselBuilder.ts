@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import type { VesselBlueprint } from '../contracts/hardware.ts';
+import { partStage, stageCount, type VesselBlueprint } from '../contracts/hardware.ts';
 import type { ControlSurface } from './airfoils.ts';
 import { buildProceduralEngineMesh, type ProceduralEngineMesh } from './engineMesh.ts';
 import { group } from './geometry.ts';
@@ -46,16 +46,15 @@ export class VesselMesh extends THREE.Group {
     return this.activeStage;
   }
 
-  /** Hide shed lower stages (stage > 0 && stage < activeStage) and move plumeAnchor to the active engine. */
+  /** Hide shed lower stages (stage < activeStage) and move plumeAnchor to the active engine. */
   setActiveStage(stage: number) {
     const next = Math.max(1, Math.floor(stage));
     this.activeStage = next;
     for (const partGroup of this.stagePartGroups) {
-      const partStage = typeof partGroup.userData.stage === 'number' ? partGroup.userData.stage : 0;
-      partGroup.visible = !(partStage > 0 && partStage < next);
+      const partStg = typeof partGroup.userData.stage === 'number' ? partGroup.userData.stage : 1;
+      partGroup.visible = partStg >= next;
     }
     const anchor = this.stagePlumeAnchors.get(next)
-      ?? this.stagePlumeAnchors.get(0)
       ?? [...this.stagePlumeAnchors.entries()].sort((a, b) => a[0] - b[0]).find(([s]) => s >= next)?.[1];
     if (anchor) {
       this.plumeAnchor.position.copy(anchor);
@@ -94,10 +93,12 @@ export function buildVesselMesh(blueprint: VesselBlueprint, options?: BuildVesse
   const root = new VesselMesh();
   root.name = blueprint.id;
   const rocket = blueprint.initialOrientation === 'vertical-pad';
+  const totalStages = stageCount(blueprint);
   const byId = new Map(blueprint.parts.map(part => [part.id, part]));
   for (const part of blueprint.parts) {
+    if (part.kind === 'payload') continue;
     const node = group(root, part.id, ...part.offsetBodyM);
-    const stageTag = part.stage ?? 0;
+    const stageTag = partStage(part, totalStages);
     node.userData.stage = stageTag;
     root.stagePartGroups.push(node);
     const mount = part.attachTo ? byId.get(part.attachTo) : undefined;
@@ -164,7 +165,7 @@ export function buildVesselMesh(blueprint: VesselBlueprint, options?: BuildVesse
       const diameterM = Math.min(options.payloadDiameterM ?? maxD * 0.8, maxD);
       const lengthM = Math.min(options.payloadLengthM ?? maxL * 0.8, maxL);
       const payload = buildPayloadMesh(options.activePayloadArchetype, diameterM, lengthM);
-      payload.userData.stage = nose.stage ?? 0;
+      payload.userData.stage = partStage(nose, totalStages);
       payload.position.set(
         nose.offsetBodyM[0],
         nose.offsetBodyM[1],

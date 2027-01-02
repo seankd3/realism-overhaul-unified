@@ -1,16 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three/webgpu';
+import { partStage, stageCount, type VesselBlueprint } from '../../src/contracts/hardware.ts';
 import { formatSceneRoute, parseSceneRoute } from '../../src/contracts/scenes.ts';
 import { pilotCommand } from '../../src/contracts/pilot.ts';
 import { initialCommand } from '../../src/contracts/sim.ts';
 import { CRAFT_BLUEPRINTS, ORBITER_1, SOUNDING_0 } from '../../src/data/craft.ts';
+import { renderDebriefCardHtml } from '../../src/experience/debrief.ts';
 import { FlightInputController } from '../../src/experience/input.ts';
 import { ContractsPreviewScene } from '../../src/facilities/contracts/contractsPreview.ts';
 import { resolveOrbitalPadRoute, resolveSlice2Route } from '../../src/facilities/spacecenter/catalog.ts';
 import { buildVesselMesh, getMaterial } from '../../src/hardware/index.ts';
-import { CUSTOMER_PAYLOAD_CONTRACTS, getPayloadContract } from '../../src/program/payloads.ts';
+import {
+  CUSTOMER_PAYLOAD_CONTRACTS, getPayloadContract, withActivePayload,
+} from '../../src/program/payloads.ts';
 import { GameSession } from '../../src/program/session.ts';
-import { FlightSession } from '../../src/sim/scenario.ts';
+import { FlightSession, SimWorld } from '../../src/sim/index.ts';
+import { createWorldScene } from '../../src/world/index.ts';
 
 describe('Wave 5 Orbital Playable Experience', () => {
   it('parses and formats contracts and orbiter-1 routes while keeping Slice 0-2 compatibility', () => {
@@ -84,28 +89,57 @@ describe('Wave 5 Orbital Playable Experience', () => {
     expect(s1Tank.visible).toBe(true);
     expect(vessel.plumeAnchor.position.z).toBeCloseTo(s1Engine.offsetBodyM[2] - s1Engine.lengthM / 2, 5);
 
-    // Single-stage craft with unset stage (userData.stage === 0) stay visible at stage 1.
+    // Single-stage craft with unset stage resolves consistently to stage 1 via partStage (B4).
     const single = buildVesselMesh(SOUNDING_0);
     single.setActiveStage(1);
-    expect(single.getObjectByName('sr-tank')!.userData.stage).toBe(0);
+    expect(single.getObjectByName('sr-tank')!.userData.stage).toBe(1);
     expect(single.getObjectByName('sr-tank')!.visible).toBe(true);
+
+    // 2-stage blueprint with unset upper-stage part.stage keeps stageCount === 2 and mounts Stage 1 plume on liftoff (B4).
+    const unsetUpperBlueprint: VesselBlueprint = {
+      ...ORBITER_1,
+      parts: ORBITER_1.parts.map(part => {
+        if (part.stage !== 2) return part;
+        const { stage: _omitted, ...rest } = part;
+        return rest;
+      }),
+    };
+    expect(stageCount(unsetUpperBlueprint)).toBe(2);
+    expect(partStage(unsetUpperBlueprint.parts[0]!, stageCount(unsetUpperBlueprint))).toBe(2);
+    const mixedVessel = buildVesselMesh(unsetUpperBlueprint);
+    expect(mixedVessel.getObjectByName('o1-fairing')!.userData.stage).toBe(2);
+    expect(mixedVessel.getObjectByName('o1-s1-tank')!.userData.stage).toBe(1);
+    expect(mixedVessel.plumeAnchor.position.z).toBeCloseTo(s1Engine.offsetBodyM[2] - s1Engine.lengthM / 2, 5);
+    mixedVessel.setActiveStage(2);
+    expect(mixedVessel.getObjectByName('o1-s1-tank')!.visible).toBe(false);
+    expect(mixedVessel.getObjectByName('o1-fairing')!.visible).toBe(true);
+    expect(mixedVessel.plumeAnchor.position.z).toBeCloseTo(s2Engine.offsetBodyM[2] - s2Engine.lengthM / 2, 5);
+
+    const world = createWorldScene(new THREE.Scene(), resolveOrbitalPadRoute('day'), unsetUpperBlueprint);
+    expect(world.plume).toBeDefined();
+    expect(world.plume!.position.z).toBeCloseTo(s1Engine.offsetBodyM[2] - s1Engine.lengthM / 2, 5);
+    world.dispose();
   });
 
-  it('persists contracts in GameSession with backward-compatible migration and pays out on orbital debrief', () => {
+  it('enforces contract unlock gating, real payload mass in SimWorld, crash penalties, and debrief rendering (B1)', () => {
     const session = new GameSession();
     expect(session.getActiveContractId()).toBeNull();
     expect(session.getCompletedContractIds()).toEqual([]);
 
+    // Reject unknown and locked contracts (cryo-depot & helios-1 locked at prestige 0 / no tech)
     expect(session.acceptContract('nonexistent')).toBe(false);
-    expect(session.acceptContract('helios-1')).toBe(true);
-    expect(session.getActiveContractId()).toBe('helios-1');
+    expect(session.acceptContract('cryo-depot')).toBe(false);
+    expect(session.acceptContract('helios-1')).toBe(false);
+    expect(session.getActiveContractId()).toBeNull();
 
-    // JSON round-trip preserves contract state
+    // Accept Day-1 unlocked sounding contract and verify persistence + legacy migration
+    expect(session.acceptContract('ozone-sonde')).toBe(true);
+    expect(session.getActiveContractId()).toBe('ozone-sonde');
+
     const restored = GameSession.fromJSON(session.toJSON());
-    expect(restored.getActiveContractId()).toBe('helios-1');
-    expect(restored.getSnapshot().activeContractId).toBe('helios-1');
+    expect(restored.getActiveContractId()).toBe('ozone-sonde');
+    expect(restored.getSnapshot().activeContractId).toBe('ozone-sonde');
 
-    // Older JSON missing contract fields migrates cleanly
     const legacy = JSON.parse(session.toJSON()) as Record<string, unknown>;
     delete legacy.activeContractId;
     delete legacy.completedContractIds;
@@ -113,30 +147,104 @@ describe('Wave 5 Orbital Playable Experience', () => {
     expect(migrated.getActiveContractId()).toBeNull();
     expect(migrated.getCompletedContractIds()).toEqual([]);
 
-    // Orbital flight debrief automatically scores and pays out active contract
+    // Active payload adds genuine physical mass onto top stage in 64-bit SimWorld and rides with Stage 2 after sep
     const helios = getPayloadContract('helios-1')!;
-    const fundsBefore = restored.getSnapshot().funds;
-    const debrief = restored.recordFlightDebrief({
-      craftName: ORBITER_1.name,
-      siteId: 'cape',
-      durationSec: 460,
-      peakAltitudeM: 710_000,
-      peakMach: 24,
-      peakDynamicPressurePa: 18_000,
-      peakGLoad: 4.5,
-      achievedOrbit: {
-        periapsisAltM: 640_000,
-        apoapsisAltM: 710_000,
-        inclinationRad: 98.2 * Math.PI / 180,
-      },
-    });
+    const baseSim = new SimWorld({ craftId: 'orbiter-1', blueprint: ORBITER_1, siteId: 'cape' });
+    const loadedBlueprint = withActivePayload(ORBITER_1, helios);
+    const payloadSim = new SimWorld({ craftId: 'orbiter-1', blueprint: loadedBlueprint, siteId: 'cape' });
+    expect(payloadSim.getSnapshot().dryMassKg - baseSim.getSnapshot().dryMassKg).toBeCloseTo(helios.massKg, 6);
+    expect(payloadSim.getSnapshot().massKg - baseSim.getSnapshot().massKg).toBeCloseTo(helios.massKg, 6);
+    baseSim.applyCommand({ stage: true });
+    payloadSim.applyCommand({ stage: true });
+    baseSim.step(1.5);
+    payloadSim.step(1.5);
+    baseSim.applyCommand({ stage: true });
+    payloadSim.applyCommand({ stage: true });
+    expect(payloadSim.getSnapshot().currentStage).toBe(2);
+    expect(payloadSim.getSnapshot().dryMassKg - baseSim.getSnapshot().dryMassKg).toBeCloseTo(helios.massKg, 6);
 
-    expect(debrief.payloadDelivery?.status).toBe('delivered');
-    expect(debrief.payloadDelivery?.payoutFunds).toBe(helios.payoutFunds);
-    expect(restored.getSnapshot().funds).toBeGreaterThanOrEqual(fundsBefore + helios.payoutFunds);
+    // Suborbital abort below target apogee incurs penaltyOnLossFunds and clears activeContractId
+    const sonde = getPayloadContract('ozone-sonde')!;
+    const fundsBeforeAbort = restored.getSnapshot().funds;
+    const abortDebrief = restored.recordFlightDebrief({
+      craftName: SOUNDING_0.name,
+      siteId: 'cape',
+      durationSec: 40,
+      peakAltitudeM: 12_000,
+      peakMach: 0.9,
+      peakDynamicPressurePa: 14_000,
+      peakGLoad: 4,
+      outcome: 'recovered',
+    });
+    expect(abortDebrief.payloadDelivery?.status).toBe('failed');
+    expect(abortDebrief.payloadDelivery?.payoutFunds).toBe(-sonde.penaltyOnLossFunds);
+    expect(restored.getSnapshot().funds).toBe(fundsBeforeAbort - sonde.penaltyOnLossFunds);
     expect(restored.getActiveContractId()).toBeNull();
-    expect(restored.getCompletedContractIds()).toContain('helios-1');
-    expect(restored.acceptContract('helios-1')).toBe(false);
+
+    // Crashed flight carrying active contract incurs penaltyOnLossFunds, negative prestige, and clears activeContractId
+    expect(restored.acceptContract('ozone-sonde')).toBe(true);
+    const fundsBeforeCrash = restored.getSnapshot().funds;
+    const crashDebrief = restored.recordFlightDebrief({
+      craftName: SOUNDING_0.name,
+      siteId: 'cape',
+      durationSec: 45,
+      peakAltitudeM: 18_000,
+      peakMach: 1.1,
+      peakDynamicPressurePa: 20_000,
+      peakGLoad: 6,
+      outcome: 'lost',
+      anomalyCause: 'Hard surface impact',
+    });
+    expect(crashDebrief.payloadDelivery?.status).toBe('failed');
+    expect(crashDebrief.payloadDelivery?.payoutFunds).toBe(-sonde.penaltyOnLossFunds);
+    expect(crashDebrief.payloadDelivery?.prestigeDelta).toBeLessThan(0);
+    expect(restored.getSnapshot().funds).toBe(fundsBeforeCrash - sonde.penaltyOnLossFunds);
+    expect(restored.getActiveContractId()).toBeNull();
+
+    // Debrief HTML renders payloadDelivery card and formats negative prestige as '-5', NEVER '+-5'
+    const html = renderDebriefCardHtml({ ...crashDebrief, prestigeGained: -5 });
+    expect(html).toContain(sonde.name);
+    expect(html).toContain('FAILED');
+    expect(html).toContain('-5');
+    expect(html).not.toContain('+-');
+
+    // Deliver ozone-sonde cleanly and verify completion + duplicate rejection
+    expect(restored.acceptContract('ozone-sonde')).toBe(true);
+    const fundsBeforeDelivery = restored.getSnapshot().funds;
+    const delivered = restored.recordFlightDebrief({
+      craftName: SOUNDING_0.name,
+      siteId: 'cape',
+      durationSec: 210,
+      peakAltitudeM: 58_000,
+      peakMach: 2.1,
+      peakDynamicPressurePa: 24_000,
+      peakGLoad: 8,
+    });
+    expect(delivered.payloadDelivery?.status).toBe('delivered');
+    expect(delivered.payloadDelivery?.payoutFunds).toBe(sonde.payoutFunds);
+    expect(restored.getSnapshot().funds).toBe(fundsBeforeDelivery + sonde.payoutFunds);
+    expect(restored.getActiveContractId()).toBeNull();
+    expect(restored.getCompletedContractIds()).toContain('ozone-sonde');
+    expect(restored.acceptContract('ozone-sonde')).toBe(false);
+  });
+
+  it('switches active orbital-pvg cleanly to manual on stick input with live pitch response (B2)', () => {
+    const target = Object.assign(new EventTarget(), { document: new EventTarget() });
+    const input = new FlightInputController(target as unknown as Window);
+    const session = new FlightSession({ site: 'cape', craft: 'orbiter-1', avionicsTier: 3 });
+
+    const climbing = session.advance(6);
+    expect(climbing.guidanceMode).toBe('orbital-pvg');
+    expect(climbing.clampsAttached).toBe(false);
+
+    // Pilot presses W (pitch down = -1) without clicking HUD MANUAL button
+    target.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyW' }));
+    expect(input.pilotActive).toBe(true);
+    const manualSnap = session.runTicks(2, input.sample());
+    expect(manualSnap.guidanceMode).toBe('manual');
+    expect(manualSnap.pitch).toBe(-1);
+
+    input.dispose();
   });
 
   it('toggles map view on KeyM without interrupting autostart pilotActive and routes guidance selection', () => {

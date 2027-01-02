@@ -242,11 +242,11 @@ export class FlightHud {
       if (this.stageEl.textContent !== stgText) this.stageEl.textContent = stgText;
     }
     if (this.apEl) {
-      const apText = formatApsisKm(s.apoapsisM ?? s.apogeeAltM);
+      const apText = formatApsisKm(s.apogeeAltM);
       if (this.apEl.textContent !== apText) this.apEl.textContent = apText;
     }
     if (this.peEl) {
-      const peM = s.periapsisM ?? s.perigeeAltM;
+      const peM = s.perigeeAltM;
       const peText = formatApsisKm(peM);
       if (this.peEl.textContent !== peText) this.peEl.textContent = peText;
       const peTone = peM > 100_000 ? 'orbit' : peM > 0 ? 'caution' : 'sub';

@@ -72,6 +72,21 @@ const DEBRIEF_CSS = `
 .km-debrief-anomaly { padding: 11px 13px; border-radius: 7px; border: 1px solid rgb(255 133 132 / 55%); background: rgb(62 29 29 / 68%); }
 .km-debrief-anomaly strong { display: block; color: var(--red); font-size: 12px; margin-bottom: 3px; }
 .km-debrief-anomaly p { margin: 0; font-size: 12.5px; color: var(--ink); }
+.km-debrief-payload { padding: 11px 13px; border-radius: 7px; border: 1px solid #eee1bb38; background: rgb(14 17 18 / 72%); display: flex; flex-direction: column; gap: 6px; }
+.km-debrief-payload.is-delivered { border-color: rgb(137 232 188 / 55%); background: rgb(22 48 39 / 58%); }
+.km-debrief-payload.is-partial { border-color: rgb(255 196 119 / 55%); background: rgb(52 40 20 / 58%); }
+.km-debrief-payload.is-failed { border-color: rgb(255 133 132 / 55%); background: rgb(62 29 29 / 64%); }
+.km-debrief-payload-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.km-debrief-payload-head strong { font-size: 13px; color: var(--ink); }
+.km-debrief-payload p { margin: 0; font-size: 12px; color: var(--dim); }
+.km-debrief-payload-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11.5px; color: var(--dim); }
+.km-debrief-payload-meta b { font-family: var(--mono); }
+.km-debrief-payload-meta .is-pos { color: var(--green); }
+.km-debrief-payload-meta .is-neg { color: var(--red); }
+.km-debrief-payload-meta .is-prestige { color: var(--amber); }
+.km-debrief-badge.is-payload-delivered { background: rgb(137 232 188 / 20%); color: var(--green); border: 1px solid rgb(137 232 188 / 55%); }
+.km-debrief-badge.is-payload-partial { background: rgb(255 196 119 / 20%); color: var(--amber); border: 1px solid rgb(255 196 119 / 55%); }
+.km-debrief-badge.is-payload-failed { background: rgb(255 133 132 / 20%); color: var(--red); border: 1px solid rgb(255 133 132 / 55%); }
 .km-debrief-mastery { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 14px; }
 .km-debrief-bar-item { display: flex; flex-direction: column; gap: 4px; }
 .km-debrief-bar-item.is-zero { opacity: 0.45; }
@@ -122,6 +137,105 @@ function formatSignedFunds(delta: number): string {
   return `${sign}$${Math.round(abs)}`;
 }
 
+function formatSignedInt(delta: number): string {
+  const rounded = Math.round(delta);
+  return rounded >= 0 ? `+${rounded}` : `${rounded}`;
+}
+
+export function renderDebriefCardHtml(summary: FlightDebriefSummary): string {
+  const crossedKarman = summary.peakAltitudeM >= KARMAN_LINE_M;
+  const machBadges: string[] = [];
+  if (summary.peakMach >= 1) machBadges.push('Mach 1');
+  if (summary.peakMach >= 2) machBadges.push('Mach 2');
+  if (summary.peakMach >= 3) machBadges.push('Mach 3+');
+
+  const maxGain = Math.max(4, ...DISCIPLINES.map(d => summary.masteryGained[d] ?? 0));
+  const totalMastery = DISCIPLINES.reduce((sum, d) => sum + (summary.masteryGained[d] ?? 0), 0);
+
+  const anomalyBlock = summary.anomalyCause
+    ? `<section class="km-debrief-anomaly" aria-label="Anomaly investigation">
+          <strong>Anomaly Investigation Logged</strong>
+          <p>${escapeHtml(summary.anomalyCause)} — Flight telemetry archived for Engineering Lab review.</p>
+        </section>`
+    : '';
+
+  const pd = summary.payloadDelivery;
+  const payloadBlock = pd
+    ? `<section class="km-debrief-payload is-${pd.status}" aria-label="Customer payload contract result">
+          <div class="km-debrief-payload-head">
+            <strong>${escapeHtml(pd.contractName)}</strong>
+            <span class="km-debrief-badge is-payload-${pd.status}">${pd.status.toUpperCase()}</span>
+          </div>
+          <p>${escapeHtml(pd.reason)}</p>
+          <div class="km-debrief-payload-meta">
+            <span>Settlement: <b class="${pd.payoutFunds >= 0 ? 'is-pos' : 'is-neg'}">${formatSignedFunds(pd.payoutFunds)}</b></span>
+            <span>Prestige: <b class="${pd.prestigeDelta >= 0 ? 'is-prestige' : 'is-neg'}">${formatSignedInt(pd.prestigeDelta)}</b></span>
+          </div>
+        </section>`
+    : '';
+
+  const milestonesBlock = summary.milestonesHit.length > 0
+    ? summary.milestonesHit.map(m => `<span class="km-debrief-badge is-mile">${escapeHtml(m)}</span>`).join('')
+    : `<span class="km-debrief-badge">Flight Telemetry Archived</span>`;
+
+  return `<article class="km-debrief-card">
+      <header class="km-debrief-head">
+        <div>
+          <div class="km-debrief-eyebrow">Post-Flight Debrief · ${escapeHtml(SITE_LABELS[summary.siteId])} · ${formatDuration(summary.durationSec)}</div>
+          <h2>${escapeHtml(summary.craftName)}</h2>
+        </div>
+        <span class="km-debrief-status ${summary.anomalyCause ? 'is-anomaly' : 'is-nominal'}">
+          ${summary.anomalyCause ? 'Anomaly Logged' : 'Flight Recovered'}
+        </span>
+      </header>
+      <dl class="km-debrief-metrics">
+        <div class="km-debrief-metric">
+          <dt>Peak Altitude</dt><dd>${formatAltitude(summary.peakAltitudeM)}</dd>
+          ${crossedKarman ? '<div class="km-debrief-badges"><span class="km-debrief-badge is-karman">Karman Line · 100 km</span></div>' : ''}
+        </div>
+        <div class="km-debrief-metric">
+          <dt>Peak Mach</dt><dd>M ${summary.peakMach.toFixed(2)}</dd>
+          ${machBadges.length ? `<div class="km-debrief-badges">${machBadges.map(b => `<span class="km-debrief-badge is-mach">${b}</span>`).join('')}</div>` : ''}
+        </div>
+        <div class="km-debrief-metric"><dt>Max-Q</dt><dd>${(summary.peakDynamicPressurePa / 1000).toFixed(1)} kPa</dd></div>
+        <div class="km-debrief-metric"><dt>Peak Load</dt><dd>${summary.peakGLoad.toFixed(2)} g</dd></div>
+      </dl>
+      <section>
+        <h3 class="km-debrief-sec-title">Milestones Achieved</h3>
+        <div class="km-debrief-badges">${milestonesBlock}</div>
+      </section>
+      ${payloadBlock}
+      ${anomalyBlock}
+      <section>
+        <h3 class="km-debrief-sec-title">Hardware Mastery Earned by Discipline (${totalMastery > 0 ? `+${totalMastery} pts` : 'No new regimes'})</h3>
+        <div class="km-debrief-mastery">
+          ${DISCIPLINES.map(d => {
+            const gain = summary.masteryGained[d] ?? 0;
+            const meta = DISCIPLINE_STYLE[d];
+            const width = gain > 0 ? Math.min(100, Math.round((gain / maxGain) * 100)) : 0;
+            return `<div class="km-debrief-bar-item${gain === 0 ? ' is-zero' : ''}" data-discipline="${d}">
+              <div class="km-debrief-bar-head">
+                <span>${meta.label}</span>
+                <b style="color:${gain > 0 ? meta.color : 'var(--muted)'}">+${gain}</b>
+              </div>
+              <div class="km-debrief-track"><i style="width:${width}%; background:${meta.color}"></i></div>
+            </div>`;
+          }).join('')}
+        </div>
+      </section>
+      <div class="km-debrief-impact">
+        <div><span>Funds</span><strong class="${summary.fundsDelta >= 0 ? 'is-pos' : 'is-neg'}">${formatSignedFunds(summary.fundsDelta)}</strong></div>
+        <div><span>Prestige</span><strong class="${summary.prestigeGained >= 0 ? 'is-prestige' : 'is-neg'}">${formatSignedInt(summary.prestigeGained)}</strong></div>
+      </div>
+      <footer class="km-debrief-actions">
+        <button type="button" class="is-primary" data-action="lab">Open Engineering Lab</button>
+        <button type="button" data-action="vab">Return to Hangar / VAB</button>
+        <button type="button" data-action="spacecenter">Return to Space Center</button>
+        <button type="button" data-action="fly">Fly Again</button>
+      </footer>
+    </article>`;
+}
+
 export class FlightDebriefOverlay {
   private readonly element: HTMLDivElement;
   private readonly actions: FlightDebriefActions;
@@ -159,81 +273,7 @@ export class FlightDebriefOverlay {
   isVisible(): boolean { return !this.element.hidden; }
 
   show(summary: FlightDebriefSummary): void {
-    const crossedKarman = summary.peakAltitudeM >= KARMAN_LINE_M;
-    const machBadges: string[] = [];
-    if (summary.peakMach >= 1) machBadges.push('Mach 1');
-    if (summary.peakMach >= 2) machBadges.push('Mach 2');
-    if (summary.peakMach >= 3) machBadges.push('Mach 3+');
-
-    const maxGain = Math.max(4, ...DISCIPLINES.map(d => summary.masteryGained[d] ?? 0));
-    const totalMastery = DISCIPLINES.reduce((sum, d) => sum + (summary.masteryGained[d] ?? 0), 0);
-
-    const anomalyBlock = summary.anomalyCause
-      ? `<section class="km-debrief-anomaly" aria-label="Anomaly investigation">
-          <strong>Anomaly Investigation Logged</strong>
-          <p>${escapeHtml(summary.anomalyCause)} — Flight telemetry archived for Engineering Lab review.</p>
-        </section>`
-      : '';
-
-    const milestonesBlock = summary.milestonesHit.length > 0
-      ? summary.milestonesHit.map(m => `<span class="km-debrief-badge is-mile">${escapeHtml(m)}</span>`).join('')
-      : `<span class="km-debrief-badge">Flight Telemetry Archived</span>`;
-
-    this.element.innerHTML = `<article class="km-debrief-card">
-      <header class="km-debrief-head">
-        <div>
-          <div class="km-debrief-eyebrow">Post-Flight Debrief · ${escapeHtml(SITE_LABELS[summary.siteId])} · ${formatDuration(summary.durationSec)}</div>
-          <h2>${escapeHtml(summary.craftName)}</h2>
-        </div>
-        <span class="km-debrief-status ${summary.anomalyCause ? 'is-anomaly' : 'is-nominal'}">
-          ${summary.anomalyCause ? 'Anomaly Logged' : 'Flight Recovered'}
-        </span>
-      </header>
-      <dl class="km-debrief-metrics">
-        <div class="km-debrief-metric">
-          <dt>Peak Altitude</dt><dd>${formatAltitude(summary.peakAltitudeM)}</dd>
-          ${crossedKarman ? '<div class="km-debrief-badges"><span class="km-debrief-badge is-karman">Karman Line · 100 km</span></div>' : ''}
-        </div>
-        <div class="km-debrief-metric">
-          <dt>Peak Mach</dt><dd>M ${summary.peakMach.toFixed(2)}</dd>
-          ${machBadges.length ? `<div class="km-debrief-badges">${machBadges.map(b => `<span class="km-debrief-badge is-mach">${b}</span>`).join('')}</div>` : ''}
-        </div>
-        <div class="km-debrief-metric"><dt>Max-Q</dt><dd>${(summary.peakDynamicPressurePa / 1000).toFixed(1)} kPa</dd></div>
-        <div class="km-debrief-metric"><dt>Peak Load</dt><dd>${summary.peakGLoad.toFixed(2)} g</dd></div>
-      </dl>
-      <section>
-        <h3 class="km-debrief-sec-title">Milestones Achieved</h3>
-        <div class="km-debrief-badges">${milestonesBlock}</div>
-      </section>
-      ${anomalyBlock}
-      <section>
-        <h3 class="km-debrief-sec-title">Hardware Mastery Earned by Discipline (${totalMastery > 0 ? `+${totalMastery} pts` : 'No new regimes'})</h3>
-        <div class="km-debrief-mastery">
-          ${DISCIPLINES.map(d => {
-            const gain = summary.masteryGained[d] ?? 0;
-            const meta = DISCIPLINE_STYLE[d];
-            const width = gain > 0 ? Math.min(100, Math.round((gain / maxGain) * 100)) : 0;
-            return `<div class="km-debrief-bar-item${gain === 0 ? ' is-zero' : ''}" data-discipline="${d}">
-              <div class="km-debrief-bar-head">
-                <span>${meta.label}</span>
-                <b style="color:${gain > 0 ? meta.color : 'var(--muted)'}">+${gain}</b>
-              </div>
-              <div class="km-debrief-track"><i style="width:${width}%; background:${meta.color}"></i></div>
-            </div>`;
-          }).join('')}
-        </div>
-      </section>
-      <div class="km-debrief-impact">
-        <div><span>Funds</span><strong class="${summary.fundsDelta >= 0 ? 'is-pos' : 'is-neg'}">${formatSignedFunds(summary.fundsDelta)}</strong></div>
-        <div><span>Prestige</span><strong class="is-prestige">+${summary.prestigeGained}</strong></div>
-      </div>
-      <footer class="km-debrief-actions">
-        <button type="button" class="is-primary" data-action="lab">Open Engineering Lab</button>
-        <button type="button" data-action="vab">Return to Hangar / VAB</button>
-        <button type="button" data-action="spacecenter">Return to Space Center</button>
-        <button type="button" data-action="fly">Fly Again</button>
-      </footer>
-    </article>`;
+    this.element.innerHTML = renderDebriefCardHtml(summary);
     this.element.hidden = false;
   }
 

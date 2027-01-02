@@ -1,10 +1,15 @@
 import type { SceneMountContext, MountedScene } from './scenes.ts';
-import { createContractsWorkspace } from '../facilities/contracts/index.ts';
+import {
+  createContractsWorkspace,
+  ORBITER_FAIRING_DIAMETER_M,
+  ORBITER_FAIRING_LENGTH_M,
+} from '../facilities/contracts/index.ts';
 import { createHeritageWorkspace } from '../facilities/heritage/index.ts';
 import {
   createSpaceportBuilderWorkspace, planPlacement,
 } from '../facilities/spaceportBuilder/index.ts';
 import { createWorkbenchWorkspace } from '../facilities/workbench/index.ts';
+import { checkFairingFit, getPayloadContract } from '../program/payloads.ts';
 import { navigate, routeForScene, saveSession } from './sessionHost.ts';
 
 const noFlight = {
@@ -90,8 +95,11 @@ export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
       },
       onLaunchOrbital(contractId) {
         const active = getSession();
-        if (!active.getActiveContractId()) {
-          active.acceptContract(contractId);
+        const contract = getPayloadContract(contractId);
+        if (!contract) return;
+        if (!checkFairingFit(contract, ORBITER_FAIRING_DIAMETER_M, ORBITER_FAIRING_LENGTH_M).fits) return;
+        if (active.getActiveContractId() !== contractId) {
+          if (!active.acceptContract(contractId)) return;
           saveSession(active);
         }
         navigate({

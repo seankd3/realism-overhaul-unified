@@ -50,6 +50,7 @@ export type PartKind =
   | 'nose'
   | 'cockpit'
   | 'capsule'
+  | 'payload'
   | 'tank'
   | 'fuselage'
   | 'interstage'
@@ -57,6 +58,14 @@ export type PartKind =
   | 'fin'
   | 'engine'
   | 'gear';
+
+export function stageCount(blueprint: VesselBlueprint): number {
+  return Math.max(1, blueprint.stages?.length ?? 0, ...blueprint.parts.map((part) => part.stage ?? 0));
+}
+
+export function partStage(part: Pick<PartBlueprint, 'stage'>, totalStages: number): number {
+  return part.stage ?? Math.max(1, totalStages);
+}
 
 export function isCrewedBlueprint(blueprint: VesselBlueprint): boolean {
   return blueprint.parts.some((part) => part.kind === 'cockpit' || part.kind === 'capsule');

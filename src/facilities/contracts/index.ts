@@ -4,6 +4,8 @@ import type { GameSessionSnapshot } from '../../contracts/session.ts';
 import { ContractsPreviewScene } from './contractsPreview.ts';
 import { ContractsUi } from './contractsUi.ts';
 
+export { ORBITER_FAIRING_DIAMETER_M, ORBITER_FAIRING_LENGTH_M } from './contractsPreview.ts';
+
 export interface ContractsWorkspaceOptions {
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;

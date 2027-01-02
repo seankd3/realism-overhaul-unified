@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { JetDesign, RocketDesign } from '../../src/contracts/engine.ts';
+import { designKey } from '../../src/program/engineArchitect.ts';
 import {
   applyRootCauseFix,
   BASELINE_DISPERSION_PCT,
   createEngineMaturity,
   deriveLatentFaultIds,
   evaluateBurnTelemetry,
+  getEngineMaturityMetrics,
   getEngineSimUncertainty,
   HARDWARE_FAULT_CATALOG,
   HARDWARE_FAULT_IDS,
@@ -87,12 +89,15 @@ const RAMJET: JetDesign = {
 describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine', () => {
   it('initializes prototype dispersion bands and hides all deterministic design faults', () => {
     const maturity = createEngineMaturity(KEROLOX_BOOSTER);
+    expect(maturity.designKey).toBe(designKey(KEROLOX_BOOSTER));
     expect(maturity.totalBurnSec).toBe(0);
-    expect(maturity.thrustDispersionPct).toBe(BASELINE_DISPERSION_PCT.thrust);
-    expect(maturity.ispDispersionPct).toBe(BASELINE_DISPERSION_PCT.isp);
-    expect(maturity.thermalDispersionPct).toBe(BASELINE_DISPERSION_PCT.thermal);
-    expect(maturity.addedDryMassKg).toBe(0);
-    expect(maturity.marginBonus).toBe(0);
+    expect(maturity.burnRuns).toBe(0);
+    const metrics = getEngineMaturityMetrics(maturity);
+    expect(metrics.thrustDispersionPct).toBe(BASELINE_DISPERSION_PCT.thrust);
+    expect(metrics.ispDispersionPct).toBe(BASELINE_DISPERSION_PCT.isp);
+    expect(metrics.thermalDispersionPct).toBe(BASELINE_DISPERSION_PCT.thermal);
+    expect(metrics.addedDryMassKg).toBe(0);
+    expect(metrics.marginBonus).toBe(0);
     expect(maturity.faults.every((fault) => fault.status === 'hidden')).toBe(true);
 
     const simUncertainty = getEngineSimUncertainty(maturity);
@@ -169,10 +174,11 @@ describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine',
       }).maturity;
     }
 
-    expect(maturity.thrustDispersionPct).toBeGreaterThanOrEqual(MIN_DISPERSION_PCT);
-    expect(maturity.thrustDispersionPct).toBeLessThanOrEqual(0.6);
-    expect(maturity.ispDispersionPct).toBeGreaterThanOrEqual(MIN_DISPERSION_PCT);
-    expect(maturity.thermalDispersionPct).toBeGreaterThanOrEqual(MIN_DISPERSION_PCT);
+    const finalMetrics = getEngineMaturityMetrics(maturity);
+    expect(finalMetrics.thrustDispersionPct).toBeGreaterThanOrEqual(MIN_DISPERSION_PCT);
+    expect(finalMetrics.thrustDispersionPct).toBeLessThanOrEqual(0.6);
+    expect(finalMetrics.ispDispersionPct).toBeGreaterThanOrEqual(MIN_DISPERSION_PCT);
+    expect(finalMetrics.thermalDispersionPct).toBeGreaterThanOrEqual(MIN_DISPERSION_PCT);
     expect(maturity.staticFireSec).toBe(160);
     expect(maturity.flightBurnSec).toBe(1200);
 
@@ -197,7 +203,9 @@ describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine',
     expect(gentle.newlyDiscovered).toEqual([]);
     expect(gentle.activeFaults).toEqual([]);
     expect(gentle.maturity.totalBurnSec).toBe(12);
-    expect(gentle.maturity.thrustDispersionPct).toBeLessThan(initial.thrustDispersionPct);
+    expect(getEngineMaturityMetrics(gentle.maturity).thrustDispersionPct).toBeLessThan(
+      getEngineMaturityMetrics(initial).thrustDispersionPct,
+    );
     // Pure update: initial object stays untouched
     expect(initial.totalBurnSec).toBe(0);
 
@@ -244,8 +252,8 @@ describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine',
     });
     expect(stand1.newlyDiscovered.map((f) => f.id)).toEqual(['turbopump-cavitation']);
     maturity = applyRootCauseFix(stand1.maturity, 'turbopump-cavitation');
-    expect(maturity.addedDryMassKg).toBe(5);
-    expect(maturity.marginBonus).toBeCloseTo(0.04, 4);
+    expect(getEngineMaturityMetrics(maturity).addedDryMassKg).toBe(5);
+    expect(getEngineMaturityMetrics(maturity).marginBonus).toBeCloseTo(0.04, 4);
     // Applying the same fix twice is a no-op
     expect(applyRootCauseFix(maturity, 'turbopump-cavitation')).toBe(maturity);
 
@@ -259,7 +267,7 @@ describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine',
     expect(stand2.newlyDiscovered.map((f) => f.id)).toEqual(['combustion-instability']);
     expect(stand2.activeFaults.map((f) => f.id)).toEqual(['combustion-instability']);
     maturity = applyRootCauseFix(stand2.maturity, 'combustion-instability');
-    expect(maturity.addedDryMassKg).toBe(9);
+    expect(getEngineMaturityMetrics(maturity).addedDryMassKg).toBe(9);
 
     // Step 3: Accumulate extensive sea-level static fires to reach Flight-Proven in ground regimes
     for (let i = 0; i < 10; i++) {
@@ -302,7 +310,7 @@ describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine',
 
     // Step 5: Permanent root-cause fix (+2.5 kg Heated Propellant Valve Seals) resolves it forever
     maturity = applyRootCauseFix(unfixedRetry.maturity, 'vacuum-valve-freeze');
-    expect(maturity.addedDryMassKg).toBe(11.5);
+    expect(getEngineMaturityMetrics(maturity).addedDryMassKg).toBe(11.5);
     expect(getEngineSimUncertainty(maturity).openFaultCount).toBe(0);
     expect(getEngineSimUncertainty(maturity).maturityLabel).toBe('FLIGHT-PROVEN');
 
@@ -332,7 +340,18 @@ describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine',
     ]);
     booster = applyRootCauseFix(applyRootCauseFix(standBurn.maturity, 'combustion-instability'), 'turbopump-cavitation');
 
-    const flightAscent = evaluateBurnTelemetry(booster, {
+    // Low-g flight burn (peakGLoad: 0.5) must NOT trigger pogo-oscillation (B5)
+    const lowGFlight = evaluateBurnTelemetry(booster, {
+      burnDurationSec: 30,
+      throttle: 0.95,
+      environment: 'altitude',
+      peakGLoad: 0.5,
+      source: 'flight',
+    });
+    expect(lowGFlight.newlyDiscovered).toEqual([]);
+    expect(lowGFlight.activeFaults).toEqual([]);
+
+    const flightAscent = evaluateBurnTelemetry(lowGFlight.maturity, {
       burnDurationSec: 30,
       throttle: 0.95,
       environment: 'altitude',
@@ -343,7 +362,7 @@ describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine',
     expect(flightAscent.newlyDiscovered[0]!.fixName).toBe('Helium Pogo Accumulator');
 
     booster = applyRootCauseFix(flightAscent.maturity, 'pogo-oscillation');
-    expect(booster.addedDryMassKg).toBe(15); // 4 + 5 + 6
+    expect(getEngineMaturityMetrics(booster).addedDryMassKg).toBe(15); // 4 + 5 + 6
     const cleanAscent = evaluateBurnTelemetry(booster, {
       burnDurationSec: 45,
       throttle: 1.0,
@@ -376,7 +395,7 @@ describe('Hardware Uncertainty & Permanent Root-Cause Fault Engineering Engine',
     expect(supersonic.newlyDiscovered[0]!.fixName).toBe('Variable Bleed Vanes');
 
     jet = applyRootCauseFix(supersonic.maturity, 'compressor-surge');
-    expect(jet.addedDryMassKg).toBe(8);
+    expect(getEngineMaturityMetrics(jet).addedDryMassKg).toBe(8);
     const supersonicFixed = evaluateBurnTelemetry(jet, {
       burnDurationSec: 30,
       throttle: 1.3,

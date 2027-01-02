@@ -1,10 +1,11 @@
+import type { SiteId } from '../contracts/world.ts';
 import { EARTH_BODY, LAUNCH_SITES } from './worlds.ts';
 
 export const AURELIA_SPHERE_RADIUS_KM = EARTH_BODY.radiusM / 1000;
 
 export const FRONTIER_AIRFIELD_IDS = [
-  'cape-main',
-  'mojave-lake',
+  'cape',
+  'desert',
   'red-mesa-radar',
   'saltwater-dock',
   'canyon-ore',
@@ -14,7 +15,7 @@ export const FRONTIER_AIRFIELD_IDS = [
 
 export type FrontierAirfieldId = (typeof FRONTIER_AIRFIELD_IDS)[number];
 
-export type FrontierHubId = 'cape-main' | 'mojave-lake';
+export type FrontierHubId = SiteId;
 
 export type FrontierRunwaySurface =
   | 'paved'
@@ -83,15 +84,15 @@ export interface FrontierAirfieldDef {
 }
 
 export const FRONTIER_AIRFIELDS: Readonly<Record<FrontierAirfieldId, FrontierAirfieldDef>> = {
-  'cape-main': {
-    id: 'cape-main',
+  cape: {
+    id: 'cape',
     name: 'Cape Main Airstrip',
     role: 'hub',
     latDeg: LAUNCH_SITES.cape.latDeg,
     lonDeg: LAUNCH_SITES.cape.lonDeg,
-    elevationM: 0,
+    elevationM: LAUNCH_SITES.cape.elevationM,
     runwayLengthM: 2800,
-    runwayHeadingDeg: 90,
+    runwayHeadingDeg: LAUNCH_SITES.cape.headingDeg,
     surface: 'paved',
     seaplaneCove: false,
     prevailingWindMS: 4.5,
@@ -99,27 +100,27 @@ export const FRONTIER_AIRFIELDS: Readonly<Record<FrontierAirfieldId, FrontierAir
     isaTempDeltaC: 4,
     description: 'Primary sea-level paved launch hub serving coastal and equatorial frontier routes.',
   },
-  'mojave-lake': {
-    id: 'mojave-lake',
+  desert: {
+    id: 'desert',
     name: 'Mojave Dry Lakebed',
     role: 'hub',
     latDeg: LAUNCH_SITES.desert.latDeg,
     lonDeg: LAUNCH_SITES.desert.lonDeg,
-    elevationM: 700,
-    runwayLengthM: 4500,
-    runwayHeadingDeg: 90,
+    elevationM: LAUNCH_SITES.desert.elevationM,
+    runwayLengthM: LAUNCH_SITES.desert.runwayLengthM ?? 4500,
+    runwayHeadingDeg: LAUNCH_SITES.desert.headingDeg,
     surface: 'hardpan',
     seaplaneCove: false,
     prevailingWindMS: 5.5,
     prevailingWindFromDeg: 250,
     isaTempDeltaC: 10,
-    description: 'Expansive 4,500 m hardpan salt flat and X-plane flight-test range at 700 m elevation.',
+    description: 'Expansive 4,500 m hardpan salt flat and X-plane flight-test range at Mojave elevation.',
   },
   'red-mesa-radar': {
     id: 'red-mesa-radar',
     name: 'Red Mesa Radar Peak',
     role: 'outpost',
-    hubId: 'mojave-lake',
+    hubId: 'desert',
     latDeg: 35.4286,
     lonDeg: -117.0577,
     elevationM: 1850,
@@ -145,7 +146,7 @@ export const FRONTIER_AIRFIELDS: Readonly<Record<FrontierAirfieldId, FrontierAir
     id: 'saltwater-dock',
     name: 'Saltwater Cryo Fuel Dock',
     role: 'outpost',
-    hubId: 'cape-main',
+    hubId: 'cape',
     latDeg: 27.5888,
     lonDeg: -80.2884,
     elevationM: 0,
@@ -171,7 +172,7 @@ export const FRONTIER_AIRFIELDS: Readonly<Record<FrontierAirfieldId, FrontierAir
     id: 'canyon-ore',
     name: 'Canyon Ore Outpost',
     role: 'outpost',
-    hubId: 'mojave-lake',
+    hubId: 'desert',
     latDeg: 35.0472,
     lonDeg: -116.0812,
     elevationM: 420,
@@ -197,7 +198,7 @@ export const FRONTIER_AIRFIELDS: Readonly<Record<FrontierAirfieldId, FrontierAir
     id: 'north-ridge',
     name: 'North Ridge Weather Station',
     role: 'outpost',
-    hubId: 'cape-main',
+    hubId: 'cape',
     latDeg: 30.2953,
     lonDeg: -81.5385,
     elevationM: 1240,
@@ -223,7 +224,7 @@ export const FRONTIER_AIRFIELDS: Readonly<Record<FrontierAirfieldId, FrontierAir
     id: 'atoll-pad',
     name: 'Equatorial Atoll Launch Site',
     role: 'outpost',
-    hubId: 'cape-main',
+    hubId: 'cape',
     latDeg: 26.4387,
     lonDeg: -79.0487,
     elevationM: 0,

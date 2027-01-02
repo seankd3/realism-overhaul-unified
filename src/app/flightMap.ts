@@ -4,7 +4,7 @@ import {
 } from 'three/webgpu';
 import type { SimSnapshot } from '../contracts/sim.ts';
 import { EARTH_BODY } from '../data/worlds.ts';
-import { computeOsculatingOrbit, OrbitMapScene } from '../world/orbitMap.ts';
+import { OrbitMapScene } from '../world/orbitMap.ts';
 
 function formatEta(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '—';
@@ -22,6 +22,10 @@ function formatAltKm(altM: number): string {
 export class FlightMapController {
   private readonly mapRoot = new Group();
   private readonly orbitMap = new OrbitMapScene();
+  private readonly sunLight: DirectionalLight;
+  private readonly ambientLight: AmbientLight;
+  private readonly mapBackground = new Color(0x04070d);
+  private readonly camOffset = new Vector3();
   private readonly overlay = document.createElement('div');
   private readonly banner: HTMLElement;
   private readonly apBadge: HTMLElement;
@@ -36,6 +40,9 @@ export class FlightMapController {
   private desiredDistance = 18.5;
   private drag?: { pointerId: number; x: number; y: number };
   private readonly previousBackground: Scene['background'];
+  private lastBannerText = '';
+  private lastApHtml = '';
+  private lastPeHtml = '';
 
   constructor(
     private readonly scene: Scene,
@@ -46,10 +53,10 @@ export class FlightMapController {
     this.mapRoot.name = 'orbital-map-root';
     this.mapRoot.visible = false;
 
-    const sun = new DirectionalLight(0xfff4e0, 2.3);
-    sun.position.set(22, 14, 18);
-    const ambient = new AmbientLight(0x527399, 0.75);
-    this.mapRoot.add(ambient, sun, this.orbitMap);
+    this.sunLight = new DirectionalLight(0xfff4e0, 2.3);
+    this.sunLight.position.set(22, 14, 18);
+    this.ambientLight = new AmbientLight(0x527399, 0.75);
+    this.mapRoot.add(this.ambientLight, this.sunLight, this.orbitMap);
     scene.add(this.mapRoot);
 
     this.overlay.className = 'km-map-overlay';
@@ -99,7 +106,7 @@ export class FlightMapController {
     this.active = next;
     this.mapRoot.visible = next;
     this.overlay.dataset.active = String(next);
-    this.scene.background = next ? new Color(0x04070d) : this.previousBackground;
+    this.scene.background = next ? this.mapBackground : this.previousBackground;
     if (!next && this.drag) {
       if (this.canvas.hasPointerCapture?.(this.drag.pointerId)) {
         this.canvas.releasePointerCapture(this.drag.pointerId);
@@ -120,19 +127,18 @@ export class FlightMapController {
     this.elevation = MathUtils.lerp(this.elevation, this.desiredElevation, response);
     this.distance = MathUtils.lerp(this.distance, this.desiredDistance, response);
 
-    const offset = new Vector3().setFromSphericalCoords(
+    this.camOffset.setFromSphericalCoords(
       this.distance,
       Math.PI / 2 - this.elevation,
       this.yaw,
     );
-    camera.position.copy(offset);
+    camera.position.copy(this.camOffset);
     camera.up.set(0, 1, 0);
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
 
     if (!snapshot) return;
-    this.orbitMap.update(snapshot.posEciM, snapshot.velEciMS, EARTH_BODY.muM3S2, EARTH_BODY.radiusM);
-    const orbit = computeOsculatingOrbit(
+    const orbit = this.orbitMap.update(
       snapshot.posEciM,
       snapshot.velEciMS,
       EARTH_BODY.muM3S2,
@@ -141,7 +147,11 @@ export class FlightMapController {
     const incDeg = (orbit.inclinationRad * 180 / Math.PI).toFixed(1);
     const ecc = orbit.eccentricity.toFixed(4);
     const period = Number.isFinite(orbit.periodSec) ? `${(orbit.periodSec / 60).toFixed(1)} min` : 'OPEN';
-    this.banner.textContent = `ORBITAL MAP · INC ${incDeg}° · ECC ${ecc} · PERIOD ${period}`;
+    const bannerText = `ORBITAL MAP · INC ${incDeg}° · ECC ${ecc} · PERIOD ${period}`;
+    if (bannerText !== this.lastBannerText) {
+      this.lastBannerText = bannerText;
+      this.banner.textContent = bannerText;
+    }
 
     const width = Math.max(1, this.root.clientWidth);
     const height = Math.max(1, this.root.clientHeight);
@@ -149,20 +159,40 @@ export class FlightMapController {
     const ap = markers.find(m => m.id === 'apoapsis');
     const pe = markers.find(m => m.id === 'periapsis');
 
-    if (ap && ap.visible && !orbit.isHyperbolic) {
+    const showAp = Boolean(ap && ap.visible && !orbit.isHyperbolic);
+    const showPe = Boolean(pe && pe.visible);
+    let apX = showAp ? MathUtils.clamp(ap!.x, 68, width - 68) : 0;
+    let apY = showAp ? MathUtils.clamp(ap!.y, 92, height - 110) : 0;
+    let peX = showPe ? MathUtils.clamp(pe!.x, 68, width - 68) : 0;
+    let peY = showPe ? MathUtils.clamp(pe!.y, 92, height - 110) : 0;
+    if (showAp && showPe && Math.abs(apX - peX) < 140 && Math.abs(apY - peY) < 36) {
+      const midY = MathUtils.clamp((apY + peY) * 0.5, 112, height - 130);
+      apY = midY - 20;
+      peY = midY + 20;
+    }
+
+    if (showAp) {
       this.apBadge.hidden = false;
-      this.apBadge.style.left = `${MathUtils.clamp(ap.x, 68, width - 68).toFixed(1)}px`;
-      this.apBadge.style.top = `${MathUtils.clamp(ap.y, 48, height - 110).toFixed(1)}px`;
-      this.apBadge.innerHTML = `<strong>AP</strong> ${formatAltKm(orbit.apoapsisAltM)}<span>${formatEta(orbit.timeToApoapsisSec)}</span>`;
+      this.apBadge.style.left = `${apX.toFixed(1)}px`;
+      this.apBadge.style.top = `${apY.toFixed(1)}px`;
+      const apHtml = `<strong>AP</strong> ${formatAltKm(orbit.apoapsisAltM)}<span>${formatEta(orbit.timeToApoapsisSec)}</span>`;
+      if (apHtml !== this.lastApHtml) {
+        this.lastApHtml = apHtml;
+        this.apBadge.innerHTML = apHtml;
+      }
     } else {
       this.apBadge.hidden = true;
     }
 
-    if (pe && pe.visible) {
+    if (showPe) {
       this.peBadge.hidden = false;
-      this.peBadge.style.left = `${MathUtils.clamp(pe.x, 68, width - 68).toFixed(1)}px`;
-      this.peBadge.style.top = `${MathUtils.clamp(pe.y, 48, height - 110).toFixed(1)}px`;
-      this.peBadge.innerHTML = `<strong>PE</strong> ${formatAltKm(orbit.periapsisAltM)}<span>${formatEta(orbit.timeToPeriapsisSec)}</span>`;
+      this.peBadge.style.left = `${peX.toFixed(1)}px`;
+      this.peBadge.style.top = `${peY.toFixed(1)}px`;
+      const peHtml = `<strong>PE</strong> ${formatAltKm(orbit.periapsisAltM)}<span>${formatEta(orbit.timeToPeriapsisSec)}</span>`;
+      if (peHtml !== this.lastPeHtml) {
+        this.lastPeHtml = peHtml;
+        this.peBadge.innerHTML = peHtml;
+      }
     } else {
       this.peBadge.hidden = true;
     }
@@ -172,6 +202,8 @@ export class FlightMapController {
     this.events.abort();
     this.setActive(false);
     this.orbitMap.dispose();
+    this.sunLight.dispose();
+    this.ambientLight.dispose();
     this.mapRoot.removeFromParent();
     this.overlay.remove();
   }

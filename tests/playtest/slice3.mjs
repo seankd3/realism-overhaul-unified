@@ -184,16 +184,16 @@ try {
       stage: orbitSnap.currentStage,
       totalStages: orbitSnap.totalStages,
       phase: orbitSnap.phase,
-      apoapsisKm: (orbitSnap.apoapsisM ?? orbitSnap.apogeeAltM) / 1000,
-      periapsisKm: (orbitSnap.periapsisM ?? orbitSnap.perigeeAltM) / 1000,
-      eccentricity: orbitSnap.eccentricity,
+      apoapsisKm: orbitSnap.orbitalElements.apoapsisAltM / 1000,
+      periapsisKm: orbitSnap.orbitalElements.periapsisAltM / 1000,
+      eccentricity: orbitSnap.orbitalElements.eccentricity,
     };
     check(currentStep, 'separated to Stage 2/2', orbitSnap.currentStage === 2 && orbitSnap.totalStages === 2);
     check(currentStep, 'achieved closed orbit phase', orbitSnap.phase === 'orbit');
     check(
       currentStep,
       'circular orbit above 180 km (AP & PE > 180 km)',
-      (orbitSnap.periapsisM ?? 0) > 180_000 && (orbitSnap.apoapsisM ?? 0) > 180_000,
+      orbitSnap.perigeeAltM > 180_000 && orbitSnap.apogeeAltM > 180_000,
     );
     const orbitStageText = (await page.locator('[data-fc="stage"]').textContent())?.trim();
     const apText = (await page.locator('[data-fc="ap"]').textContent())?.trim();
@@ -221,6 +221,21 @@ try {
     const peBadgeText = (await page.locator('.km-map-badge[data-marker="periapsis"]').textContent())?.trim() ?? '';
     check(currentStep, 'AP badge visible with km and ETA', apBadgeVisible && apBadgeText.includes('AP') && apBadgeText.includes('km'));
     check(currentStep, 'PE badge visible with km and ETA', peBadgeVisible && peBadgeText.includes('PE') && peBadgeText.includes('km'));
+    const layoutCheck = await page.evaluate(() => {
+      const overlaps = (a, b) => Boolean(a && b) && !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+      const banner = document.querySelector('.km-map-banner')?.getBoundingClientRect() ?? null;
+      const nav = document.querySelector('.km-hud nav')?.getBoundingClientRect() ?? null;
+      const tools = document.querySelector('.km-hud .km-tools')?.getBoundingClientRect() ?? null;
+      const ap = document.querySelector('.km-map-badge[data-marker="apoapsis"]')?.getBoundingClientRect() ?? null;
+      const pe = document.querySelector('.km-map-badge[data-marker="periapsis"]')?.getBoundingClientRect() ?? null;
+      return {
+        bannerOverlapsNav: overlaps(banner, nav),
+        bannerOverlapsTools: overlaps(banner, tools),
+        apOverlapsPe: overlaps(ap, pe),
+      };
+    });
+    check(currentStep, 'ORBITAL MAP banner does not overlap top nav bar', !layoutCheck.bannerOverlapsNav && !layoutCheck.bannerOverlapsTools);
+    check(currentStep, 'AP and PE badges do not overlap each other', !layoutCheck.apOverlapsPe);
     await capture(page, currentStep, 'orbit-map-view', true);
     await page.keyboard.press('KeyM');
     await page.waitForFunction(() => !window.__karman?.workspace?.isMapActive?.(), { timeout: 10_000 });

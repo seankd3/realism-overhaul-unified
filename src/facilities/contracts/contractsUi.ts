@@ -63,7 +63,7 @@ export class ContractsUi {
         this.options.onNavigate(route);
         return;
       }
-      if (!(target instanceof HTMLButtonElement)) return;
+      if (!(target instanceof HTMLButtonElement) || target.disabled) return;
       if (target.dataset.contractId) {
         this.select(target.dataset.contractId);
       } else if (target.dataset.action === 'accept') {
@@ -151,6 +151,7 @@ export class ContractsUi {
         ? 'Contract Completed'
         : 'Accept Contract';
     const canAccept = selStatus === 'available';
+    const canLaunch = (selStatus === 'available' || selStatus === 'active') && fit.fits;
 
     this.element.innerHTML = `
       <header class="km-con-panel km-con-header">
@@ -210,7 +211,7 @@ export class ContractsUi {
 
           <div class="km-con-actions">
             <button type="button" class="km-con-btn" data-action="accept" ${canAccept ? '' : 'disabled'}>${acceptLabel}</button>
-            <button type="button" class="km-con-btn is-launch" data-action="launch-orbital">Launch Orbital Mission →</button>
+            <button type="button" class="km-con-btn is-launch" data-action="launch-orbital" ${canLaunch ? '' : 'disabled'}>Launch Orbital Mission →</button>
           </div>
         </aside>
       </div>

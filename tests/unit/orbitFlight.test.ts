@@ -125,11 +125,12 @@ describe('Multi-stage separation, flight computer guidance & orbital insertion',
     expect(insertion.throttle).toBe(0);
     expect(insertion.phase).toBe('orbit');
 
-    expect(insertion.periapsisM!).toBeGreaterThan(180_000);
-    expect(insertion.apoapsisM!).toBeGreaterThan(180_000);
-    expect(insertion.eccentricity!).toBeLessThan(0.05);
-    expect(insertion.inclinationDeg!).toBeGreaterThan(25);
-    expect(insertion.inclinationDeg!).toBeLessThan(35);
+    expect(insertion.orbitalElements.periapsisAltM).toBeGreaterThan(180_000);
+    expect(insertion.orbitalElements.apoapsisAltM).toBeGreaterThan(180_000);
+    expect(insertion.orbitalElements.eccentricity).toBeLessThan(0.05);
+    const insertionIncDeg = insertion.orbitalElements.inclinationRad * (180 / Math.PI);
+    expect(insertionIncDeg).toBeGreaterThan(25);
+    expect(insertionIncDeg).toBeLessThan(35);
 
     // Verify 64-bit osculating orbital elements match ECI r, v and mu exactly.
     const direct = computeDirectOsculating(
@@ -138,18 +139,18 @@ describe('Multi-stage separation, flight computer guidance & orbital insertion',
       EARTH_BODY.muM3S2,
       EARTH_BODY.radiusM,
     );
-    expect(insertion.apoapsisM!).toBeCloseTo(direct.apoapsisM, 4);
-    expect(insertion.periapsisM!).toBeCloseTo(direct.periapsisM, 4);
-    expect(insertion.eccentricity!).toBeCloseTo(direct.eccentricity, 10);
-    expect(insertion.inclinationDeg!).toBeCloseTo(direct.inclinationDeg, 8);
+    expect(insertion.apogeeAltM).toBeCloseTo(direct.apoapsisM, 4);
+    expect(insertion.perigeeAltM).toBeCloseTo(direct.periapsisM, 4);
+    expect(insertion.orbitalElements.eccentricity).toBeCloseTo(direct.eccentricity, 10);
+    expect(insertionIncDeg).toBeCloseTo(direct.inclinationDeg, 8);
 
     // Coast 30 s in orbit: engine stays off and orbit remains intact.
     for (let i = 0; i < 3000; i++) sim.step(dt);
     const coasted = sim.getSnapshot();
     expect(coasted.thrustN).toBe(0);
     expect(coasted.phase).toBe('orbit');
-    expect(coasted.periapsisM!).toBeGreaterThan(180_000);
-    expect(coasted.eccentricity!).toBeLessThan(0.05);
+    expect(coasted.perigeeAltM).toBeGreaterThan(180_000);
+    expect(coasted.orbitalElements.eccentricity).toBeLessThan(0.05);
   });
 
   it('enforces avionics tier gating across flight computer modes', () => {
@@ -203,6 +204,24 @@ describe('Multi-stage separation, flight computer guidance & orbital insertion',
 
     sim.applyCommand({ reset: true });
     expect(sim.getSnapshot()).toEqual(initial);
+  });
+
+  it('separates Stage 1 on the first Space tap after an X engine cutoff (B2)', () => {
+    const sim = new SimWorld({ craftId: 'orbiter-1', blueprint: ORBITER_1, siteId: 'cape' });
+    sim.applyCommand({ stage: true });
+    sim.step(1.5);
+    expect(sim.getSnapshot().clampsAttached).toBe(false);
+    expect(sim.getSnapshot().currentStage).toBe(1);
+
+    // Engine cutoff (X key): throttle 0, ignite false
+    sim.applyCommand({ throttle: 0, ignite: false, releaseClamps: false });
+    sim.step(0.2);
+    expect(sim.getSnapshot().thrustN).toBe(0);
+    expect(sim.getSnapshot().currentStage).toBe(1);
+
+    // Single Space tap separates Stage 1 cleanly without needing a double-tap
+    sim.applyCommand({ stage: true });
+    expect(sim.getSnapshot().currentStage).toBe(2);
   });
 
   it('executes pitch-program gravity turn under Tier 2 avionics and builds downrange speed', () => {

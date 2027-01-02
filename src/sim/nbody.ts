@@ -1,5 +1,6 @@
 import type { IOrbitalPropagator, OrbitalElements } from '../contracts/sim.ts';
 import type { IWorldQuery } from '../contracts/world.ts';
+import { computeOrbitalElements } from '../data/orbital.ts';
 import { EARTH_BODY } from '../data/worlds.ts';
 
 // 4th-order Yoshida symplectic coefficients
@@ -168,94 +169,12 @@ export class OrbitalPropagator implements IOrbitalPropagator {
   }
 
   computeOrbitalElements(state: Float64Array): OrbitalElements {
-    const mu = EARTH_BODY.muM3S2;
-    const re = EARTH_BODY.radiusM;
-
-    const rx = state[0]!;
-    const ry = state[1]!;
-    const rz = state[2]!;
-    const vx = state[3]!;
-    const vy = state[4]!;
-    const vz = state[5]!;
-
-    const r = Math.hypot(rx, ry, rz);
-    const v2 = vx * vx + vy * vy + vz * vz;
-
-    // Specific angular momentum h = r x v
-    const hx = ry * vz - rz * vy;
-    const hy = rz * vx - rx * vz;
-    const hz = rx * vy - ry * vx;
-    const h = Math.hypot(hx, hy, hz);
-
-    // Node vector n = k x h = (-hy, hx, 0)
-    const nx = -hy;
-    const ny = hx;
-    const n = Math.hypot(nx, ny);
-
-    // Eccentricity vector e = ((v^2 - mu/r)*r - (r.v)*v) / mu
-    const rDotV = rx * vx + ry * vy + rz * vz;
-    const coeffR = v2 - mu / r;
-    const ex = (coeffR * rx - rDotV * vx) / mu;
-    const ey = (coeffR * ry - rDotV * vy) / mu;
-    const ez = (coeffR * rz - rDotV * vz) / mu;
-    const eccentricity = Math.hypot(ex, ey, ez);
-
-    const specificEnergyJPerKg = 0.5 * v2 - mu / r;
-    const semiMajorAxisM =
-      Math.abs(specificEnergyJPerKg) > 1e-12 ? -mu / (2 * specificEnergyJPerKg) : Number.POSITIVE_INFINITY;
-
-    const inclinationRad = h > 1e-12 ? Math.acos(Math.max(-1, Math.min(1, hz / h))) : 0;
-
-    let raanRad = 0;
-    if (n > 1e-12) {
-      raanRad = Math.atan2(ny, nx);
-      if (raanRad < 0) {
-        raanRad += 2 * Math.PI;
-      }
-    }
-
-    let argPeriapsisRad = 0;
-    if (n > 1e-12 && eccentricity > 1e-10) {
-      const cosW = Math.max(-1, Math.min(1, (nx * ex + ny * ey) / (n * eccentricity)));
-      argPeriapsisRad = ez >= 0 ? Math.acos(cosW) : 2 * Math.PI - Math.acos(cosW);
-    }
-
-    let trueAnomalyRad = 0;
-    if (eccentricity > 1e-10 && r > 1e-12) {
-      const cosNu = Math.max(-1, Math.min(1, (ex * rx + ey * ry + ez * rz) / (eccentricity * r)));
-      trueAnomalyRad = rDotV >= 0 ? Math.acos(cosNu) : 2 * Math.PI - Math.acos(cosNu);
-    } else if (n > 1e-12 && r > 1e-12) {
-      const cosU = Math.max(-1, Math.min(1, (nx * rx + ny * ry) / (n * r)));
-      trueAnomalyRad = rz >= 0 ? Math.acos(cosU) : 2 * Math.PI - Math.acos(cosU);
-    }
-
-    let apoapsisAltM: number;
-    let periapsisAltM: number;
-    let periodSec: number;
-
-    if (semiMajorAxisM > 0 && Number.isFinite(semiMajorAxisM)) {
-      apoapsisAltM = semiMajorAxisM * (1 + eccentricity) - re;
-      periapsisAltM = semiMajorAxisM * (1 - eccentricity) - re;
-      periodSec = 2 * Math.PI * Math.sqrt((semiMajorAxisM * semiMajorAxisM * semiMajorAxisM) / mu);
-    } else {
-      const rp = (h * h) / (mu * (1 + eccentricity));
-      periapsisAltM = rp - re;
-      apoapsisAltM = Number.POSITIVE_INFINITY;
-      periodSec = Number.POSITIVE_INFINITY;
-    }
-
-    return {
-      semiMajorAxisM,
-      eccentricity,
-      inclinationRad,
-      raanRad,
-      argPeriapsisRad,
-      trueAnomalyRad,
-      apoapsisAltM,
-      periapsisAltM,
-      specificEnergyJPerKg,
-      periodSec,
-    };
+    return computeOrbitalElements(
+      [state[0]!, state[1]!, state[2]!],
+      [state[3]!, state[4]!, state[5]!],
+      EARTH_BODY.muM3S2,
+      EARTH_BODY.radiusM,
+    );
   }
 }
 

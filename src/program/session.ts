@@ -26,10 +26,10 @@ import {
   isValidProgramState, isValidSpaceportState, LAB_COST, MILESTONES, masteryDelta,
   migrateContractState, migrateHeritageState, migrateSavedComponents, normalizeSavedComponent,
   parseTechTarget, qualificationFor, SCHEMA_VERSION, slugify, STARTER_ENGINES,
-  hitAtmoMach,
+  hitAtmoMach, unlockedTechIdsFor,
   type FlightDebriefInput, type TechUnlockResult, type TestStandOutcome, type TestStandRunResult,
 } from './sessionState.ts';
-import { getPayloadContract } from './payloads.ts';
+import { getAvailableContracts } from './payloads.ts';
 import type { WorkbenchDesign } from '../contracts/workbench.ts';
 
 export {
@@ -84,7 +84,10 @@ export class GameSession {
   getCompletedContractIds(): readonly string[] { return [...this.completedContractIds]; }
 
   acceptContract(contractId: string): boolean {
-    if (!getPayloadContract(contractId) || this.completedContractIds.includes(contractId)) return false;
+    if (this.completedContractIds.includes(contractId)) return false;
+    const unlockedTechIds = unlockedTechIdsFor(this.programState);
+    const available = getAvailableContracts(this.programState.sciencePoints, unlockedTechIds);
+    if (!available.some((c) => c.id === contractId)) return false;
     this.activeContractId = contractId;
     return true;
   }
@@ -92,9 +95,7 @@ export class GameSession {
   clearActiveContract(): void { this.activeContractId = null; }
 
   getSnapshot(): GameSessionSnapshot {
-    const unlockedTechIds = DISCIPLINES.flatMap((d) =>
-      Array.from({ length: Math.min(Math.max(0, this.programState.masteryLevels[d] - 1), TECH_TREE[d].length) }, (_, i) => `${d}:${i}`),
-    );
+    const unlockedTechIds = unlockedTechIdsFor(this.programState);
     const points = Object.fromEntries(DISCIPLINES.map((d) => [d, masteryPoints(this.programState, d)])) as Record<TechDisciplineId, number>;
     return {
       agencyName: this.programState.agencyName, calendarDate: formatDate(this.programState.epochSec),

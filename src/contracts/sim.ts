@@ -190,11 +190,6 @@ export interface SimSnapshot {
   readonly guidanceMode?: GuidanceMode;
   readonly currentStage?: number;
   readonly totalStages?: number;
-  /** Osculating altitudes above the mean radius, from ECI r, v and mu. */
-  readonly apoapsisM?: number;
-  readonly periapsisM?: number;
-  readonly eccentricity?: number;
-  readonly inclinationDeg?: number;
 }
 
 export type FlightTelemetrySample = Pick<

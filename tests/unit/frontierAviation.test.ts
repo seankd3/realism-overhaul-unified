@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { LAUNCH_SITES } from '../../src/data/worlds.ts';
+import { WORLD_PACKS, packBody } from '../../src/data/karmanSystem.ts';
 import {
   AURELIA_SPHERE_RADIUS_KM,
   FRONTIER_AIRFIELD_IDS,
@@ -74,7 +76,7 @@ function steadyMidLegState(fromId: FrontierAirfieldId, toId: FrontierAirfieldId)
 function baseFlightReport(overrides: Partial<FrontierFlightReport> = {}): FrontierFlightReport {
   return {
     aircraftBlueprintId: 'caribou-stol-mk1',
-    originId: 'mojave-lake',
+    originId: 'desert',
     destinationId: 'red-mesa-radar',
     manualTakeoff: true,
     reachedCruise: true,
@@ -92,8 +94,8 @@ function baseFlightReport(overrides: Partial<FrontierFlightReport> = {}): Fronti
 describe('Frontier Aviation Regional Network (Aurelia)', () => {
   it('defines all 7 handcrafted airfields and remote outposts within 40-300 km of their hubs', () => {
     expect(FRONTIER_AIRFIELD_IDS).toEqual([
-      'cape-main',
-      'mojave-lake',
+      'cape',
+      'desert',
       'red-mesa-radar',
       'saltwater-dock',
       'canyon-ore',
@@ -103,10 +105,13 @@ describe('Frontier Aviation Regional Network (Aurelia)', () => {
     expect(FRONTIER_AIRFIELD_LIST).toHaveLength(7);
     expect(AURELIA_SPHERE_RADIUS_KM).toBe(6371);
 
-    expect(FRONTIER_AIRFIELDS['cape-main'].runwayLengthM).toBe(2800);
-    expect(FRONTIER_AIRFIELDS['cape-main'].elevationM).toBe(0);
-    expect(FRONTIER_AIRFIELDS['mojave-lake'].runwayLengthM).toBe(4500);
-    expect(FRONTIER_AIRFIELDS['mojave-lake'].elevationM).toBe(700);
+    expect(FRONTIER_AIRFIELDS.cape.runwayLengthM).toBe(2800);
+    expect(FRONTIER_AIRFIELDS.cape.elevationM).toBe(LAUNCH_SITES.cape.elevationM);
+    expect(FRONTIER_AIRFIELDS.desert.runwayLengthM).toBe(4500);
+    expect(FRONTIER_AIRFIELDS.desert.elevationM).toBe(LAUNCH_SITES.desert.elevationM);
+    const aureliaSites = packBody(WORLD_PACKS['karman-uncharted'], 'aurelia').sites!.map(s => s.id);
+    expect(aureliaSites).toContain('cape');
+    expect(aureliaSites).toContain('desert');
     expect(FRONTIER_AIRFIELDS['red-mesa-radar'].runwayLengthM).toBe(680);
     expect(FRONTIER_AIRFIELDS['red-mesa-radar'].elevationM).toBe(1850);
     expect(FRONTIER_AIRFIELDS['saltwater-dock'].runwayLengthM).toBe(1100);
@@ -119,11 +124,11 @@ describe('Frontier Aviation Regional Network (Aurelia)', () => {
     expect(FRONTIER_AIRFIELDS['atoll-pad'].elevationM).toBe(0);
 
     const expectedHubDistances: readonly [FrontierAirfieldId, FrontierAirfieldId, number][] = [
-      ['mojave-lake', 'red-mesa-radar', 95],
-      ['cape-main', 'saltwater-dock', 115],
-      ['mojave-lake', 'canyon-ore', 165],
-      ['cape-main', 'north-ridge', 210],
-      ['cape-main', 'atoll-pad', 285],
+      ['desert', 'red-mesa-radar', 95],
+      ['cape', 'saltwater-dock', 115],
+      ['desert', 'canyon-ore', 165],
+      ['cape', 'north-ridge', 210],
+      ['cape', 'atoll-pad', 285],
     ];
     for (const [hubId, outpostId, targetKm] of expectedHubDistances) {
       const leg = computeRouteLeg(hubId, outpostId);
@@ -145,15 +150,15 @@ describe('Great-circle distance & initial bearing on Aurelia', () => {
     expect(initialBearingDeg(1, 0, 0, 0)).toBeCloseTo(180, 6);
     expect(initialBearingDeg(0, 1, 0, 0)).toBeCloseTo(270, 6);
 
-    const forward = computeRouteLeg('mojave-lake', 'red-mesa-radar');
-    const back = computeRouteLeg('red-mesa-radar', 'mojave-lake');
+    const forward = computeRouteLeg('desert', 'red-mesa-radar');
+    const back = computeRouteLeg('red-mesa-radar', 'desert');
     expect(forward.distanceKm).toBeCloseTo(back.distanceKm, 6);
     expect(forward.initialBearingDeg).toBeCloseTo(52, 0);
     expect(forward.reverseBearingDeg).toBeCloseTo(back.initialBearingDeg, 6);
     const reverseDelta = Math.abs((((forward.reverseBearingDeg - forward.initialBearingDeg) + 360) % 360) - 180);
     expect(reverseDelta).toBeLessThan(1.5);
 
-    const same = computeRouteLeg('cape-main', 'cape-main');
+    const same = computeRouteLeg('cape', 'cape');
     expect(same.distanceKm).toBe(0);
     expect(same.initialBearingDeg).toBe(0);
     expect(() => getFrontierAirfield('unknown-strip' as FrontierAirfieldId)).toThrow(RangeError);
@@ -185,7 +190,7 @@ describe('Runway, STOL & density-altitude feasibility', () => {
     expect(stolCanyon.feasible).toBe(true);
     expect(stolCanyon.crosswindMS).toBeGreaterThan(9);
 
-    const jetCape = evaluateAirfieldFit(REGIONAL_JET_CARGO, 'cape-main');
+    const jetCape = evaluateAirfieldFit(REGIONAL_JET_CARGO, 'cape');
     const jetAtoll = evaluateAirfieldFit(REGIONAL_JET_CARGO, 'atoll-pad');
     const jetCanyon = evaluateAirfieldFit(REGIONAL_JET_CARGO, 'canyon-ore');
     expect(jetCape.feasible).toBe(true);
@@ -196,7 +201,21 @@ describe('Runway, STOL & density-altitude feasibility', () => {
     expect(jetCanyon.crosswindFeasible).toBe(false);
     expect(jetCanyon.reasons).toHaveLength(3);
 
-    const galeCheck = evaluateAirfieldFit(STOL_BUSH_PLANE, 'cape-main', {
+    // Pure tailwind reports negative headwindMS and increases required takeoff/landing rolls (B5)
+    const headwindCheck = evaluateAirfieldFit(STOL_BUSH_PLANE, 'cape', {
+      windSpeedMS: 15,
+      windFromDeg: 90,
+    });
+    const tailwindCheck = evaluateAirfieldFit(STOL_BUSH_PLANE, 'cape', {
+      windSpeedMS: 15,
+      windFromDeg: 270,
+    });
+    expect(headwindCheck.headwindMS).toBeCloseTo(15, 4);
+    expect(tailwindCheck.headwindMS).toBeCloseTo(-15, 4);
+    expect(tailwindCheck.requiredTakeoffRollM).toBeGreaterThan(headwindCheck.requiredTakeoffRollM * 2);
+    expect(tailwindCheck.requiredLandingRollM).toBeGreaterThan(headwindCheck.requiredLandingRollM * 2);
+
+    const galeCheck = evaluateAirfieldFit(STOL_BUSH_PLANE, 'cape', {
       windSpeedMS: 18,
       windFromDeg: 180,
     });
@@ -205,16 +224,16 @@ describe('Runway, STOL & density-altitude feasibility', () => {
     expect(galeCheck.headwindMS).toBeCloseTo(0, 4);
 
     expect(() =>
-      evaluateAirfieldFit({ takeoffRollSeaLevelM: 0, landingRollSeaLevelM: 300, maxCrosswindMS: 10 }, 'cape-main'),
+      evaluateAirfieldFit({ takeoffRollSeaLevelM: 0, landingRollSeaLevelM: 300, maxCrosswindMS: 10 }, 'cape'),
     ).toThrow(RangeError);
   });
 });
 
 describe('8x Autopilot Cruise Warp eligibility', () => {
-  const leg = computeRouteLeg('mojave-lake', 'red-mesa-radar');
+  const leg = computeRouteLeg('desert', 'red-mesa-radar');
 
   it('allows smooth 8x cruise warp when unlocked, airborne >= 600 m AGL, steady, and outside 8 km bubbles', () => {
-    const res = evaluateCruiseWarp(steadyMidLegState('mojave-lake', 'red-mesa-radar'), 1, leg);
+    const res = evaluateCruiseWarp(steadyMidLegState('desert', 'red-mesa-radar'), 1, leg);
     expect(res.eligible).toBe(true);
     expect(res.maxWarpFactor).toBe(CRUISE_WARP_FACTOR);
     expect(res.blockers).toEqual([]);
@@ -222,7 +241,7 @@ describe('8x Autopilot Cruise Warp eligibility', () => {
     expect(res.distanceToDestinationKm).toBeGreaterThan(CRUISE_WARP_TERMINAL_BUBBLE_KM);
 
     const exactAgl = evaluateCruiseWarp(
-      { ...steadyMidLegState('mojave-lake', 'red-mesa-radar'), altitudeAglM: CRUISE_WARP_MIN_AGL_M },
+      { ...steadyMidLegState('desert', 'red-mesa-radar'), altitudeAglM: CRUISE_WARP_MIN_AGL_M },
       2,
       leg,
     );
@@ -231,7 +250,7 @@ describe('8x Autopilot Cruise Warp eligibility', () => {
   });
 
   it('blocks warp when avionics locked, low AGL, unsteady attitude, or inside 8 km terminal bubbles', () => {
-    const base = steadyMidLegState('mojave-lake', 'red-mesa-radar');
+    const base = steadyMidLegState('desert', 'red-mesa-radar');
 
     const locked = evaluateCruiseWarp(base, 0, leg);
     expect(locked.eligible).toBe(false);
@@ -250,12 +269,12 @@ describe('8x Autopilot Cruise Warp eligibility', () => {
       expect.arrayContaining(['unsteady-pitch', 'unsteady-bank', 'unsteady-climb']),
     );
 
-    const nearOrigin = interpolateCoord('mojave-lake', 'red-mesa-radar', 5 / leg.distanceKm);
+    const nearOrigin = interpolateCoord('desert', 'red-mesa-radar', 5 / leg.distanceKm);
     const departureBubble = evaluateCruiseWarp({ ...base, ...nearOrigin }, 1, leg);
     expect(departureBubble.eligible).toBe(false);
     expect(departureBubble.blockers).toContain('inside-departure-bubble');
 
-    const nearDest = interpolateCoord('mojave-lake', 'red-mesa-radar', 1 - 6 / leg.distanceKm);
+    const nearDest = interpolateCoord('desert', 'red-mesa-radar', 1 - 6 / leg.distanceKm);
     const approachBubble = evaluateCruiseWarp({ ...base, ...nearDest }, 1, leg);
     expect(approachBubble.eligible).toBe(false);
     expect(approachBubble.blockers).toContain('inside-approach-bubble');
@@ -295,7 +314,7 @@ describe('"Prove It Once" route qualification & outpost milestones', () => {
     const first = proveFrontierRoute(s0, baseFlightReport({ payloadKg: 1200, epochSec: 1000 }));
     expect(first.qualified).toBe(true);
     expect(first.newlyCertified).toBe(true);
-    expect(first.route?.id).toBe('caribou-stol-mk1:mojave-lake->red-mesa-radar');
+    expect(first.route?.id).toBe('caribou-stol-mk1:desert->red-mesa-radar');
     expect(first.route?.maxPayloadKg).toBe(1200);
     expect(first.newlyUnlockedMilestones).toEqual([]);
     expect(s0.provenRoutes).toHaveLength(0);
@@ -331,7 +350,7 @@ describe('"Prove It Once" route qualification & outpost milestones', () => {
       repeat.state,
       baseFlightReport({
         aircraftBlueprintId: 'heron-cargo-jet',
-        originId: 'cape-main',
+        originId: 'cape',
         destinationId: 'atoll-pad',
         payloadKg: 4000,
         fuelBurnKg: 720,

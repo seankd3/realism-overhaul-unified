@@ -15,7 +15,7 @@ import {
 import {
   computeEnuBasisInEci, composeQuat, cross3, DEG_TO_RAD, dot3, ecefToEci, eciToEnuVector,
   enuRotation, enuToEciVector, geodeticToEcef, localAttitude, normalize3, quatFromBasis,
-  RAD_TO_DEG, rotateVecByQuat, rotateVecByQuatInverse, type Quat,
+  rotateVecByQuat, rotateVecByQuatInverse, type Quat,
 } from './coords.ts';
 import { combinedAuthority, DEFAULT_GUIDANCE_TARGET, FlightComputer, type GuidanceOutput } from './guidance.ts';
 import { OrbitalPropagator } from './nbody.ts';
@@ -100,7 +100,7 @@ export class SimWorld {
 
   applyCommand(partial: Partial<SimCommand>): void {
     if (partial.reset) return this.reset();
-    if (partial.stage && !this.clampsAttached && this.command.ignite) {
+    if (partial.stage && !this.clampsAttached) {
       this.stack.separate();
     }
     const requestedMode = partial.guidanceMode;
@@ -347,9 +347,6 @@ export class SimWorld {
       maxAltitudeM: this.maxAltitudeM, orbitalElements,
       guidanceMode: this.command.guidanceMode ?? 'manual',
       currentStage: this.stack.stage, totalStages: this.stack.total,
-      apoapsisM: orbitalElements.apoapsisAltM, periapsisM: orbitalElements.periapsisAltM,
-      eccentricity: orbitalElements.eccentricity,
-      inclinationDeg: orbitalElements.inclinationRad * RAD_TO_DEG,
     };
   }
 }

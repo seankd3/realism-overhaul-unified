@@ -38,11 +38,16 @@ export function pilotCommand(previous: SimCommand, craft: CraftId, input: PilotI
     }
   }
   const { pitch, yaw, roll, brakes } = input;
+  const manualStick = pitch !== 0 || yaw !== 0 || roll !== 0;
+  const guidanceMode = input.guidanceMode
+    ?? (manualStick && command.guidanceMode && command.guidanceMode !== 'manual'
+      ? 'manual'
+      : command.guidanceMode);
   return {
     ...command, pitch, yaw, roll, brakes,
     throttle: Math.min(1, Math.max(0, command.throttle + input.throttleRate * dt)),
     trim: Math.min(1, Math.max(-1, command.trim + input.trimRate * dt)),
-    ...(input.guidanceMode ? { guidanceMode: input.guidanceMode } : {}),
+    ...(guidanceMode ? { guidanceMode } : {}),
     ...(input.guidanceTarget ? { guidanceTarget: input.guidanceTarget } : {}),
   };
 }

@@ -48,6 +48,7 @@ export interface FlightDebriefInput {
   readonly regimeExposureSec?: Partial<Record<ScienceRegimeId, number>>;
   readonly regimeSampleCount?: number;
   readonly achievedOrbit?: AchievedOrbit;
+  readonly carriesPayload?: boolean;
 }
 export interface TechUnlockResult { readonly ok: boolean; readonly reason?: string; }
 
@@ -146,6 +147,12 @@ export function classifyAnomaly(cause: string | undefined, fallback: Anomaly, je
     return jetThermal ? 'turbine' : 'burn-through';
   }
   return t.includes('guid') || t.includes('control') || t.includes('avion') ? 'guidance' : fallback;
+}
+
+export function unlockedTechIdsFor(state: ProgramState): string[] {
+  return DISCIPLINES.flatMap((d) =>
+    Array.from({ length: Math.min(Math.max(0, state.masteryLevels[d] - 1), TECH_TREE[d].length) }, (_, i) => `${d}:${i}`),
+  );
 }
 
 export function masteryDelta(before: ProgramState, after: ProgramState): Readonly<Partial<Record<TechDisciplineId, number>>> {
@@ -275,29 +282,30 @@ export function evaluateContractForDebrief(
   if (!contract) {
     return { delivery: null, activeContractId: null, completedContractIds: completed, milestone: null };
   }
-  const isSounding = contract.targetOrbit.minPeriapsisKm < 0;
-  let orbit: AchievedOrbit | null = null;
-  if (input.achievedOrbit) {
-    const reached = input.achievedOrbit.periapsisAltM > EARTH_BODY.atmosphereHeightM
-      || (isSounding && input.achievedOrbit.apoapsisAltM >= contract.targetOrbit.minApoapsisKm * 1000);
-    if (reached) orbit = input.achievedOrbit;
-  }
-  if (!orbit) {
-    const samples = input.telemetrySamples ?? [];
-    const orbSample = samples.find(s => s.phase === 'orbit' && s.perigeeAltM > EARTH_BODY.atmosphereHeightM);
-    if (orbSample) {
-      orbit = {
-        periapsisAltM: orbSample.perigeeAltM,
-        apoapsisAltM: Math.max(orbSample.perigeeAltM, orbSample.maxAltitudeM),
-        inclinationRad: 28.5 * Math.PI / 180,
-      };
-    } else if (isSounding && input.peakAltitudeM >= contract.targetOrbit.minApoapsisKm * 1000) {
-      orbit = { periapsisAltM: -EARTH_BODY.radiusM * 0.5, apoapsisAltM: input.peakAltitudeM, inclinationRad: 0 };
-    }
-  }
-  if (!orbit) {
+  if (input.carriesPayload === false) {
     return { delivery: null, activeContractId, completedContractIds: completed, milestone: null };
   }
+  const launched = input.durationSec > 0 || input.peakAltitudeM > 0 || Boolean(input.achievedOrbit) || input.outcome === 'lost';
+  if (!launched) {
+    return { delivery: null, activeContractId, completedContractIds: completed, milestone: null };
+  }
+  if (input.outcome === 'lost') {
+    const delivery: PayloadDeliverySummary = {
+      contractId: contract.id,
+      contractName: contract.name,
+      status: 'failed',
+      payoutFunds: -contract.penaltyOnLossFunds,
+      prestigeDelta: -Math.max(1, Math.round(contract.prestigeReward * 0.35)),
+      reason: input.anomalyCause?.trim()
+        ? `${contract.name} lost in flight: ${input.anomalyCause.trim()}.`
+        : `${contract.name} lost before delivery.`,
+    };
+    return { delivery, activeContractId: null, completedContractIds: completed, milestone: null };
+  }
+  const isSounding = contract.targetOrbit.minPeriapsisKm < 0;
+  const orbit: AchievedOrbit = input.achievedOrbit ?? (isSounding
+    ? { periapsisAltM: -EARTH_BODY.radiusM * 0.5, apoapsisAltM: input.peakAltitudeM, inclinationRad: 0 }
+    : { periapsisAltM: -EARTH_BODY.radiusM, apoapsisAltM: input.peakAltitudeM, inclinationRad: 0 });
   const res = evaluatePayloadDelivery(contract, orbit, input.peakGLoad, input.peakDynamicPressurePa);
   const delivery: PayloadDeliverySummary = {
     contractId: contract.id,

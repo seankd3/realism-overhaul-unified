@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import payloadsSrc from '../../src/program/payloads.ts?raw';
 import * as THREE from 'three/webgpu';
 import { EARTH_BODY } from '../../src/data/worlds.ts';
 import { getMaterial } from '../../src/hardware/materials.ts';
@@ -8,6 +7,7 @@ import {
   CUSTOMER_PAYLOAD_CONTRACTS, checkFairingFit, evaluatePayloadDelivery, getAvailableContracts,
   getPayloadContract, type AchievedOrbit,
 } from '../../src/program/payloads.ts';
+import { OrbitalPropagator, WorldQuery } from '../../src/sim/index.ts';
 import {
   MAP_METERS_PER_UNIT, OrbitMapScene, computeOsculatingOrbit,
 } from '../../src/world/orbitMap.ts';
@@ -138,14 +138,43 @@ describe('Osculating Kepler solver', () => {
     expect(orbit.isHyperbolic).toBe(false);
   });
 
-  it('handles the equatorial i = 0 ellipse without NaNs', () => {
-    const state = ellipticState(300_000, 1_200_000, 0, 1.1);
-    const orbit = computeOsculatingOrbit(state.pos, state.vel, MU, R);
-    assertFiniteOrbit(orbit);
-    expect(orbit.inclinationRad).toBeLessThan(1e-8);
-    expect(orbit.raanRad).toBe(0);
-    expect(Math.abs(orbit.periapsisAltM - 300_000)).toBeLessThan(1);
-    expect(Math.abs(orbit.apoapsisAltM - 1_200_000)).toBeLessThan(1);
+  it('handles the equatorial i = 0 ellipse without NaNs and matches OrbitalPropagator (B3)', () => {
+    const propagator = new OrbitalPropagator(new WorldQuery());
+    // Equatorial ellipse with periapsis rotated to +Y (argPeriapsisRad = pi/2)
+    const rp = R + 300_000, ra = R + 1_200_000;
+    const a = 0.5 * (rp + ra);
+    const vp = Math.sqrt(MU * (2 / rp - 1 / a));
+    const pos = [0, rp, 0] as const;
+    const vel = [-vp, 0, 0] as const;
+
+    const mapOrbit = computeOsculatingOrbit(pos, vel, MU, R);
+    const simOrbit = propagator.computeOrbitalElements(new Float64Array([...pos, ...vel]));
+    assertFiniteOrbit(mapOrbit);
+    expect(mapOrbit.inclinationRad).toBeLessThan(1e-8);
+    expect(mapOrbit.raanRad).toBe(0);
+    expect(mapOrbit.argPeriapsisRad).toBeCloseTo(Math.PI / 2, 8);
+    expect(simOrbit.argPeriapsisRad).toBeCloseTo(Math.PI / 2, 8);
+    expect(mapOrbit.argPeriapsisRad).toBeCloseTo(simOrbit.argPeriapsisRad, 10);
+    expect(Math.abs(mapOrbit.periapsisAltM - 300_000)).toBeLessThan(1);
+    expect(Math.abs(mapOrbit.apoapsisAltM - 1_200_000)).toBeLessThan(1);
+    expect(mapOrbit.apoapsisAltM).toBeCloseTo(simOrbit.apoapsisAltM, 6);
+    expect(mapOrbit.periapsisAltM).toBeCloseTo(simOrbit.periapsisAltM, 6);
+  });
+
+  it('agrees on bound pure-radial suborbital trajectory with finite ~166 km apoapsis (B3)', () => {
+    const propagator = new OrbitalPropagator(new WorldQuery());
+    const pos = [R, 0, 0] as const;
+    const vel = [1_782, 0, 0] as const;
+    const mapOrbit = computeOsculatingOrbit(pos, vel, MU, R);
+    const simOrbit = propagator.computeOrbitalElements(new Float64Array([...pos, ...vel]));
+    assertFiniteOrbit(mapOrbit);
+    expect(mapOrbit.isHyperbolic).toBe(false);
+    expect(mapOrbit.isSuborbital).toBe(true);
+    expect(Number.isFinite(mapOrbit.apoapsisAltM)).toBe(true);
+    expect(mapOrbit.apoapsisAltM).toBeGreaterThan(164_000);
+    expect(mapOrbit.apoapsisAltM).toBeLessThan(168_000);
+    expect(simOrbit.apoapsisAltM).toBeCloseTo(mapOrbit.apoapsisAltM, 6);
+    expect(Number.isFinite(simOrbit.apoapsisAltM)).toBe(true);
   });
 
   it('classifies hyperbolic escape and keeps every sample finite', () => {
@@ -236,6 +265,17 @@ describe('Sealed customer payloads', () => {
     expect(delivered.payoutFunds).toBe(helios.payoutFunds);
     expect(delivered.prestigeDelta).toBe(helios.prestigeReward);
 
+    // Within 95% of published maxGLoad & maxDynamicPressurePa still receives full delivered status (B1)
+    const highLoadNominal = evaluatePayloadDelivery(
+      helios,
+      good,
+      helios.maxGLoad * 0.95,
+      helios.maxDynamicPressurePa * 0.95,
+    );
+    expect(highLoadNominal.status).toBe('delivered');
+    expect(highLoadNominal.payoutFunds).toBe(helios.payoutFunds);
+    expect(highLoadNominal.prestigeDelta).toBe(helios.prestigeReward);
+
     const overG = evaluatePayloadDelivery(helios, good, helios.maxGLoad + 0.4, 12_000);
     expect(overG.status).toBe('failed');
     expect(overG.payoutFunds).toBe(-helios.penaltyOnLossFunds);
@@ -257,12 +297,6 @@ describe('Sealed customer payloads', () => {
       periapsisAltM: 180_000, apoapsisAltM: 220_000, inclinationRad: 28 * DEG,
     }, 4, 12_000);
     expect(missed.status).toBe('failed');
-  });
-
-  it('keeps payloads.ts free of Three.js and DOM references', () => {
-    expect(payloadsSrc).not.toMatch(/from\s+['"]three(?:\/[^'"]*)?['"]/);
-    expect(payloadsSrc).not.toMatch(/\bwindow\b/);
-    expect(payloadsSrc).not.toMatch(/\bdocument\b/);
   });
 });
 

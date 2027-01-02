@@ -29,7 +29,7 @@ export interface CompiledAeroModel {
 /** Sample the outer radius of the assembled axisymmetric body. Overlapping
  * adapters have one exposed skin. Areas below are drag / dynamic pressure. */
 function axialModel(craft: VesselBlueprint) {
-  const profiles = craft.parts.filter(p => !p.aeroSurface && p.kind !== 'gear').map(p =>
+  const profiles = craft.parts.filter(p => !p.aeroSurface && p.kind !== 'gear' && p.kind !== 'payload').map(p =>
     bodyProfile(p, craft.parts, craft.initialOrientation === 'vertical-pad')
       .map(([radius, z]) => ({ radius, z: z + p.offsetBodyM[2] })));
   const aft = Math.min(...profiles.map(p => p[0]!.z));
@@ -70,10 +70,10 @@ function axialModel(craft: VesselBlueprint) {
 export function compileAeroModel(craft: VesselBlueprint): CompiledAeroModel {
   const panels: AeroPanel[] = [];
   const rocket = craft.initialOrientation === 'vertical-pad';
-  const body = craft.parts.filter(p => !p.aeroSurface && p.kind !== 'gear');
+  const body = craft.parts.filter(p => !p.aeroSurface && p.kind !== 'gear' && p.kind !== 'payload');
   for (const part of craft.parts) {
     const s = part.aeroSurface;
-    if (part.kind === 'gear') continue;
+    if (part.kind === 'gear' || part.kind === 'payload') continue;
     if (!s) {
       const area = part.radiusM * part.lengthM;
       for (const normal of [[0, 1, 0], [1, 0, 0]] as const) {

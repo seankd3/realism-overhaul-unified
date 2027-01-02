@@ -1,5 +1,8 @@
 import type { EngineDesign, RocketCycle, RocketDesign } from '../contracts/engine.ts';
 import { PROPELLANTS } from '../data/propellants.ts';
+import { BASE_CAPABILITIES } from '../data/tech.ts';
+import { designKey } from './engineArchitect.ts';
+import { rocketPoint } from './rocket.ts';
 
 export const HARDWARE_FAULT_IDS = [
   'combustion-instability', 'pogo-oscillation', 'turbopump-cavitation',
@@ -30,19 +33,25 @@ export interface EngineFaultState extends HardwareFaultSpec {
   readonly resolvedAtBurnSec: number | null;
 }
 
+/** Raw measured facts only. Dispersion bands, fix mass and margin bonus are derived on read. */
 export interface EngineMaturity {
   readonly designKey: string;
   readonly design: EngineDesign;
   readonly totalBurnSec: number;
   readonly staticFireSec: number;
   readonly flightBurnSec: number;
-  readonly burnCount: number;
+  readonly burnRuns: number;
+  readonly faults: readonly EngineFaultState[];
+}
+
+export interface EngineMaturityMetrics {
   readonly thrustDispersionPct: number;
   readonly ispDispersionPct: number;
   readonly thermalDispersionPct: number;
   readonly addedDryMassKg: number;
   readonly marginBonus: number;
-  readonly faults: readonly EngineFaultState[];
+  readonly maturityLabel: EngineMaturityLabel;
+  readonly openFaultCount: number;
 }
 
 export interface BurnTelemetryContext {
@@ -99,7 +108,7 @@ export const HARDWARE_FAULT_CATALOG: Readonly<Record<HardwareFaultId, HardwareFa
   'pogo-oscillation': {
     id: 'pogo-oscillation', name: 'Longitudinal Pogo Oscillation',
     fixName: 'Helium Pogo Accumulator', fixMassKg: 6, marginDelta: 0.05,
-    regimeLabel: 'High-thrust ascent burn (throttle >80%, >18s, flight or >=2.2g)',
+    regimeLabel: 'High-thrust ascent burn (throttle >80%, >18s, >=2.2g)',
     symptom: 'Low-frequency 5-25 Hz fore-and-aft thrust surging synchronized with airframe structural bounce.',
     rootCause: 'Axial acceleration couples feedline liquid inertia with pump suction swings and longitudinal vehicle resonance.',
     fixPrinciple: 'A helium-charged pogo accumulator near the pump inlet damps pressure pulses and breaks feed-structure coupling.',
@@ -156,34 +165,11 @@ function computeDispersionBands(totalBurnSec: number) {
   };
 }
 
-function canonicalDesignKey(design: EngineDesign): string {
-  if (design.kind === 'jet') {
-    return JSON.stringify([
-      design.kind, design.cycle, design.airFlowKgS,
-      ...(design.cycle === 'ramjet' ? [design.combustorTempK] : [design.pressureRatio, design.turbineInletTempK]),
-      design.cycle === 'turbofan' ? design.bypassRatio : 0,
-    ]);
-  }
-  return JSON.stringify([
-    design.kind, design.cycle, design.propellant, design.chamberPressureBar,
-    design.throatDiameterM, design.expansionRatio, design.cooling, design.nozzleAlloy, design.gimbalDeg ?? 0,
-    ...(design.cycle === 'solid' ? [] : [
-      design.mixtureRatio ?? PROPELLANTS[design.propellant].mixtureRatio,
-      design.minThrottle ?? 1, design.restarts ?? 0,
-    ]),
-  ]);
-}
-
 function isCryogenicPropellant(propellant: RocketDesign['propellant']): boolean {
   const chemistry = PROPELLANTS[propellant];
   if (chemistry.kind !== 'liquid') return false;
   return (chemistry.fuel.boilingPointK !== null && chemistry.fuel.boilingPointK < CRYOGENIC_BOILING_LIMIT_K)
     || (chemistry.oxidizer.boilingPointK !== null && chemistry.oxidizer.boilingPointK < CRYOGENIC_BOILING_LIMIT_K);
-}
-
-function estimateRocketThrustN(design: RocketDesign): number {
-  const throatAreaM2 = Math.PI * (design.throatDiameterM / 2) ** 2;
-  return design.chamberPressureBar * 1e5 * throatAreaM2 * 1.45;
 }
 
 /** Deterministically maps physical engine parameters to applicable latent failure modes. */
@@ -195,7 +181,7 @@ export function deriveLatentFaultIds(design: EngineDesign): readonly HardwareFau
     if (isLiquid && (design.chamberPressureBar >= 40 || design.cooling === 'film')) {
       latent.push('combustion-instability');
     }
-    if (isLiquid && design.expansionRatio <= 35 && estimateRocketThrustN(design) >= BOOSTER_THRUST_THRESHOLD_N) {
+    if (isLiquid && design.expansionRatio <= 35 && rocketPoint(design, BASE_CAPABILITIES).maxThrustVacN >= BOOSTER_THRUST_THRESHOLD_N) {
       latent.push('pogo-oscillation');
     }
     if (PUMP_FED_CYCLES.has(design.cycle) && isCryogenic) latent.push('turbopump-cavitation');
@@ -217,7 +203,7 @@ function isFaultRegimeEntered(faultId: HardwareFaultId, ctx: BurnTelemetryContex
   switch (faultId) {
     case 'combustion-instability': return ctx.throttle > 0.88 && ctx.burnDurationSec > 15;
     case 'pogo-oscillation':
-      return (ctx.source === 'flight' || gLoad >= 2.2) && ctx.throttle > 0.8 && ctx.burnDurationSec > 18;
+      return gLoad >= 2.2 && ctx.throttle > 0.8 && ctx.burnDurationSec > 18;
     case 'turbopump-cavitation': return ctx.throttle >= 0.82 && ctx.burnDurationSec >= 8;
     case 'thermal-soakback': return ctx.burnDurationSec > 25 && ctx.throttle >= 0.6;
     case 'vacuum-valve-freeze': return ctx.environment === 'vacuum' && Boolean(ctx.isRestart) && ctx.burnDurationSec > 0;
@@ -256,15 +242,12 @@ export function createEngineMaturity(design: EngineDesign): EngineMaturity {
     resolvedAtBurnSec: null,
   }));
   return {
-    designKey: canonicalDesignKey(design),
+    designKey: designKey(design),
     design,
     totalBurnSec: 0,
     staticFireSec: 0,
     flightBurnSec: 0,
-    burnCount: 0,
-    ...computeDispersionBands(0),
-    addedDryMassKg: 0,
-    marginBonus: 0,
+    burnRuns: 0,
     faults,
   };
 }
@@ -282,6 +265,7 @@ export function evaluateBurnTelemetry(
     };
   }
 
+  const prevDispersion = computeDispersionBands(maturity.totalBurnSec);
   const nextTotalBurnSec = round2(maturity.totalBurnSec + effectiveBurnSec);
   const isFlight = burnContext.source === 'flight';
   const nextDispersion = computeDispersionBands(nextTotalBurnSec);
@@ -305,8 +289,7 @@ export function evaluateBurnTelemetry(
     totalBurnSec: nextTotalBurnSec,
     staticFireSec: isFlight ? maturity.staticFireSec : round2(maturity.staticFireSec + effectiveBurnSec),
     flightBurnSec: isFlight ? round2(maturity.flightBurnSec + effectiveBurnSec) : maturity.flightBurnSec,
-    burnCount: maturity.burnCount + 1,
-    ...nextDispersion,
+    burnRuns: maturity.burnRuns + 1,
     faults: nextFaults,
   };
 
@@ -316,9 +299,9 @@ export function evaluateBurnTelemetry(
     activeFaults,
     effectiveBurnSec,
     dispersionDelta: {
-      thrustPct: round2(maturity.thrustDispersionPct - nextDispersion.thrustDispersionPct),
-      ispPct: round2(maturity.ispDispersionPct - nextDispersion.ispDispersionPct),
-      thermalPct: round2(maturity.thermalDispersionPct - nextDispersion.thermalDispersionPct),
+      thrustPct: round2(prevDispersion.thrustDispersionPct - nextDispersion.thrustDispersionPct),
+      ispPct: round2(prevDispersion.ispDispersionPct - nextDispersion.ispDispersionPct),
+      thermalPct: round2(prevDispersion.thermalDispersionPct - nextDispersion.thermalDispersionPct),
     },
   };
 }
@@ -330,10 +313,12 @@ export function applyRootCauseFix(maturity: EngineMaturity, faultId: HardwareFau
   const nextFaults = maturity.faults.map((fault): EngineFaultState =>
     fault.id === faultId ? { ...fault, status: 'resolved', resolvedAtBurnSec: maturity.totalBurnSec } : fault,
   );
-  return { ...maturity, ...summarizeResolvedFixes(nextFaults), faults: nextFaults };
+  return { ...maturity, faults: nextFaults };
 }
 
-export function getEngineSimUncertainty(maturity: EngineMaturity): EngineSimUncertainty {
+export function getEngineMaturityMetrics(maturity: EngineMaturity): EngineMaturityMetrics {
+  const bands = computeDispersionBands(maturity.totalBurnSec);
+  const { addedDryMassKg, marginBonus } = summarizeResolvedFixes(maturity.faults);
   let openFaultCount = 0;
   let resolvedFaultCount = 0;
   for (const fault of maturity.faults) {
@@ -341,17 +326,28 @@ export function getEngineSimUncertainty(maturity: EngineMaturity): EngineSimUnce
     else if (fault.status === 'resolved') resolvedFaultCount++;
   }
   const maturityLabel: EngineMaturityLabel =
-    maturity.thrustDispersionPct <= FLIGHT_PROVEN_THRUST_PCT && openFaultCount === 0
+    bands.thrustDispersionPct <= FLIGHT_PROVEN_THRUST_PCT && openFaultCount === 0
       ? 'FLIGHT-PROVEN'
       : maturity.totalBurnSec >= TESTED_MIN_BURN_SEC || openFaultCount > 0 || resolvedFaultCount > 0
         ? 'TESTED'
         : 'PROTOTYPE';
 
   return {
-    thrustSpreadFrac: round4(maturity.thrustDispersionPct / 100),
-    ispSpreadFrac: round4(maturity.ispDispersionPct / 100),
-    thermalSpreadFrac: round4(maturity.thermalDispersionPct / 100),
+    ...bands,
+    addedDryMassKg,
+    marginBonus,
     maturityLabel,
     openFaultCount,
+  };
+}
+
+export function getEngineSimUncertainty(maturity: EngineMaturity): EngineSimUncertainty {
+  const metrics = getEngineMaturityMetrics(maturity);
+  return {
+    thrustSpreadFrac: round4(metrics.thrustDispersionPct / 100),
+    ispSpreadFrac: round4(metrics.ispDispersionPct / 100),
+    thermalSpreadFrac: round4(metrics.thermalDispersionPct / 100),
+    maturityLabel: metrics.maturityLabel,
+    openFaultCount: metrics.openFaultCount,
   };
 }

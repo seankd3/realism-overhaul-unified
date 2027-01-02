@@ -1,3 +1,6 @@
+import { stageCount, type PartBlueprint, type VesselBlueprint } from '../contracts/hardware.ts';
+import type { Vec3Tuple } from '../contracts/world.ts';
+
 export type PayloadVisualArchetype = 'probe' | 'comms-sat' | 'telescope' | 'cryo-module';
 
 export type PayloadDeliveryStatus = 'delivered' | 'partial' | 'failed';
@@ -139,6 +142,35 @@ export function checkFairingFit(
   };
 }
 
+/** Injects a sealed customer payload part onto the vehicle's top stage so SimWorld carries its real mass. */
+export function withActivePayload(
+  blueprint: VesselBlueprint,
+  contract: CustomerPayloadContract,
+): VesselBlueprint {
+  const nose = blueprint.parts.find(p => p.kind === 'nose')
+    ?? [...blueprint.parts].sort((a, b) => b.offsetBodyM[2] - a.offsetBodyM[2])[0];
+  const offsetBodyM: Vec3Tuple = nose
+    ? [nose.offsetBodyM[0], nose.offsetBodyM[1], nose.offsetBodyM[2] - nose.lengthM * 0.08]
+    : [0, 0, 0];
+  const payloadPart: PartBlueprint = {
+    id: `payload-${contract.id}`,
+    name: contract.name,
+    kind: 'payload',
+    materialId: 'mli-gold',
+    dryMassKg: contract.massKg,
+    propellantCapacityKg: 0,
+    propellantType: 'none',
+    lengthM: contract.lengthM,
+    radiusM: contract.diameterM * 0.5,
+    offsetBodyM,
+    stage: stageCount(blueprint),
+  };
+  return {
+    ...blueprint,
+    parts: [...blueprint.parts.filter(p => p.kind !== 'payload'), payloadPart],
+  };
+}
+
 function inclinationErrorDeg(achievedRad: number, targetDeg: number): number {
   const achieved = ((achievedRad / DEG) % 360 + 360) % 360;
   const target = ((targetDeg % 360) + 360) % 360;
@@ -199,9 +231,8 @@ export function evaluatePayloadDelivery(
   const apoapsisOk = ap >= target.minApoapsisKm && ap <= target.maxApoapsisKm;
   const periapsisOk = sounding ? pe <= target.maxApoapsisKm : pe >= target.minPeriapsisKm;
   const inclinationOk = incErr <= target.inclinationTolDeg;
-  const loadsSoft = peakG > contract.maxGLoad * 0.92 || peakQ > contract.maxDynamicPressurePa * 0.92;
 
-  if (periapsisOk && apoapsisOk && inclinationOk && !loadsSoft) {
+  if (periapsisOk && apoapsisOk && inclinationOk) {
     return {
       status: 'delivered',
       payoutFunds: contract.payoutFunds,
@@ -218,9 +249,8 @@ export function evaluatePayloadDelivery(
   const apMiss = Math.max(0, target.minApoapsisKm - ap, ap - target.maxApoapsisKm);
   const nearOrbit = peMiss <= 80 && apMiss <= Math.max(120, target.maxApoapsisKm * 0.08)
     && incErr <= target.inclinationTolDeg + 2.5;
-  if (nearOrbit || (periapsisOk && apoapsisOk && inclinationOk && loadsSoft)
-    || (periapsisOk && apoapsisOk && incErr <= target.inclinationTolDeg + 1.2)) {
-    const fraction = loadsSoft ? 0.45 : inclinationOk ? 0.55 : 0.4;
+  if (nearOrbit || (periapsisOk && apoapsisOk && incErr <= target.inclinationTolDeg + 1.2)) {
+    const fraction = inclinationOk ? 0.55 : 0.4;
     return partial(contract, fraction,
       `${contract.name} arrived off-nominal (Δi ${incErr.toFixed(2)}°, PE ${pe.toFixed(1)} km, AP ${ap.toFixed(1)} km).`);
   }

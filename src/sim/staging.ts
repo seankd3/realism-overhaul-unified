@@ -1,4 +1,8 @@
-import type { EngineSpec, PartBlueprint, StageMeta, VesselBlueprint } from '../contracts/hardware.ts';
+import {
+  partStage, stageCount,
+  type EngineSpec, type PartBlueprint, type StageMeta, type VesselBlueprint,
+} from '../contracts/hardware.ts';
+export { partStage, stageCount } from '../contracts/hardware.ts';
 import type { EngineEvalInput } from '../contracts/sim.ts';
 import type { Vec3Tuple } from '../contracts/world.ts';
 import { STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
@@ -31,16 +35,12 @@ export interface StageBurn {
   readonly ignitionDelaySec: number;
 }
 
-export function stageCount(blueprint: VesselBlueprint): number {
-  return Math.max(1, ...blueprint.parts.map(p => p.stage ?? 1));
-}
-
 export function planStages(blueprint: VesselBlueprint): readonly StagePlan[] {
   const total = stageCount(blueprint);
   return Array.from({ length: total }, (_, i) => {
     const stage = i + 1;
-    const parts = blueprint.parts.filter(p => (p.stage ?? total) === stage);
-    const flying = blueprint.parts.filter(p => (p.stage ?? total) >= stage);
+    const parts = blueprint.parts.filter(p => partStage(p, total) === stage);
+    const flying = blueprint.parts.filter(p => partStage(p, total) >= stage);
     return {
       stage,
       meta: blueprint.stages?.[i] ?? { name: `Stage ${stage}`, ignitionDelaySec: 0 },
@@ -151,7 +151,7 @@ export class StageStack {
 
   fillFor(consumedKg = 0): (part: PartBlueprint) => number {
     return (part) => {
-      const stage = part.stage ?? this.total;
+      const stage = partStage(part, this.total);
       const cap = this.plans[stage - 1]!.propellantCapacityKg;
       if (cap <= 0) return 0;
       const prop = this.propellant[stage - 1]! + (stage === this.current ? consumedKg / 2 : 0);

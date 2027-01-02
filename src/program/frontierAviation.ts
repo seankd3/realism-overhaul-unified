@@ -183,13 +183,16 @@ export function evaluateAirfieldFit(
   }
   const density = computeDensityAltitude(airfield.elevationM, isaTempDeltaC);
   const surface = RUNWAY_SURFACE_FACTORS[airfield.surface];
-  const requiredTakeoffRollM = aircraftSpec.takeoffRollSeaLevelM
-    * density.airDensityRatio ** TAKEOFF_DENSITY_EXP * surface.takeoffRollFactor;
-  const requiredLandingRollM = aircraftSpec.landingRollSeaLevelM
-    * density.airDensityRatio ** LANDING_DENSITY_EXP * surface.landingRollFactor;
   const relWindRad = (windFromDeg - airfield.runwayHeadingDeg) * DEG;
   const crosswindMS = Math.abs(windSpeedMS * Math.sin(relWindRad));
-  const headwindMS = Math.abs(windSpeedMS * Math.cos(relWindRad));
+  const headwindMS = windSpeedMS * Math.cos(relWindRad);
+  const tailwindMS = Math.max(0, -headwindMS);
+  const takeoffWindFactor = 1 + 0.08 * tailwindMS;
+  const landingWindFactor = 1 + 0.10 * tailwindMS;
+  const requiredTakeoffRollM = aircraftSpec.takeoffRollSeaLevelM
+    * density.airDensityRatio ** TAKEOFF_DENSITY_EXP * surface.takeoffRollFactor * takeoffWindFactor;
+  const requiredLandingRollM = aircraftSpec.landingRollSeaLevelM
+    * density.airDensityRatio ** LANDING_DENSITY_EXP * surface.landingRollFactor * landingWindFactor;
   const takeoffMarginM = airfield.runwayLengthM - requiredTakeoffRollM;
   const landingMarginM = airfield.runwayLengthM - requiredLandingRollM;
   const crosswindMarginMS = aircraftSpec.maxCrosswindMS - crosswindMS;
@@ -197,8 +200,8 @@ export function evaluateAirfieldFit(
   const landingFeasible = landingMarginM >= 0;
   const crosswindFeasible = crosswindMarginMS >= 0;
   const reasons: string[] = [];
-  if (!takeoffFeasible) reasons.push(`Takeoff roll ${Math.round(requiredTakeoffRollM)} m exceeds ${airfield.runwayLengthM} m runway at ${Math.round(density.densityAltitudeM)} m DA.`);
-  if (!landingFeasible) reasons.push(`Landing roll ${Math.round(requiredLandingRollM)} m exceeds ${airfield.runwayLengthM} m runway on ${surface.label}.`);
+  if (!takeoffFeasible) reasons.push(`Takeoff roll ${Math.round(requiredTakeoffRollM)} m exceeds ${airfield.runwayLengthM} m runway at ${Math.round(density.densityAltitudeM)} m DA${tailwindMS > 0.5 ? ` (${tailwindMS.toFixed(1)} m/s tailwind)` : ''}.`);
+  if (!landingFeasible) reasons.push(`Landing roll ${Math.round(requiredLandingRollM)} m exceeds ${airfield.runwayLengthM} m runway on ${surface.label}${tailwindMS > 0.5 ? ` (${tailwindMS.toFixed(1)} m/s tailwind)` : ''}.`);
   if (!crosswindFeasible) reasons.push(`Crosswind ${crosswindMS.toFixed(1)} m/s exceeds aircraft limit ${aircraftSpec.maxCrosswindMS.toFixed(1)} m/s.`);
   return {
     airfieldId, feasible: takeoffFeasible && landingFeasible && crosswindFeasible,
