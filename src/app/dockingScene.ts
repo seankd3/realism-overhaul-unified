@@ -1,20 +1,14 @@
 import { Color, Vector3 } from 'three/webgpu';
 import { formatSceneRoute, type SceneId } from '../contracts/scenes.ts';
 import { EARTH_BODY, LAUNCH_SITES } from '../data/worlds.ts';
+import { KarmanAudioEngine } from '../experience/audio.ts';
 import {
-  createLaunchSiteGroundStations,
-  createOccludingBodyFromPack,
-  siteToPositionEci,
-  solveCommsRoute,
+  createLaunchSiteGroundStations, createOccludingBodyFromPack, siteToPositionEci, solveCommsRoute,
   type CommsRelayNode,
 } from '../program/commsNetwork.ts';
 import {
-  createOrbitalDockingSim,
-  type AvionicsTier,
-  type DockingMode,
-  type DockingPilotInput,
-  type DockingSnapshot,
-  type OrbitalDockingSim,
+  createOrbitalDockingSim, type AvionicsTier, type DockingMode, type DockingPilotInput,
+  type DockingSnapshot, type OrbitalDockingSim,
 } from '../sim/docking.ts';
 import { createDockingVisualRig, lvlhToWorld } from '../world/dockingRig.ts';
 import type { MountedScene, SceneMountContext } from './scenes.ts';
@@ -78,9 +72,15 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
 
   let sim = createSim();
   let snap: DockingSnapshot = sim.getSnapshot();
+  let prevCaptureState: DockingSnapshot['captureState'] = snap.captureState;
+  const audio = typeof window !== 'undefined' ? new KarmanAudioEngine(window) : null;
   let cachedExploration = getSession().getExploration();
   let commsAccumSec = 0;
   let lastCommsDisplay: { label: string; tone: 'good' | 'warn' } = { label: 'LOCAL CREW', tone: 'good' };
+  const syncCaptureAudio = () => {
+    if (snap.captureState === 'hard-docked' && prevCaptureState !== 'hard-docked') audio?.triggerStageClunk();
+    prevCaptureState = snap.captureState;
+  };
 
   const rig = createDockingVisualRig({ corridorLengthM: 120, corridorHalfAngleDeg: 12, portAxisSign: -1 });
   scene.add(rig);
@@ -294,6 +294,7 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
         sim.setAvionicsProgress(tier, active.getProvenManualDockings(), false);
         snap = sim.getSnapshot();
       }
+      syncCaptureAudio();
       refreshComms(true);
       syncVisuals(0.05);
       syncHud();
@@ -302,6 +303,7 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
     reset() {
       sim = createSim();
       snap = sim.getSnapshot();
+      prevCaptureState = snap.captureState;
       orbit.reset(INITIAL_CAMERA, true);
       refreshComms(true);
       syncVisuals(0);
@@ -333,6 +335,7 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
       if (e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey || e.isComposing || !isRcsKey(e.code)) return;
       if (typeof Element !== 'undefined' && e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]')) return;
       e.preventDefault();
+      if (!heldKeys.has(e.code)) audio?.triggerRcsPuff(0.85);
       heldKeys.add(e.code);
     }, sig);
     window.addEventListener('keyup', e => { heldKeys.delete(e.code); }, sig);
@@ -353,6 +356,7 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
         const prevProven = snap.provenManualDockings;
         snap = sim.step(stepDt, readPilotInput());
         persistManualDockingIfProven(prevProven);
+        syncCaptureAudio();
       }
       commsAccumSec += Math.max(0, dtSec);
       if (commsAccumSec >= 0.25) refreshComms(false);
@@ -368,6 +372,7 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
       disposed = true;
       heldKeys.clear();
       events.abort();
+      audio?.dispose();
       orbit.dispose();
       hud.remove();
       camera.far = prevCameraFar;

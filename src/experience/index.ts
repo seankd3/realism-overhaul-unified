@@ -57,7 +57,13 @@ export interface ExperienceOptions {
   readonly onToggleIva?: () => void;
   readonly crew?: CrewPortraitProfile;
   readonly avionicsTier?: AvionicsTier;
+  readonly audio?: KarmanAudioEngine;
 }
+
+const STALL_ALPHA_RAD = 0.28;
+const HIGH_Q_CAUTION_PA = 55_000;
+const OVER_G_CAUTION = 6.5;
+const CAUTION_COOLDOWN_SEC = 3.0;
 
 /** Sample commands before stepping SimCore, then update once per rendered frame. */
 export class ExperienceController {
@@ -65,13 +71,17 @@ export class ExperienceController {
   private readonly audio?: KarmanAudioEngine;
   private readonly hud: FlightHud;
   private readonly camera: FlightCameraController;
+  private ivaActive = false;
+  private cautionActive = false;
+  private cautionCooldownSec = 0;
+  private lastSimTimeSec = -1;
 
   constructor(options: ExperienceOptions) {
     const { root, canvas, camera, route } = options;
     this.camera = new FlightCameraController(camera, canvas, route);
     if (route.scene === 'flight') {
       this.input = new FlightInputController(window, options.onToggleMap, options.onToggleIva);
-      this.audio = new KarmanAudioEngine();
+      this.audio = options.audio ?? new KarmanAudioEngine();
     }
     this.hud = new FlightHud(
       root,
@@ -107,7 +117,24 @@ export class ExperienceController {
     this.camera.update(snapshot, dtSec, target);
     if (!snapshot || !this.audio) return;
     this.hud.update(snapshot);
-    this.audio.update(snapshot, snapshot.ambientPressurePa);
+    this.audio.update(snapshot, snapshot.ambientPressurePa, this.ivaActive);
+    if (snapshot.simTimeSec < this.lastSimTimeSec) {
+      this.cautionActive = false;
+      this.cautionCooldownSec = 0;
+    }
+    this.lastSimTimeSec = snapshot.simTimeSec;
+    this.cautionCooldownSec = Math.max(0, this.cautionCooldownSec - Math.max(0, dtSec));
+    const airborne = !snapshot.onGround && !snapshot.clampsAttached;
+    const isStall = airborne && snapshot.surfaceSpeedMS > 20 && snapshot.dynamicPressurePa > 500
+      && Math.abs(snapshot.alphaRad) > STALL_ALPHA_RAD;
+    const inCaution = isStall
+      || snapshot.dynamicPressurePa >= HIGH_Q_CAUTION_PA
+      || (!snapshot.onGround && snapshot.gLoad >= OVER_G_CAUTION);
+    if (inCaution && !this.cautionActive && this.cautionCooldownSec <= 0) {
+      this.audio.triggerCautionChime();
+      this.cautionCooldownSec = CAUTION_COOLDOWN_SEC;
+    }
+    this.cautionActive = inCaution;
   }
 
   setCameraEnabled(enabled: boolean): void {
@@ -119,7 +146,20 @@ export class ExperienceController {
   }
 
   setIvaActive(active: boolean): void {
+    this.ivaActive = active;
     this.hud.setIvaActive(active);
+  }
+
+  triggerStageClunk(): void {
+    this.audio?.triggerStageClunk();
+  }
+
+  triggerRcsPuff(intensity = 1): void {
+    this.audio?.triggerRcsPuff(intensity);
+  }
+
+  triggerCautionChime(): void {
+    this.audio?.triggerCautionChime();
   }
 
   setCommsStatus(status: FlightCommsDisplay): void {
@@ -142,3 +182,5 @@ export class ExperienceController {
     this.hud.dispose();
   }
 }
+
+export { ExperienceController as ExperienceLayer };

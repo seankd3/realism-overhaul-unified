@@ -3,6 +3,7 @@ import type {
   AvionicsTier, FlightDebriefSummary, FlightReply, SimSnapshot,
 } from '../contracts/index.ts';
 import { isCrewedBlueprint, partStage, stageCount } from '../contracts/hardware.ts';
+import { summarizeBlueprintMass } from '../data/craft.ts';
 import { FlightDebriefOverlay, FlightRecordTracker } from '../experience/debrief.ts';
 import {
   createCockpitIvaOverlay,
@@ -20,9 +21,11 @@ import {
   type CommsRelayNode,
 } from '../program/commsNetwork.ts';
 import { getPayloadContract, withActivePayload } from '../program/payloads.ts';
+import { deriveAircraftPerformanceSpec } from '../program/sessionWave6.ts';
 import { createWorldScene } from '../world/index.ts';
 import { createFlight } from './flight.ts';
 import { FlightMapController } from './flightMap.ts';
+import { FrontierFlightHud } from './frontierFlightHud.ts';
 import type { MountedScene, SceneMountContext } from './scenes.ts';
 import { navigate, resolveFlightBlueprint, routeForScene, saveSession } from './sessionHost.ts';
 
@@ -186,6 +189,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
     ivaActive = next;
     ivaOverlay.setVisible(ivaActive);
     experience.setIvaActive(ivaActive);
+    frontierHud?.setHidden(ivaActive || (mapController?.isActive() ?? false));
     if (vessel) vessel.visible = !ivaActive;
     experience.setCameraEnabled(!ivaActive && !(mapController?.isActive() ?? false));
     if (ivaActive) {
@@ -218,7 +222,29 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
     world.root.visible = !active;
     experience.setCameraEnabled(!active);
     experience.setMapActive(active);
+    frontierHud?.setHidden(active || ivaActive);
   };
+
+  const frontierHud = isFlight && route.frontierFrom && route.frontierTo && route.frontierFrom !== route.frontierTo
+    ? new FrontierFlightHud({
+        root,
+        originId: route.frontierFrom,
+        destinationId: route.frontierTo,
+        aircraftName: blueprint?.name ?? 'X-Plane',
+        aircraftBlueprintId: blueprint?.customId ?? blueprint?.id ?? route.craft,
+        avionicsTier,
+        payloadKg: blueprint ? Math.max(500, Math.round(summarizeBlueprintMass(blueprint).wetMassKg * 0.15)) : 600,
+        departedAtSec: session.getProgramState().epochSec,
+        onCommitProven: (report, fogTrack) => {
+          const active = getSession();
+          const spec = blueprint ? deriveAircraftPerformanceSpec(blueprint) : undefined;
+          active.proveFrontierRoute(report, spec);
+          active.revealFrontierFogTrack(fogTrack);
+          saveSession(active);
+          cachedExploration = active.getExploration();
+        },
+      })
+    : null;
 
   const experience = new ExperienceController({
     root,
@@ -287,22 +313,28 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
           isIvaActive: () => ivaActive,
           toggleIva,
           getIvaEra: () => ivaEra,
+          getFrontierSnapshot: () => frontierHud?.getSnapshot() ?? null,
+          getManeuverEvaluation: () => mapController?.getManeuverEvaluation() ?? null,
         }
       : { scene: 'gallery' },
     update(dtSec: number) {
-      flight?.advance(dtSec);
+      const warpFactor = frontierHud ? frontierHud.getTimeWarpFactor() : 1;
+      flight?.advance(warpFactor > 1 ? Math.min(0.05, dtSec) * warpFactor : dtSec);
       rendered = flight?.reply ?? null;
       const snapshot = rendered?.snapshot ?? null;
       if (snapshot && vessel) {
         if (snapshot.simTimeSec < lastSimTime) {
           tracker?.reset();
           recordedDebrief = null;
+          lastVisualStage = 1;
         }
         const elapsed = Math.max(0, snapshot.simTimeSec - lastSimTime);
         lastSimTime = snapshot.simTimeSec;
         tracker?.record(snapshot);
+        frontierHud?.update(snapshot, elapsed);
         const stage = snapshot.currentStage ?? 1;
         if (stage !== lastVisualStage) {
+          if (stage > lastVisualStage) experience.triggerStageClunk();
           lastVisualStage = stage;
           vessel.setActiveStage(stage);
           if (world.plume) {
@@ -349,6 +381,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
     ...(flight?.stepAutostart && { stepAutostart: flight.stepAutostart }),
     dispose() {
       flight?.dispose();
+      frontierHud?.dispose();
       debrief?.dispose();
       ivaOverlay?.dispose();
       mapController?.dispose();

@@ -1,19 +1,13 @@
-import type { SiteId } from '../contracts/world.ts';
+import {
+  FRONTIER_AIRFIELD_IDS,
+  type FrontierAirfieldId,
+  type SiteId,
+} from '../contracts/world.ts';
 import { EARTH_BODY, LAUNCH_SITES } from './worlds.ts';
 
+export { FRONTIER_AIRFIELD_IDS, type FrontierAirfieldId };
+
 export const AURELIA_SPHERE_RADIUS_KM = EARTH_BODY.radiusM / 1000;
-
-export const FRONTIER_AIRFIELD_IDS = [
-  'cape',
-  'desert',
-  'red-mesa-radar',
-  'saltwater-dock',
-  'canyon-ore',
-  'north-ridge',
-  'atoll-pad',
-] as const;
-
-export type FrontierAirfieldId = (typeof FRONTIER_AIRFIELD_IDS)[number];
 
 export type FrontierHubId = SiteId;
 

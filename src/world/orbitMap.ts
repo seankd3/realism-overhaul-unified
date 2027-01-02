@@ -22,6 +22,12 @@ export interface ProjectedMapMarker {
   readonly visible: boolean;
 }
 
+export interface ManeuverPreviewData {
+  readonly postBurnPointsEci: readonly Vec3Tuple[];
+  readonly nodePosEci: Vec3Tuple;
+  readonly encounterPointEci?: Vec3Tuple | null;
+}
+
 const finite = (x: number, fallback = 0) => (Number.isFinite(x) ? x : fallback);
 
 function eciToMap(p: ArrayLike<number>, out = new Vector3()) {
@@ -100,6 +106,9 @@ export class OrbitMapScene extends Group {
   private readonly apoapsis: Mesh;
   private readonly periapsis: Mesh;
   private readonly impactMark: Mesh;
+  private readonly maneuverTrail: LineSegments;
+  private readonly maneuverNodeMark: Mesh;
+  private readonly encounterMark: Group;
   private lastPos: Vec3Tuple = [EARTH_BODY.radiusM, 0, 0];
   private bodyRadiusM = EARTH_BODY.radiusM;
 
@@ -136,17 +145,61 @@ export class OrbitMapScene extends Group {
     this.apoapsis = new Mesh(new SphereGeometry(0.038, 12, 10), new MeshBasicMaterial({ color: 0xff6b4a }));
     this.periapsis = new Mesh(new SphereGeometry(0.038, 12, 10), new MeshBasicMaterial({ color: 0x6dffb0 }));
     this.impactMark = new Mesh(new SphereGeometry(0.03, 10, 8), new MeshBasicMaterial({ color: 0xffb347 }));
+    this.maneuverTrail = new LineSegments(new BufferGeometry(), new LineBasicMaterial({
+      color: 0xffc652, transparent: true, opacity: 0.96,
+    }));
+    this.maneuverNodeMark = new Mesh(new SphereGeometry(0.075, 16, 12), new MeshBasicMaterial({ color: 0xffba38 }));
+    const nodeHalo = new Mesh(new RingGeometry(0.11, 0.16, 32), new MeshBasicMaterial({
+      color: 0xffe494, transparent: true, opacity: 0.85, side: DoubleSide, depthWrite: false,
+    }));
+    nodeHalo.name = 'maneuver-node-halo';
+    this.maneuverNodeMark.add(nodeHalo);
+    this.encounterMark = new Group();
+    const encRing = new Mesh(new RingGeometry(0.13, 0.2, 32), new MeshBasicMaterial({
+      color: 0x52f7ce, transparent: true, opacity: 0.92, side: DoubleSide, depthWrite: false,
+    }));
+    const encCore = new Mesh(new SphereGeometry(0.065, 14, 10), new MeshBasicMaterial({ color: 0x8cffdf }));
+    this.encounterMark.add(encRing, encCore);
+
     this.vessel.name = 'vessel-marker';
     this.apoapsis.name = 'apoapsis-marker';
     this.periapsis.name = 'periapsis-marker';
     this.impactMark.name = 'impact-marker';
+    this.maneuverTrail.name = 'maneuver-postburn-trail';
+    this.maneuverNodeMark.name = 'maneuver-node-marker';
+    this.encounterMark.name = 'maneuver-encounter-marker';
     this.impact.visible = false;
     this.impactMark.visible = false;
+    this.maneuverTrail.visible = false;
+    this.maneuverNodeMark.visible = false;
+    this.encounterMark.visible = false;
     this.add(this.planet, glow, rim, grid, equator, this.trail, this.impact, this.vessel,
-      this.prograde, this.apoapsis, this.periapsis, this.impactMark);
+      this.prograde, this.apoapsis, this.periapsis, this.impactMark,
+      this.maneuverTrail, this.maneuverNodeMark, this.encounterMark);
     writeLine(this.trail, [new Vector3(), new Vector3(0.01, 0, 0)]);
     writeLine(this.prograde, [new Vector3(), new Vector3(0.08, 0, 0)]);
     writeDashedSegments(this.impact, [new Vector3(), new Vector3(0, 0.01, 0)]);
+    writeDashedSegments(this.maneuverTrail, [new Vector3(), new Vector3(0, 0.01, 0)]);
+  }
+
+  setManeuverPreview(preview: ManeuverPreviewData | null): void {
+    if (!preview || preview.postBurnPointsEci.length < 2) {
+      this.maneuverTrail.visible = false;
+      this.maneuverNodeMark.visible = false;
+      this.encounterMark.visible = false;
+      return;
+    }
+    const mapped = preview.postBurnPointsEci.map(p => eciToMap(p));
+    writeDashedSegments(this.maneuverTrail, mapped);
+    this.maneuverTrail.visible = true;
+    this.maneuverNodeMark.position.copy(eciToMap(preview.nodePosEci));
+    this.maneuverNodeMark.visible = true;
+    if (preview.encounterPointEci) {
+      this.encounterMark.position.copy(eciToMap(preview.encounterPointEci));
+      this.encounterMark.visible = true;
+    } else {
+      this.encounterMark.visible = false;
+    }
   }
 
   update(

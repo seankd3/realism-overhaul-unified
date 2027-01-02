@@ -15,6 +15,19 @@ import {
 import { sampleWorldWeather } from '../program/weatherAndCountdown.ts';
 import { createGlobeOverlayRig, type GlobeOverlayRig, type GlobeStormCell } from '../world/globeOverlay.ts';
 import { OrbitMapScene } from '../world/orbitMap.ts';
+import type { ManeuverEvaluation, ManeuverNodeSpec } from '../sim/maneuverPlanner.ts';
+import { ManeuverUi, type ManeuverPresetKind } from './maneuverUi.ts';
+
+export interface KarmanManeuverHook {
+  setNode(spec: ManeuverNodeSpec | null): ManeuverEvaluation | null;
+  applyPreset(preset: ManeuverPresetKind): ManeuverEvaluation | null;
+  getNode(): ManeuverNodeSpec | null;
+  getEvaluation(): ManeuverEvaluation | null;
+}
+
+declare global {
+  interface Window { __karmanManeuver?: KarmanManeuverHook }
+}
 
 export interface FlightMapOptions {
   readonly getExploration?: () => ExplorationFogState;
@@ -74,6 +87,7 @@ export class FlightMapController {
   private readonly explorationLine: HTMLElement;
   private readonly apBadge: HTMLElement;
   private readonly peBadge: HTMLElement;
+  private readonly maneuverUi: ManeuverUi;
   private readonly events = new AbortController();
   private active = false;
   private yaw = -0.18;
@@ -128,7 +142,19 @@ export class FlightMapController {
     this.explorationLine = this.overlay.querySelector('[data-map="exploration"]')!;
     this.apBadge = this.overlay.querySelector('[data-marker="apoapsis"]')!;
     this.peBadge = this.overlay.querySelector('[data-marker="periapsis"]')!;
+    this.maneuverUi = new ManeuverUi({
+      container: this.overlay,
+      onPreviewChange: preview => this.orbitMap.setManeuverPreview(preview),
+    });
     root.append(this.overlay);
+    if (typeof window !== 'undefined') {
+      window.__karmanManeuver = {
+        setNode: spec => this.maneuverUi.setNode(spec),
+        applyPreset: preset => this.maneuverUi.applyPreset(preset),
+        getNode: () => this.maneuverUi.getNode(),
+        getEvaluation: () => this.maneuverUi.getEvaluation(),
+      };
+    }
 
     const { signal } = this.events;
     canvas.addEventListener('pointerdown', e => {
@@ -151,7 +177,7 @@ export class FlightMapController {
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1;
       const scale = Math.exp(MathUtils.clamp(e.deltaY * unit * 0.001, -1, 1));
-      this.desiredDistance = MathUtils.clamp(this.desiredDistance * scale, 8.5, 160);
+      this.desiredDistance = MathUtils.clamp(this.desiredDistance * scale, 8.5, 420);
     }, { signal, passive: false });
 
     this.cachedExploration = this.fallbackExploration;
@@ -166,13 +192,34 @@ export class FlightMapController {
     return this.globeOverlay;
   }
 
+  getOrbitMap(): OrbitMapScene {
+    return this.orbitMap;
+  }
+
+  setManeuverNode(spec: ManeuverNodeSpec | null): ManeuverEvaluation | null {
+    return this.maneuverUi.setNode(spec);
+  }
+
+  applyManeuverPreset(preset: ManeuverPresetKind): ManeuverEvaluation | null {
+    return this.maneuverUi.applyPreset(preset);
+  }
+
+  getManeuverEvaluation(): ManeuverEvaluation | null {
+    return this.maneuverUi.getEvaluation();
+  }
+
   setActive(next: boolean): void {
     if (this.active === next) return;
     this.active = next;
     this.mapRoot.visible = next;
     this.overlay.dataset.active = String(next);
     this.scene.background = next ? this.mapBackground : this.previousBackground;
-    if (next) this.syncExplorationOverlay();
+    if (next) {
+      this.syncExplorationOverlay();
+    } else {
+      this.maneuverUi.clear();
+      this.orbitMap.setManeuverPreview(null);
+    }
     if (!next && this.drag) {
       if (this.canvas.hasPointerCapture?.(this.drag.pointerId)) {
         this.canvas.releasePointerCapture(this.drag.pointerId);
@@ -242,7 +289,10 @@ export class FlightMapController {
         cameraDistanceUnits: this.distance,
       });
     }
-    if (!snapshot) return;
+    if (!snapshot) {
+      this.maneuverUi.update(null);
+      return;
+    }
 
     const orbit = this.orbitMap.update(
       snapshot.posEciM,
@@ -250,6 +300,7 @@ export class FlightMapController {
       EARTH_BODY.muM3S2,
       EARTH_BODY.radiusM,
     );
+    this.maneuverUi.update(snapshot);
     const incDeg = (orbit.inclinationRad * 180 / Math.PI).toFixed(1);
     const ecc = orbit.eccentricity.toFixed(4);
     const period = Number.isFinite(orbit.periodSec) ? `${(orbit.periodSec / 60).toFixed(1)} min` : 'OPEN';
@@ -307,6 +358,10 @@ export class FlightMapController {
   dispose(): void {
     this.events.abort();
     this.setActive(false);
+    this.maneuverUi.dispose();
+    if (typeof window !== 'undefined' && window.__karmanManeuver) {
+      delete window.__karmanManeuver;
+    }
     this.globeOverlay.dispose();
     this.orbitMap.dispose();
     this.sunLight.dispose();

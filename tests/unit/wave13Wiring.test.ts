@@ -1,0 +1,514 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Line, LineSegments, Mesh, PerspectiveCamera } from 'three/webgpu';
+import { formatSceneRoute, parseSceneRoute } from '../../src/contracts/scenes.ts';
+import type { SimSnapshot } from '../../src/contracts/sim.ts';
+import { FRONTIER_AIRFIELDS } from '../../src/data/frontierNetwork.ts';
+import { EARTH_BODY } from '../../src/data/worlds.ts';
+import { ExperienceController, ExperienceLayer } from '../../src/experience/index.ts';
+import { KarmanAudioEngine } from '../../src/experience/audio.ts';
+import { FrontierFlightHud } from '../../src/app/frontierFlightHud.ts';
+import { ManeuverUi } from '../../src/app/maneuverUi.ts';
+import { getWorldCoverageFraction } from '../../src/program/explorationFog.ts';
+import { GameSession } from '../../src/program/session.ts';
+import { SimWorld } from '../../src/sim/index.ts';
+import { OrbitMapScene } from '../../src/world/orbitMap.ts';
+
+class StubElement extends EventTarget {
+  className = '';
+  textContent = '';
+  innerHTML = '';
+  title = '';
+  hidden = false;
+  disabled = false;
+  clientWidth = 1600;
+  clientHeight = 900;
+  dataset: Record<string, string> = {};
+  style: Record<string, string> = { touchAction: 'auto' };
+  parent: StubElement | null = null;
+  readonly children: StubElement[] = [];
+  readonly attrs = new Map<string, string>();
+  private readonly subEls = new Map<string, StubElement>();
+
+  constructor(readonly tagName: string) {
+    super();
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value);
+    if (name.startsWith('data-')) {
+      const camel = name.slice(5).replace(/-([a-z])/g, (_, ch: string) => ch.toUpperCase());
+      this.dataset[camel] = value;
+    }
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null;
+  }
+
+  append(...nodes: StubElement[]): void {
+    for (const n of nodes) {
+      n.parent = this;
+      this.children.push(n);
+    }
+  }
+
+  remove(): void {
+    if (!this.parent) return;
+    const idx = this.parent.children.indexOf(this);
+    if (idx >= 0) this.parent.children.splice(idx, 1);
+    this.parent = null;
+  }
+
+  blur(): void {}
+
+  closest(selector: string): StubElement | null {
+    if (selector.includes('input') && this.tagName.toLowerCase() === 'input') return this;
+    if (selector.includes('[data-maneuver-preset]') && this.dataset.maneuverPreset) return this;
+    if (selector.includes('[data-maneuver-field]') && this.dataset.maneuverField) return this;
+    return this.parent?.closest(selector) ?? null;
+  }
+
+  querySelector(selector: string): StubElement | null {
+    let el = this.subEls.get(selector);
+    if (!el) {
+      el = new StubElement('span');
+      this.subEls.set(selector, el);
+    }
+    return el;
+  }
+
+  querySelectorAll(_selector: string): StubElement[] {
+    return [];
+  }
+}
+
+function installStubDom() {
+  const root = new StubElement('div');
+  const winTarget = new EventTarget();
+  const docTarget = Object.assign(new EventTarget(), {
+    hidden: false,
+    createElement: (tag: string) => new StubElement(tag),
+    createElementNS: (_ns: string, tag: string) => new StubElement(tag),
+  });
+  Object.assign(winTarget, { document: docTarget });
+  vi.stubGlobal('document', docTarget);
+  vi.stubGlobal('window', winTarget);
+  vi.stubGlobal('Element', StubElement);
+  vi.stubGlobal('HTMLElement', StubElement);
+  return { root, winTarget };
+}
+
+function makeOrbitSnapshot(altPeM: number, altApM: number, overrides: Partial<SimSnapshot> = {}): SimSnapshot {
+  const base = new SimWorld({ craftId: 'orbiter-1', siteId: 'cape' }).getSnapshot();
+  const rPe = EARTH_BODY.radiusM + altPeM;
+  const rAp = EARTH_BODY.radiusM + altApM;
+  const a = 0.5 * (rPe + rAp);
+  const vPe = Math.sqrt(EARTH_BODY.muM3S2 * (2 / rPe - 1 / a));
+  return {
+    ...base,
+    phase: 'orbit',
+    onGround: false,
+    clampsAttached: false,
+    altitudeM: altPeM,
+    aglM: altPeM,
+    posEciM: new Float64Array([rPe, 0, 0]),
+    velEciMS: new Float64Array([0, vPe, 0]),
+    apogeeAltM: altApM,
+    perigeeAltM: altPeM,
+    orbitalSpeedMS: vPe,
+    surfaceSpeedMS: vPe,
+    ambientPressurePa: 0,
+    massKg: 5_200,
+    thrustN: 0,
+    ispS: 0,
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('Wave 13 route parsing (frontierFrom / frontierTo)', () => {
+  it('strictly preserves parseSceneRoute("") and parses canonical + alias frontier legs', () => {
+    expect(parseSceneRoute('')).toEqual({
+      scene: 'flight',
+      site: 'desert',
+      craft: 'xplane-0',
+      time: 'day',
+      autostart: false,
+    });
+
+    const aliasRoute = parseSceneRoute('?scene=flight&craft=xplane-0&site=desert&from=mojave-lake&to=red-mesa-radar');
+    expect(aliasRoute.frontierFrom).toBe('desert');
+    expect(aliasRoute.frontierTo).toBe('red-mesa-radar');
+
+    const capeRoute = parseSceneRoute('?scene=flight&craft=xplane-0&site=cape&from=cape-main&to=saltwater-dock');
+    expect(capeRoute.frontierFrom).toBe('cape');
+    expect(capeRoute.frontierTo).toBe('saltwater-dock');
+
+    const formatted = formatSceneRoute(aliasRoute);
+    expect(formatted).toContain('from=desert');
+    expect(formatted).toContain('to=red-mesa-radar');
+    expect(parseSceneRoute(formatted)).toEqual(aliasRoute);
+
+    // Invalid or identical endpoints are ignored gracefully
+    const sameRoute = parseSceneRoute('?scene=flight&craft=xplane-0&from=desert&to=desert');
+    expect(sameRoute.frontierFrom).toBeUndefined();
+    expect(sameRoute.frontierTo).toBeUndefined();
+  });
+});
+
+describe('Wave 13 OrbitMapScene maneuver preview', () => {
+  it('creates, updates, clears, and disposes dashed LineSegments preview with zero LineDashedMaterial or NaNs', () => {
+    const map = new OrbitMapScene();
+    const trail = map.getObjectByName('maneuver-postburn-trail') as LineSegments;
+    const nodeMark = map.getObjectByName('maneuver-node-marker') as Mesh;
+    const encMark = map.getObjectByName('maneuver-encounter-marker')!;
+
+    expect(trail).toBeInstanceOf(LineSegments);
+    expect(trail.visible).toBe(false);
+    expect(nodeMark.visible).toBe(false);
+    expect(encMark.visible).toBe(false);
+
+    const r = EARTH_BODY.radiusM + 220_000;
+    map.setManeuverPreview({
+      postBurnPointsEci: [
+        [r, 0, 0],
+        [0, r * 1.4, 0],
+        [-r * 2.1, 0, 0],
+        [0, -r * 1.4, 0],
+      ],
+      nodePosEci: [r, 0, 0],
+      encounterPointEci: [-r * 2.1, 0, 0],
+    });
+
+    expect(trail.visible).toBe(true);
+    expect(nodeMark.visible).toBe(true);
+    expect(encMark.visible).toBe(true);
+
+    const posAttr = trail.geometry.getAttribute('position');
+    expect(posAttr.count).toBeGreaterThanOrEqual(4);
+    for (let i = 0; i < posAttr.count; i++) {
+      expect(Number.isFinite(posAttr.getX(i))).toBe(true);
+      expect(Number.isFinite(posAttr.getY(i))).toBe(true);
+      expect(Number.isFinite(posAttr.getZ(i))).toBe(true);
+    }
+
+    map.traverse(obj => {
+      if (obj instanceof Mesh || obj instanceof Line || obj instanceof LineSegments) {
+        for (const mat of [obj.material].flat()) {
+          expect(mat.type).not.toBe('LineDashedMaterial');
+        }
+      }
+    });
+
+    // Clear encounter only
+    map.setManeuverPreview({
+      postBurnPointsEci: [[r, 0, 0], [0, r, 0]],
+      nodePosEci: [r, 0, 0],
+    });
+    expect(trail.visible).toBe(true);
+    expect(encMark.visible).toBe(false);
+
+    // Clear entire preview
+    map.setManeuverPreview(null);
+    expect(trail.visible).toBe(false);
+    expect(nodeMark.visible).toBe(false);
+    expect(encMark.visible).toBe(false);
+
+    expect(() => map.dispose()).not.toThrow();
+  });
+});
+
+describe('Wave 13 ManeuverUi presets, steppers, and encounter readout', () => {
+  it('handles pad grace message, Circularize Ap, Cinder TLI capture, and RTN steppers', () => {
+    const { root } = installStubDom();
+    const previews: unknown[] = [];
+    const ui = new ManeuverUi({
+      container: root as unknown as HTMLElement,
+      onPreviewChange: p => previews.push(p),
+    });
+
+    // Pad snapshot before adding a node shows graceful message
+    const padSnap = new SimWorld({ craftId: 'orbiter-1', siteId: 'cape' }).getSnapshot();
+    ui.update(padSnap);
+    expect(ui.element.querySelector('[data-maneuver="status"]')?.textContent).toBe(
+      'Establish flight trajectory to plan maneuver',
+    );
+    expect(ui.getEvaluation()).toBeNull();
+
+    // Live elliptical orbit: Circularize Ap
+    const ellipSnap = makeOrbitSnapshot(160_000, 460_000);
+    ui.update(ellipSnap);
+    const circEval = ui.applyPreset('circularize-ap');
+    expect(circEval).not.toBeNull();
+    expect(circEval!.deltaVMS).toBeGreaterThan(50);
+    expect(circEval!.burnDurationSec).toBeGreaterThan(0);
+    expect(circEval!.postBurnOrbit.eccentricity).toBeLessThan(0.01);
+
+    // Cinder TLI from 220 km circular orbit yields SOI capture + encounter readout
+    const leoSnap = makeOrbitSnapshot(220_000, 220_000);
+    ui.update(leoSnap);
+    const tliEval = ui.applyPreset('cinder-tli');
+    expect(tliEval).not.toBeNull();
+    expect(tliEval!.deltaVMS).toBeGreaterThan(2_500);
+    expect(tliEval!.burnDurationSec).toBeGreaterThan(10);
+    expect(tliEval!.encounterCaptured).toBe(true);
+    expect(ui.element.querySelector('[data-maneuver="encounter"]')?.textContent).toContain('CINDER SOI CAPTURE');
+    expect(previews[previews.length - 1]).not.toBeNull();
+
+    // RTN & Lead Time steppers adjust node and re-evaluate cleanly
+    const prevPro = ui.getNode()!.progradeMS;
+    const prevLead = ui.getNode()!.leadTimeSec;
+    ui.adjust('progradeMS', 100);
+    ui.adjust('normalMS', 10);
+    ui.adjust('radialMS', -10);
+    ui.adjust('leadTimeSec', 300);
+    expect(ui.getNode()!.progradeMS).toBeCloseTo(prevPro + 100, 6);
+    expect(ui.getNode()!.normalMS).toBeCloseTo(10, 6);
+    expect(ui.getNode()!.radialMS).toBeCloseTo(-10, 6);
+    expect(ui.getNode()!.leadTimeSec).toBeCloseTo(prevLead + 300, 6);
+
+    ui.clear();
+    expect(ui.getNode()).toBeNull();
+    expect(ui.getEvaluation()).toBeNull();
+    ui.dispose();
+  });
+});
+
+describe('Wave 13 FrontierFlightHud tracker, 8x warp, auto-drop, and idempotent proving', () => {
+  it('toggles 8x warp via W, drops on unsteady/terminal bubble, and commits route + fog once', () => {
+    const { root, winTarget } = installStubDom();
+    const session = new GameSession('Frontier Test Agency');
+    const coverageBefore = getWorldCoverageFraction(session.getExploration(), 'aurelia');
+    let commitCalls = 0;
+
+    const origin = FRONTIER_AIRFIELDS.desert;
+    const dest = FRONTIER_AIRFIELDS['red-mesa-radar'];
+    const stolSpec = {
+      blueprintId: 'caribou-stol-mk1',
+      takeoffRollSeaLevelM: 310,
+      landingRollSeaLevelM: 280,
+      maxCrosswindMS: 12.5,
+    };
+
+    const hud = new FrontierFlightHud({
+      root: root as unknown as HTMLElement,
+      originId: 'desert',
+      destinationId: 'red-mesa-radar',
+      aircraftName: 'Caribou STOL Mk1',
+      aircraftBlueprintId: 'caribou-stol-mk1',
+      avionicsTier: 3,
+      payloadKg: 800,
+      departedAtSec: 1_000,
+      keyTarget: winTarget,
+      onCommitProven: (report, fogTrack) => {
+        commitCalls += 1;
+        session.proveFrontierRoute(report, stolSpec);
+        session.revealFrontierFogTrack(fogTrack);
+      },
+    });
+
+    // Live SimSnapshot path (converts rad->deg and extracts Euler attitude from quatLocalEnu)
+    const runwaySimSnap = new SimWorld({ craftId: 'xplane-0', siteId: 'desert' }).getSnapshot();
+    const initFromSim = hud.update(runwaySimSnap, 0.016);
+    expect(initFromSim.phase).toBe('pre-departure');
+    expect(Number.isFinite(initFromSim.distanceRemainingKm)).toBe(true);
+
+    expect(hud.element.querySelector('[data-frontier="route"]')?.textContent).toContain('Mojave Dry Lakebed');
+    expect(hud.element.querySelector('[data-frontier="route"]')?.textContent).toContain('Red Mesa Radar Peak');
+
+    // Pressing W inside an input element does NOT toggle warp
+    const inputEl = new StubElement('input');
+    const inputKey = Object.assign(new Event('keydown'), { code: 'KeyW', key: 'w' });
+    Object.defineProperty(inputKey, 'target', { value: inputEl, configurable: true });
+    winTarget.dispatchEvent(inputKey);
+    expect(hud.isWarpRequested()).toBe(false);
+
+    // Pressing W globally toggles warpRequested on
+    const wKey = Object.assign(new Event('keydown'), { code: 'KeyW', key: 'w' });
+    Object.defineProperty(wKey, 'target', { value: root, configurable: true });
+    winTarget.dispatchEvent(wKey);
+    expect(hud.isWarpRequested()).toBe(true);
+
+    // Mid-leg steady level cruise outside 8 km bubbles engages 8x warp
+    const midLat = (origin.latDeg + dest.latDeg) * 0.5;
+    const midLon = (origin.lonDeg + dest.lonDeg) * 0.5;
+    const cruiseSnap = hud.updateSample({
+      latDeg: midLat,
+      lonDeg: midLon,
+      aglM: 1_500,
+      airspeedMS: 95,
+      verticalSpeedMS: 0.4,
+      pitchDeg: 2,
+      bankDeg: 1,
+      headingDeg: 65,
+      onGround: false,
+      timeSec: 1_400,
+      fuelRemainingKg: 1_200,
+    });
+    expect(cruiseSnap.timeWarpFactor).toBe(8);
+    expect(hud.getTimeWarpFactor()).toBe(8);
+
+    // Steep bank instantaneously drops warp to 1x and resets warpRequested
+    const bankSnap = hud.updateSample({
+      latDeg: midLat + 0.05,
+      lonDeg: midLon + 0.05,
+      aglM: 1_500,
+      airspeedMS: 95,
+      verticalSpeedMS: 0.2,
+      pitchDeg: 2,
+      bankDeg: 22,
+      headingDeg: 65,
+      onGround: false,
+      timeSec: 1_420,
+      fuelRemainingKg: 1_180,
+    });
+    expect(bankSnap.timeWarpFactor).toBe(1);
+    expect(bankSnap.warpAutoDisengaged).toBe(true);
+    expect(hud.getTimeWarpFactor()).toBe(1);
+    expect(hud.isWarpRequested()).toBe(false);
+
+    // Re-enable warp in cruise, then enter 8 km terminal approach bubble -> drops to 1x
+    hud.setWarpRequested(true);
+    hud.updateSample({
+      latDeg: midLat + 0.08,
+      lonDeg: midLon + 0.08,
+      aglM: 1_400,
+      airspeedMS: 90,
+      verticalSpeedMS: 0,
+      pitchDeg: 1,
+      bankDeg: 0,
+      headingDeg: 65,
+      onGround: false,
+      timeSec: 1_460,
+      fuelRemainingKg: 1_140,
+    });
+    expect(hud.getTimeWarpFactor()).toBe(8);
+
+    const terminalSnap = hud.updateSample({
+      latDeg: dest.latDeg - 0.02,
+      lonDeg: dest.lonDeg - 0.02,
+      aglM: 600,
+      airspeedMS: 75,
+      verticalSpeedMS: -2,
+      pitchDeg: -2,
+      bankDeg: 0,
+      headingDeg: 60,
+      onGround: false,
+      timeSec: 1_750,
+      fuelRemainingKg: 1_000,
+    });
+    expect(terminalSnap.phase).toBe('terminal-approach');
+    expect(terminalSnap.timeWarpFactor).toBe(1);
+
+    // Safe touchdown at destination commits proven route + fog corridor EXACTLY ONCE
+    const landed1 = hud.updateSample({
+      latDeg: dest.latDeg,
+      lonDeg: dest.lonDeg,
+      aglM: 0,
+      airspeedMS: 12,
+      verticalSpeedMS: -1.5,
+      pitchDeg: 0,
+      bankDeg: 0,
+      headingDeg: 60,
+      onGround: true,
+      timeSec: 1_900,
+      fuelRemainingKg: 940,
+    });
+    expect(landed1.phase).toBe('arrived-proven');
+    expect(commitCalls).toBe(1);
+    expect(hud.isProvenCommitted()).toBe(true);
+    expect(hud.element.querySelector<HTMLElement>('[data-frontier="proven-badge"]')?.hidden).toBe(false);
+
+    // Subsequent grounded frames never double-credit
+    hud.updateSample({
+      latDeg: dest.latDeg,
+      lonDeg: dest.lonDeg,
+      aglM: 0,
+      airspeedMS: 0,
+      verticalSpeedMS: 0,
+      pitchDeg: 0,
+      bankDeg: 0,
+      headingDeg: 60,
+      onGround: true,
+      timeSec: 1_905,
+      fuelRemainingKg: 940,
+    });
+    expect(commitCalls).toBe(1);
+    expect(session.getFrontier().provenRoutes.length).toBe(1);
+    expect(getWorldCoverageFraction(session.getExploration(), 'aurelia')).toBeGreaterThan(coverageBefore);
+
+    hud.dispose();
+  });
+});
+
+describe('Wave 13 ExperienceController AAA audio cue wiring', () => {
+  it('forwards ivaActive to KarmanAudioEngine and edge-triggers stage clunk, RCS puff, and caution chime', () => {
+    const { root, winTarget } = installStubDom();
+    const audio = new KarmanAudioEngine(winTarget as unknown as Window);
+    const updateSpy = vi.spyOn(audio, 'update');
+    const clunkSpy = vi.spyOn(audio, 'triggerStageClunk');
+    const rcsSpy = vi.spyOn(audio, 'triggerRcsPuff');
+    const chimeSpy = vi.spyOn(audio, 'triggerCautionChime');
+
+    const canvas = new StubElement('canvas') as unknown as HTMLCanvasElement;
+    const camera = new PerspectiveCamera(48, 16 / 9, 0.1, 10_000);
+    const route = parseSceneRoute('?scene=flight&craft=orbiter-1&site=cape');
+
+    expect(ExperienceLayer).toBe(ExperienceController);
+    const exp = new ExperienceController({
+      root: root as unknown as HTMLElement,
+      canvas,
+      camera,
+      route,
+      audio,
+    });
+
+    const nominal = makeOrbitSnapshot(220_000, 220_000, {
+      simTimeSec: 10,
+      ambientPressurePa: 0,
+      dynamicPressurePa: 0,
+      gLoad: 0.1,
+      alphaRad: 0.01,
+    });
+
+    // External view forwards ivaActive = false
+    exp.update(nominal, 0.05);
+    expect(updateSpy).toHaveBeenLastCalledWith(nominal, 0, false);
+
+    // IVA view forwards ivaActive = true
+    exp.setIvaActive(true);
+    exp.update({ ...nominal, simTimeSec: 10.05 }, 0.05);
+    expect(updateSpy).toHaveBeenLastCalledWith(expect.objectContaining({ simTimeSec: 10.05 }), 0, true);
+
+    // Discrete cue delegates
+    exp.triggerStageClunk();
+    exp.triggerRcsPuff(0.7);
+    expect(clunkSpy).toHaveBeenCalledTimes(1);
+    expect(rcsSpy).toHaveBeenCalledWith(0.7);
+
+    // Edge-triggered caution chime fires once on high-Q entry and does not spam
+    const highQ = { ...nominal, simTimeSec: 11, dynamicPressurePa: 62_000 };
+    exp.update(highQ, 0.05);
+    exp.update({ ...highQ, simTimeSec: 11.1 }, 0.1);
+    exp.update({ ...highQ, simTimeSec: 11.2 }, 0.1);
+    expect(chimeSpy).toHaveBeenCalledTimes(1);
+
+    // Clearing caution + cooldown re-arms for stall entry
+    exp.update({ ...nominal, simTimeSec: 14.5 }, 3.3);
+    const stall = {
+      ...nominal,
+      simTimeSec: 15,
+      surfaceSpeedMS: 90,
+      dynamicPressurePa: 4_500,
+      alphaRad: 0.35,
+    };
+    exp.update(stall, 0.05);
+    expect(chimeSpy).toHaveBeenCalledTimes(2);
+
+    exp.dispose();
+  });
+});

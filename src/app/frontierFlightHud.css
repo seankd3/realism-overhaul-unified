@@ -1,0 +1,127 @@
+.km-frontier-hud {
+  position: absolute;
+  left: 50%;
+  top: 62px;
+  transform: translateX(-50%);
+  z-index: 3;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: linear-gradient(170deg, rgb(22 30 36 / 94%), rgb(12 16 20 / 94%));
+  border: 1px solid #89e8bc55;
+  box-shadow: 0 5px 16px #00000070, inset 0 1px #e2fff01a;
+  color: #fff6e3;
+  font: 500 11px/1.25 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.km-frontier-hud[hidden] {
+  display: none;
+}
+
+.km-fh-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.km-fh-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.km-fh-route {
+  font: 700 11.5px/1.15 system-ui, sans-serif;
+  color: #fff6e3;
+}
+
+.km-fh-phase {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid #5ce1ff55;
+  background: rgb(92 225 255 / 14%);
+  color: #9ce6ff;
+  font: 700 9.5px/1.25 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  letter-spacing: 0.05em;
+}
+
+.km-fh-phase[data-phase="arrived-proven"] {
+  border-color: #89e8bc88;
+  background: rgb(137 232 188 / 20%);
+  color: #9effcf;
+}
+
+.km-fh-phase[data-phase="hard-landing"] {
+  border-color: #ff858488;
+  background: rgb(255 133 132 / 18%);
+  color: #ff9c9b;
+}
+
+.km-fh-nav {
+  font: 600 10.5px/1.2 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  color: #c5d6df;
+}
+
+.km-fh-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.km-fh-warp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid #ffc47766;
+  background: rgb(255 196 119 / 14%);
+  color: #ffd89b;
+  font: 700 10.5px/1.2 ui-monospace, monospace;
+  cursor: pointer;
+}
+
+.km-fh-warp:hover {
+  border-color: #ffc477bb;
+  background: rgb(255 196 119 / 24%);
+  color: #fff6e3;
+}
+
+.km-fh-warp[aria-pressed="true"] {
+  border-color: #89e8bcbb;
+  background: rgb(137 232 188 / 24%);
+  color: #b7ffda;
+}
+
+.km-fh-warp kbd {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgb(0 0 0 / 35%);
+  border: 1px solid #ffffff2e;
+  font-size: 9.5px;
+  color: inherit;
+}
+
+.km-fh-warp-state {
+  font: 600 10px/1.2 ui-monospace, monospace;
+  color: #9cb4c8;
+}
+
+.km-fh-warp-state[data-warping="true"] {
+  color: #89e8bc;
+}
+
+.km-fh-proven {
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid #89e8bc99;
+  background: rgb(28 92 66 / 70%);
+  color: #b7ffda;
+  font: 700 10px/1.2 ui-monospace, monospace;
+  letter-spacing: 0.05em;
+}

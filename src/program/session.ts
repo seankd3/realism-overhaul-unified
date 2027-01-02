@@ -39,6 +39,7 @@ import {
   storeEngineMaturity, syncCertifiedEnginesForMaturity,
 } from './sessionWave6.ts';
 import type { ControlCenterLevel, ExplorationFogState, ExplorationWorldId, SatelliteRole } from './explorationFog.ts';
+import { applyFrontierFogTrack, type FrontierFogRevealPoint } from './frontierFlight.ts';
 import {
   advanceFactoryDays as advanceFactoryStateDays, assignProductionLine, deliverMaterials,
   getFactoryCapabilities, removeProductionLine, setProductionLinePaused,
@@ -181,6 +182,7 @@ export class GameSession {
     this.wave8 = out.wave8; this.programState = out.programState; return out.result;
   }
   revealExplorationByFlight(worldId: ExplorationWorldId, latDeg: number, lonDeg: number, radiusKm: number): ExplorationFogState { this.wave8 = applyRevealExplorationByFlight(this.wave8, worldId, latDeg, lonDeg, radiusKm); return this.getExploration(); }
+  revealFrontierFogTrack(track: readonly FrontierFogRevealPoint[]): ExplorationFogState { this.wave8 = { ...this.wave8, exploration: applyFrontierFogTrack(this.wave8.exploration, track) }; return this.getExploration(); }
   recordSatelliteScan(worldId: ExplorationWorldId, inclinationDeg: number, swathWidthKm: number, role: SatelliteRole): ExplorationFogState { this.wave8 = applySatelliteScanWithFrontier(this.wave8, this.frontier, worldId, inclinationDeg, swathWidthKm, role); return this.getExploration(); }
   recordProvenLaunch(familyId: string): number { const out = applyRecordProvenLaunch(this.wave8, familyId); this.wave8 = out.wave8; return out.count; }
   recordManualDocking(): number { const out = applyRecordManualDocking(this.wave8); this.wave8 = out.wave8; return out.count; }

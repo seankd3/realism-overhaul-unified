@@ -1,5 +1,6 @@
 import type { SceneMountContext, MountedScene } from './scenes.ts';
 import { summarizeBlueprintMass, XPLANE_0 } from '../data/craft.ts';
+import { getFrontierAirfield } from '../data/frontierNetwork.ts';
 import {
   createContractsWorkspace,
   ORBITER_FAIRING_DIAMETER_M,
@@ -107,12 +108,16 @@ export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
       },
       onFlyRoute(leg) {
         const aircraft = resolveAircraftBlueprint();
+        const origin = getFrontierAirfield(leg.fromId);
+        const site = origin.role === 'hub' ? (origin.id === 'cape' ? 'cape' : 'desert') : (origin.hubId ?? 'desert');
         navigate({
           scene: 'flight',
-          site: leg.fromId === 'cape' ? 'cape' : 'desert',
+          site,
           craft: 'xplane-0',
           time: route.time,
           autostart: false,
+          frontierFrom: leg.fromId,
+          frontierTo: leg.toId,
           ...(aircraft.customId ? { customCraftId: aircraft.customId } : {}),
         });
       },

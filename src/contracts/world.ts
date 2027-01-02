@@ -2,6 +2,18 @@ export type BodyId = 'earth' | 'moon' | 'sun';
 
 export type SiteId = 'cape' | 'desert';
 
+export const FRONTIER_AIRFIELD_IDS = [
+  'cape',
+  'desert',
+  'red-mesa-radar',
+  'saltwater-dock',
+  'canyon-ore',
+  'north-ridge',
+  'atoll-pad',
+] as const;
+
+export type FrontierAirfieldId = (typeof FRONTIER_AIRFIELD_IDS)[number];
+
 export type Vec3Tuple = readonly [number, number, number];
 
 export interface EphemerisOrbitDef {
