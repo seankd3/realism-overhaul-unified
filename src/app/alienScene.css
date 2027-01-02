@@ -4,6 +4,7 @@
   --al-cyan: #7ec8e3;
   --al-amber: #ffc477;
   --al-green: #89e8bc;
+  --al-red: #ff7a7a;
   --al-mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
   position: absolute;
   inset: 0;
@@ -92,7 +93,7 @@
   position: absolute;
   top: 72px;
   left: 14px;
-  width: 326px;
+  width: 344px;
   padding: 12px 14px;
   pointer-events: auto;
 }
@@ -120,21 +121,26 @@
   margin-bottom: 10px;
 }
 
-.km-alien-world-btns button {
+.km-alien-world-btns button,
+.km-alien-flight-btns button {
   appearance: none;
-  width: 100%;
-  text-align: left;
   border: 1px solid rgb(238 220 186 / 26%);
   border-radius: 6px;
   background: rgb(255 246 227 / 6%);
   color: var(--al-ink);
-  font: 600 12px/1.25 var(--al-mono);
-  padding: 8px 10px;
+  font: 600 11.5px/1.25 var(--al-mono);
+  padding: 7px 10px;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.km-alien-world-btns button:hover {
+.km-alien-world-btns button {
+  width: 100%;
+  text-align: left;
+}
+
+.km-alien-world-btns button:hover,
+.km-alien-flight-btns button:hover {
   background: rgb(126 200 227 / 16%);
   border-color: rgb(126 200 227 / 55%);
   color: var(--al-cyan);
@@ -148,17 +154,70 @@
 
 .km-alien-summary {
   margin: 0 0 6px;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 11.5px;
+  line-height: 1.38;
   color: var(--al-dim);
 }
 
 .km-alien-craft {
-  margin: 0;
+  margin: 0 0 8px;
   padding-top: 7px;
   border-top: 1px solid rgb(238 220 186 / 16%);
   font: 600 11px var(--al-mono);
   color: var(--al-green);
+}
+
+.km-alien-suitability {
+  padding: 8px 10px;
+  margin-bottom: 9px;
+  border-radius: 6px;
+  background: rgb(18 32 26 / 82%);
+  border: 1px solid rgb(137 232 188 / 38%);
+}
+
+.km-alien-suitability[data-tone="warn"] {
+  background: rgb(42 26 16 / 84%);
+  border-color: rgb(255 196 119 / 52%);
+}
+
+.km-alien-suit-badge {
+  display: block;
+  font: 700 10.5px/1.3 var(--al-mono);
+  letter-spacing: 0.05em;
+  color: var(--al-green);
+}
+
+.km-alien-suitability[data-tone="warn"] .km-alien-suit-badge {
+  color: var(--al-amber);
+}
+
+.km-alien-suit-detail {
+  margin: 4px 0 0;
+  font: 500 10.5px/1.3 var(--al-mono);
+  color: var(--al-dim);
+}
+
+.km-alien-flight-btns {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.km-alien-btn-fly {
+  background: rgb(137 232 188 / 16%) !important;
+  border-color: rgb(137 232 188 / 58%) !important;
+  color: var(--al-green) !important;
+}
+
+.km-alien-btn-fly:hover {
+  background: rgb(137 232 188 / 26%) !important;
+}
+
+.km-alien-flight-status {
+  margin: 0;
+  font: 600 10.5px/1.3 var(--al-mono);
+  color: var(--al-cyan);
 }
 
 .km-alien-bottom {
@@ -201,6 +260,9 @@
   color: var(--al-ink);
   white-space: nowrap;
 }
+
+.km-alien-cell dd[data-phase="airborne"] { color: var(--al-cyan); }
+.km-alien-cell dd[data-phase="landed"] { color: var(--al-green); }
 
 .km-alien-hint {
   font: 600 11px var(--al-mono);

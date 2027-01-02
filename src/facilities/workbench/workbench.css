@@ -102,7 +102,7 @@
 }
 .km-wb-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   background: var(--panel);
@@ -259,3 +259,55 @@
 .km-wb-badge.is-bad { background: #3b1c1c; color: var(--red); }
 .km-wb-meta { font: 11px var(--mono); color: var(--dim); }
 .km-wb-issues { color: var(--red); font: 600 11px var(--mono); }
+
+.km-wb-rel {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.km-wb-rel strong { font: 700 11px/1.3 var(--mono); letter-spacing: 0.04em; }
+.km-wb-rel.is-proven { background: #133526; border-color: var(--green); color: var(--green); }
+.km-wb-rel.is-risk { background: #352414; border-color: var(--amber); color: var(--amber); }
+.km-wb-risk-list {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  font: 500 10.5px/1.35 var(--mono);
+  color: var(--dim);
+}
+.km-wb-risk-list li.is-crit { color: var(--red); }
+
+.km-wb-sys-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.km-wb-sys-cell {
+  background: #14181b;
+  border: 1px solid #eee1bb1f;
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.km-wb-sys-cell span { font: 600 9px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+.km-wb-sys-cell strong { font: 700 13.5px/1.2 var(--mono); color: var(--ink); }
+.km-wb-sys-cell small { font: 9.5px var(--mono); color: var(--muted); }
+.km-wb-sys-cell.is-good strong { color: var(--green); }
+.km-wb-sys-cell.is-bad strong { color: var(--red); }
+
+.km-wb-les-btn {
+  background: rgb(255 122 122 / 14%) !important;
+  border-color: rgb(255 122 122 / 55%) !important;
+  color: #ffb4b4 !important;
+  font-weight: 700 !important;
+}
+.km-wb-les-out {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #14181b;
+  border: 1px solid #eee1bb24;
+  font: 600 10.5px/1.35 var(--mono);
+  color: var(--dim);
+}
+.km-wb-les-out.is-good { border-color: var(--green); color: var(--green); background: #133526; }
+.km-wb-les-out.is-bad { border-color: var(--red); color: var(--red); background: #361d1d; }

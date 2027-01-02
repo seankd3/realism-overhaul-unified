@@ -85,6 +85,7 @@ export class SpaceCenterHud {
         <button type="button" data-facility="docking">Orbital Docking</button>
         <button type="button" data-facility="frontier">Frontier</button>
         <button type="button" data-facility="reentry">Reentry</button>
+        <button type="button" data-facility="recovery">Booster Recovery</button>
         <button type="button" data-facility="lunar">Cinder Moon</button>
         <button type="button" data-facility="alien">Alien Worlds</button>
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
@@ -152,7 +153,7 @@ export class SpaceCenterHud {
       () => options.onOpenShowroom(),
       { signal },
     );
-    for (const scene of ['spaceport', 'workbench', 'heritage', 'contracts', 'frontier', 'lunar', 'reentry', 'alien', 'ops', 'docking'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
+    for (const scene of ['spaceport', 'workbench', 'heritage', 'contracts', 'frontier', 'lunar', 'reentry', 'recovery', 'alien', 'ops', 'docking'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
       this.element.querySelector(`button[data-facility="${scene}"]`)!.addEventListener(
         'click',
         () => options.onNavigate(resolveSlice2Route(scene, options.time)),

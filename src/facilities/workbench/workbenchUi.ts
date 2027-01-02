@@ -7,9 +7,11 @@ import {
   type HullViewMode, type InternalModuleKind, type RailId, type SafetyRuleCategory,
   type WorkbenchBuses, type WorkbenchDesign, type WorkbenchDesignEvaluation, type WorkbenchTemplateId,
 } from './workbenchModel.ts';
+import type { LaunchEscapeResult, SpacecraftSystemsDesign } from '../../program/spacecraftSystems.ts';
+import { renderWorkbenchSystemsTab } from './workbenchSystemsPanel.ts';
 import './workbench.css';
 
-export type WorkbenchTabId = 'hull' | 'buses' | 'rules';
+export type WorkbenchTabId = 'hull' | 'buses' | 'rules' | 'systems';
 
 export interface WorkbenchUiState {
   readonly design: WorkbenchDesign;
@@ -19,6 +21,8 @@ export interface WorkbenchUiState {
   readonly activeRail: RailId;
   readonly capabilities: ProgramCapabilities;
   readonly savedComponents?: readonly SavedComponentEntry[];
+  readonly systemsOverrides?: Partial<SpacecraftSystemsDesign>;
+  readonly lastAbortResult?: LaunchEscapeResult | null;
 }
 
 export interface WorkbenchUiCallbacks {
@@ -36,6 +40,8 @@ export interface WorkbenchUiCallbacks {
   readonly onToggleBus: (bus: keyof WorkbenchBuses) => void;
   readonly onToggleRule: (ruleId: string) => void;
   readonly onAddRule: (category: SafetyRuleCategory, conditionLabel: string, actionLabel: string) => void;
+  readonly onUpdateSystems?: (patch: Partial<SpacecraftSystemsDesign>) => void;
+  readonly onTestPadAbort?: () => void;
   readonly onSaveComponent?: () => void;
   readonly onNavigate?: (scene: SceneId) => void;
 }
@@ -44,12 +50,8 @@ const RULE_COLOR: Record<SafetyRuleCategory, string> = {
   abort: '#ff7a7a', reentry: '#4be3ff', avionics: '#6ee8a8', power: '#ffc477', thermal: '#7ec8e3',
 };
 const PANEL_TIERS = { none: 1, analog: 1, digital: 3, glass: 4 } as const;
-const CUSTOM_CONDITIONS = [
-  'Dynamic Pressure > 45 kPa', 'Cabin Pressure < 65 kPa', 'RCS Propellant < 10%', 'Heatshield Temp > 2200 K',
-];
-const CUSTOM_ACTIONS = [
-  'Arm Backup Parachute Mortar', 'Seal Inter-Cabin Bulkhead', 'Orient Heatshield Retrograde', 'Transmit Mayday Beacon',
-];
+const CUSTOM_CONDITIONS = ['Dynamic Pressure > 45 kPa', 'Cabin Pressure < 65 kPa', 'RCS Propellant < 10%', 'Heatshield Temp > 2200 K'];
+const CUSTOM_ACTIONS = ['Arm Backup Parachute Mortar', 'Seal Inter-Cabin Bulkhead', 'Orient Heatshield Retrograde', 'Transmit Mayday Beacon'];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -129,8 +131,12 @@ export class WorkbenchUi {
 
     const deck = el('aside', 'km-wb-deck');
     const tabs = el('div', 'km-wb-tabs');
-    for (const [id, label] of [['hull', '1. Hull & Rails'], ['buses', '2. Buses & Bay'], ['rules', '3. Safety Cards']] as const) {
-      const b = mkBtn(label, () => { this.activeTab = id; if (this.lastState) this.render(this.lastState); }, 'km-wb-tab');
+    for (const [id, label] of [
+      ['hull', '1. Hull & Rails'], ['buses', '2. Buses & Bay'],
+      ['rules', '3. Safety Cards'], ['systems', '4. Systems & ECLSS'],
+    ] as const) {
+      const b = mkBtn(label, () => this.setActiveTab(id), 'km-wb-tab');
+      b.dataset.wbTab = id;
       this.tabBtns.set(id, b); tabs.append(b);
     }
     this.deckBody = el('div');
@@ -140,6 +146,13 @@ export class WorkbenchUi {
     this.strip = el('footer', 'km-wb-strip');
     this.host.append(top, deck, this.strip);
   }
+
+  setActiveTab(tab: WorkbenchTabId): void {
+    this.activeTab = tab;
+    if (this.lastState) this.render(this.lastState);
+  }
+
+  getActiveTab(): WorkbenchTabId { return this.activeTab; }
 
   render(state: WorkbenchUiState): void {
     this.lastState = state;
@@ -158,14 +171,19 @@ export class WorkbenchUi {
     for (const [t, b] of this.tabBtns) b.classList.toggle('is-active', t === this.activeTab);
 
     this.renderStrip(state);
-    const editingRange = document.activeElement instanceof HTMLInputElement
+    const editingRange = typeof HTMLInputElement !== 'undefined'
+      && document.activeElement instanceof HTMLInputElement
       && document.activeElement.type === 'range' && this.deckBody.contains(document.activeElement);
     if (editingRange) return;
 
     this.deckBody.replaceChildren();
     if (this.activeTab === 'hull') this.renderHullTab(state);
     else if (this.activeTab === 'buses') this.renderBusesTab(state);
-    else this.renderRulesTab(state);
+    else if (this.activeTab === 'rules') this.renderRulesTab(state);
+    else renderWorkbenchSystemsTab(this.deckBody, {
+      design: state.design, evaluation: state.evaluation, capabilities: state.capabilities,
+      overrides: state.systemsOverrides ?? {}, lastAbortResult: state.lastAbortResult ?? null,
+    }, { onUpdateSystems: p => this.cb.onUpdateSystems?.(p), onTestPadAbort: () => this.cb.onTestPadAbort?.() });
   }
 
   private renderStrip(state: WorkbenchUiState): void {
@@ -301,75 +319,58 @@ export class WorkbenchUi {
     const head = el('h3', '', '3-Bus Conduit Routing');
     head.append(el('span', `km-wb-badge ${ev.bus.faultToleranceScore === 100 ? 'is-good' : 'is-bad'}`, `FT ${ev.bus.faultToleranceScore}%`));
     busCard.append(head);
-
     for (const [key, title, desc, color] of [
       ['powerRedundant', 'Power Bus (Amber)', 'Dual redundant rail vs. single string', '#ffb74d'],
       ['coolantLoop', 'Coolant Loop (Cyan)', 'Active thermal circulation loop (+18 kg)', '#4be3ff'],
       ['backupAvionics', 'Backup Avionics (Emerald)', 'Independent failover guidance string', '#6ee8a8'],
     ] as const) {
-      const on = design.buses[key];
-      const item = el('div', 'km-wb-bus-item');
+      const on = design.buses[key], item = el('div', 'km-wb-bus-item'), info = el('div', 'km-wb-bus-info');
       item.style.setProperty('--bus-color', color);
-      const info = el('div', 'km-wb-bus-info');
       info.append(el('strong', '', title), el('small', '', desc));
       const toggle = el('button', `km-wb-toggle ${on ? 'is-on' : 'is-off'}`, on ? 'REDUNDANT' : 'SPF / OFF');
-      toggle.type = 'button';
-      toggle.addEventListener('click', () => this.cb.onToggleBus(key));
-      item.append(info, toggle);
-      busCard.append(item);
+      toggle.type = 'button'; toggle.addEventListener('click', () => this.cb.onToggleBus(key));
+      item.append(info, toggle); busCard.append(item);
     }
     busCard.append(el('div', ev.bus.singlePointFailures.length > 0 ? 'km-wb-issues' : 'km-wb-meta',
-      ev.bus.singlePointFailures.length > 0
-        ? `SPF: ${ev.bus.singlePointFailures.join(' · ')}`
+      ev.bus.singlePointFailures.length > 0 ? `SPF: ${ev.bus.singlePointFailures.join(' · ')}`
         : `Zero Single-Point Failures · Bus +${ev.bus.massKg} kg / ${ev.bus.powerW} W`));
     this.deckBody.append(busCard);
 
-    const bayCard = el('section', 'km-wb-card');
-    bayCard.append(el('h3', '', 'Instrument Bay & Expendables'));
-    const row = el('div', 'km-wb-grid2');
+    const bayCard = el('section', 'km-wb-card'), row = el('div', 'km-wb-grid2'), s = design.spec;
+    bayCard.append(el('h3', '', 'Instrument Bay & Expendables'), row);
     row.append(
       makeSelect((['none', 'analog', 'digital', 'glass'] as const).map(p => {
-        const ok = PANEL_TIERS[p] <= caps.flightComputerTier || p === design.spec.panel;
-        return { value: p, label: ok ? `Panel: ${p}` : `${p} (T${PANEL_TIERS[p]})`, selected: p === design.spec.panel, disabled: !ok || (design.spec.kind === 'probe-bus' && p !== 'none') };
+        const ok = PANEL_TIERS[p] <= caps.flightComputerTier || p === s.panel;
+        return { value: p, label: ok ? `Panel: ${p}` : `${p} (T${PANEL_TIERS[p]})`, selected: p === s.panel, disabled: !ok || (s.kind === 'probe-bus' && p !== 'none') };
       }), v => this.cb.onUpdateSpec({ panel: v as WorkbenchComponentSpec['panel'] })),
-      makeSelect(([1, 2, 3] as const).map(n => ({ value: String(n), label: `${n}× Flight Computer`, selected: n === design.spec.computers })),
+      makeSelect(([1, 2, 3] as const).map(n => ({ value: String(n), label: `${n}× Flight Computer`, selected: n === s.computers })),
         v => this.cb.onUpdateSpec({ computers: Number(v) as 1 | 2 | 3 })),
     );
-    bayCard.append(row);
-    const s = design.spec;
-    this.addSlider(bayCard, 'Battery Pack', 0, 320, 5, s.batteryKg, 'kg', v => this.cb.onUpdateSpec({ batteryKg: v }));
-    this.addSlider(bayCard, 'Fuel Cell Reactants', 0, 80, 2, s.fuelCellReactantsKg, 'kg', v => this.cb.onUpdateSpec({ fuelCellReactantsKg: v }));
-    this.addSlider(bayCard, 'O2 Breathing Stock', 0, 80, 2, s.oxygenKg, 'kg', v => this.cb.onUpdateSpec({ oxygenKg: v }));
-    this.addSlider(bayCard, 'Water & Storm Wall', 0, 200, 5, s.waterKg, 'kg', v => this.cb.onUpdateSpec({ waterKg: v }));
-    this.addSlider(bayCard, 'Radiation Shielding', 0, 400, 10, s.radiationShieldKg, 'kg', v => this.cb.onUpdateSpec({ radiationShieldKg: v }));
-    this.addSlider(bayCard, 'RCS Propellant', 0, 120, 2, s.rcsPropellantKg, 'kg', v => this.cb.onUpdateSpec({ rcsPropellantKg: v }));
+    for (const [label, max, step, val, key] of [
+      ['Battery Pack', 320, 5, s.batteryKg, 'batteryKg'], ['Fuel Cell Reactants', 80, 2, s.fuelCellReactantsKg, 'fuelCellReactantsKg'],
+      ['O2 Breathing Stock', 80, 2, s.oxygenKg, 'oxygenKg'], ['Water & Storm Wall', 200, 5, s.waterKg, 'waterKg'],
+      ['Radiation Shielding', 400, 10, s.radiationShieldKg, 'radiationShieldKg'], ['RCS Propellant', 120, 2, s.rcsPropellantKg, 'rcsPropellantKg'],
+    ] as const) this.addSlider(bayCard, label, 0, max, step, val, 'kg', v => this.cb.onUpdateSpec({ [key]: v }));
     this.deckBody.append(bayCard);
   }
 
   private renderRulesTab(state: WorkbenchUiState): void {
-    const { design, evaluation: ev } = state;
-    const card = el('section', 'km-wb-card');
+    const { design, evaluation: ev } = state, card = el('section', 'km-wb-card');
     const head = el('h3', '', 'IF → THEN Flight Safety Cards');
-    head.append(el('span', `km-wb-badge ${ev.safety.status === 'nominal' ? 'is-good' : 'is-bad'}`,
-      `${ev.safety.armedCount}/${ev.safety.totalCount} ARMED`));
+    head.append(el('span', `km-wb-badge ${ev.safety.status === 'nominal' ? 'is-good' : 'is-bad'}`, `${ev.safety.armedCount}/${ev.safety.totalCount} ARMED`));
     card.append(head);
-
     for (const rule of design.rules) {
       const blocked = ev.safety.blockedRuleIds.includes(rule.id);
       const box = el('div', `km-wb-rule${rule.enabled ? '' : ' is-off'}${blocked ? ' is-blocked' : ''}`);
       box.style.setProperty('--rule-color', RULE_COLOR[rule.category]);
       const top = el('div', 'km-wb-rule-top');
-      top.append(
-        el('span', 'km-wb-rule-if', `IF ${rule.conditionLabel}`),
-        el('span', `km-wb-badge ${rule.enabled && !blocked ? 'is-good' : blocked ? 'is-bad' : ''}`,
-          blocked ? 'NO BUS' : rule.enabled ? 'ARMED' : 'OFF'),
-      );
+      top.append(el('span', 'km-wb-rule-if', `IF ${rule.conditionLabel}`),
+        el('span', `km-wb-badge ${rule.enabled && !blocked ? 'is-good' : blocked ? 'is-bad' : ''}`, blocked ? 'NO BUS' : rule.enabled ? 'ARMED' : 'OFF'));
       box.append(top, el('div', 'km-wb-rule-then', `→ ${rule.actionLabel}`));
       if (blocked && rule.requiresBus) box.append(el('div', 'km-wb-rule-warn', `Requires ${rule.requiresBus} enabled in Tab 2`));
       box.addEventListener('click', () => this.cb.onToggleRule(rule.id));
       card.append(box);
     }
-
     const condSel = makeSelect(CUSTOM_CONDITIONS.map(c => ({ value: c, label: `IF ${c}` })), () => {});
     const actSel = makeSelect(CUSTOM_ACTIONS.map(a => ({ value: a, label: `→ ${a}` })), () => {});
     const addBtn = el('button', '', '+ Add Safety Card'); addBtn.type = 'button';

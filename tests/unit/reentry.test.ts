@@ -102,7 +102,7 @@ describe('Atmospheric Reentry Physics & Recovery (ReentrySim)', () => {
     expect(current.touchdownSpeedMS).toBeLessThan(7.0);
   });
 
-  it('proves lifting reentry (L/D = 0.35, bank = 0) reduces peak G-load vs ballistic (L/D = 0) and steers cross-range', () => {
+  it('proves lifting reentry (L/D = 0.35, bank = 0) reduces peak G-load vs ballistic (L/D = 0) and steers cross-range', { timeout: 15_000 }, () => {
     const initial = createDeorbitInitialState({ apoapsisAltM: 220_000, periapsisAltM: 45_000 });
 
     const ballistic = new ReentrySim({

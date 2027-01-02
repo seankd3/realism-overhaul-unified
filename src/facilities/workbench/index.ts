@@ -19,11 +19,27 @@ import {
   type RailId,
   type WorkbenchDesign,
 } from './workbenchModel.ts';
+import type { LaunchEscapeResult, SpacecraftSystemsDesign } from '../../program/spacecraftSystems.ts';
 import { WorkbenchScene } from './workbenchScene.ts';
-import { WorkbenchUi } from './workbenchUi.ts';
+import {
+  computeWorkbenchSystems,
+  normalizeSystemsPatch,
+  runWorkbenchPadAbortTest,
+  type ComputedWorkbenchSystems,
+} from './workbenchSystemsPanel.ts';
+import { WorkbenchUi, type WorkbenchTabId } from './workbenchUi.ts';
 
 export * from './workbenchModel.ts';
 export { WorkbenchScene, type WorkbenchSceneOptions } from './workbenchScene.ts';
+export {
+  computeWorkbenchSystems,
+  normalizeSystemsPatch,
+  renderWorkbenchSystemsTab,
+  runWorkbenchPadAbortTest,
+  type ComputedWorkbenchSystems,
+  type WorkbenchSystemsPanelCallbacks,
+  type WorkbenchSystemsPanelState,
+} from './workbenchSystemsPanel.ts';
 export { WorkbenchUi, type WorkbenchTabId, type WorkbenchUiCallbacks, type WorkbenchUiState } from './workbenchUi.ts';
 
 export interface WorkbenchWorkspaceOptions {
@@ -42,6 +58,10 @@ export interface WorkbenchWorkspace {
   update(dtSec: number): void;
   getDesign(): WorkbenchDesign;
   setSavedComponents(entries: readonly SavedComponentEntry[]): void;
+  setActiveTab(tab: WorkbenchTabId): void;
+  updateSystems(patch: Partial<SpacecraftSystemsDesign>): ComputedWorkbenchSystems;
+  getSystemsEvaluation(): ComputedWorkbenchSystems;
+  testPadAbort(): LaunchEscapeResult;
   dispose(): void;
 }
 
@@ -52,6 +72,9 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
   let viewMode: HullViewMode = 'cutaway';
   let selectedSlotId: string | null = design.slots[0]?.slotId ?? null;
   let activeRail: RailId = 'ventral';
+  let systemsOverrides: Partial<SpacecraftSystemsDesign> = {};
+  let lastAbortResult: LaunchEscapeResult | null = null;
+  let lastEvaluation = evaluateWorkbenchDesign(design, capabilities);
 
   const wbScene = new WorkbenchScene({
     scene: options.scene,
@@ -68,9 +91,34 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
   });
 
   const sync = () => {
-    const evaluation = evaluateWorkbenchDesign(design, capabilities);
-    wbScene.setDesign(design, evaluation, viewMode, selectedSlotId);
-    wbUi.render({ design, evaluation, viewMode, selectedSlotId, activeRail, capabilities, savedComponents });
+    lastEvaluation = evaluateWorkbenchDesign(design, capabilities);
+    wbScene.setDesign(design, lastEvaluation, viewMode, selectedSlotId);
+    wbUi.render({
+      design,
+      evaluation: lastEvaluation,
+      viewMode,
+      selectedSlotId,
+      activeRail,
+      capabilities,
+      savedComponents,
+      systemsOverrides,
+      lastAbortResult,
+    });
+  };
+
+  const applySystemsPatch = (patch: Partial<SpacecraftSystemsDesign>): ComputedWorkbenchSystems => {
+    const current = computeWorkbenchSystems(design, capabilities, systemsOverrides).design;
+    systemsOverrides = { ...systemsOverrides, ...normalizeSystemsPatch(current, patch) };
+    lastAbortResult = null;
+    sync();
+    return computeWorkbenchSystems(design, capabilities, systemsOverrides);
+  };
+
+  const runPadAbort = (): LaunchEscapeResult => {
+    const sys = computeWorkbenchSystems(design, capabilities, systemsOverrides).design;
+    lastAbortResult = runWorkbenchPadAbortTest(sys.abortSystem, lastEvaluation.totalWetMassKg);
+    sync();
+    return lastAbortResult;
   };
 
   const wbUi = new WorkbenchUi(options.root, {
@@ -81,6 +129,8 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
     onLoadTemplate: templateId => {
       design = createWorkbenchDesign(templateId);
       selectedSlotId = design.slots[0]?.slotId ?? null;
+      systemsOverrides = {};
+      lastAbortResult = null;
       sync();
     },
     onLoadSaved: id => {
@@ -88,6 +138,8 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
       if (!saved) return;
       design = cloneWorkbenchDesign(saved.design);
       selectedSlotId = design.slots[0]?.slotId ?? null;
+      systemsOverrides = {};
+      lastAbortResult = null;
       sync();
     },
     onViewModeChange: mode => {
@@ -141,6 +193,8 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
       };
       sync();
     },
+    onUpdateSystems: patch => { applySystemsPatch(patch); },
+    onTestPadAbort: () => { runPadAbort(); },
     onSaveComponent: () => {
       const savedIds = new Set(savedComponents.map(entry => entry.id));
       const keepId = savedIds.has(design.id);
@@ -163,6 +217,18 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
     setSavedComponents(entries) {
       savedComponents = [...entries];
       sync();
+    },
+    setActiveTab(tab) {
+      wbUi.setActiveTab(tab);
+    },
+    updateSystems(patch) {
+      return applySystemsPatch(patch);
+    },
+    getSystemsEvaluation() {
+      return computeWorkbenchSystems(design, capabilities, systemsOverrides);
+    },
+    testPadAbort() {
+      return runPadAbort();
     },
     dispose() {
       wbUi.dispose();

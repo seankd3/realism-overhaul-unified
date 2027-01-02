@@ -17,6 +17,7 @@ import { mountAlienScene } from './alienScene.ts';
 import { mountDockingScene } from './dockingScene.ts';
 import { mountLunarScene } from './lunarScene.ts';
 import { mountOpsGlobeScene } from './opsGlobeScene.ts';
+import { mountRecoveryScene } from './recoveryScene.ts';
 import { mountReentryScene } from './reentryScene.ts';
 import { navigate, routeForScene, saveSession } from './sessionHost.ts';
 
@@ -47,6 +48,10 @@ export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
 
   if (route.scene === 'docking') {
     return mountDockingScene(ctx);
+  }
+
+  if (route.scene === 'recovery') {
+    return mountRecoveryScene(ctx);
   }
 
   if (route.scene === 'frontier') {
