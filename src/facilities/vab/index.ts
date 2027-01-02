@@ -1,0 +1,105 @@
+import type { PerspectiveCamera, Scene } from 'three/webgpu';
+import type { VesselBlueprint } from '../../contracts/hardware.ts';
+import type { SceneId, VabMode } from '../../contracts/scenes.ts';
+import type { CertifiedEngineEntry } from '../../contracts/session.ts';
+import type { ProgramCapabilities } from '../../data/tech.ts';
+import { VabEditor } from './vabEditor.ts';
+import { VabScene } from './vabScene.ts';
+import { VabUi } from './vabUi.ts';
+import { evaluateWindTunnel } from './windTunnel.ts';
+
+export * from './vabEditor.ts';
+export * from './windTunnel.ts';
+export { VabScene } from './vabScene.ts';
+export { VabUi } from './vabUi.ts';
+
+export interface VabWorkspaceOptions {
+  readonly scene: Scene;
+  readonly camera: PerspectiveCamera;
+  readonly root: HTMLElement;
+  readonly canvas: HTMLElement;
+  readonly mode?: VabMode;
+  readonly initialCraft?: VesselBlueprint;
+  readonly certifiedEngines?: readonly CertifiedEngineEntry[];
+  readonly capabilities?: ProgramCapabilities;
+  readonly onSaveCraft?: (blueprint: VesselBlueprint, mode: VabMode) => void;
+  readonly onLaunchCraft?: (blueprint: VesselBlueprint, mode: VabMode) => void;
+  readonly onNavigate?: (scene: SceneId) => void;
+}
+
+export interface VabWorkspace {
+  update(dtSec: number): void;
+  getEditor(): VabEditor;
+  dispose(): void;
+}
+
+export function createVabWorkspace(options: VabWorkspaceOptions): VabWorkspace {
+  const editor = new VabEditor({
+    initialCraft: options.initialCraft,
+    mode: options.mode,
+    capabilities: options.capabilities,
+  });
+
+  let mach = 0.6;
+  let fuelFraction = 1.0;
+  let showWindTunnel = true;
+  let lastBlueprint: VesselBlueprint | null = null;
+  let lastMode: VabMode | null = null;
+
+  const vabScene = new VabScene({
+    scene: options.scene,
+    camera: options.camera,
+    canvas: options.canvas,
+    onSelectPart: partId => editor.selectPart(partId),
+  });
+
+  const sync = () => {
+    const bp = editor.getBlueprint();
+    const mode = editor.getMode();
+    const selectedId = editor.getSelectedPartId();
+    if (bp !== lastBlueprint || mode !== lastMode) {
+      vabScene.setCraft(bp, mode, selectedId);
+      lastBlueprint = bp;
+      lastMode = mode;
+    } else {
+      vabScene.setSelectedPart(bp, selectedId);
+    }
+    const windTunnel = evaluateWindTunnel(bp, { mach, fuelFraction });
+    vabScene.setWindTunnel(windTunnel, showWindTunnel);
+    vabUi.render({ mach, fuelFraction, showWindTunnel, windTunnel });
+  };
+
+  const vabUi = new VabUi(
+    options.root,
+    editor,
+    options.certifiedEngines ?? [],
+    {
+      onWindTunnelChange: patch => {
+        if (patch.mach !== undefined) mach = patch.mach;
+        if (patch.fuelFraction !== undefined) fuelFraction = patch.fuelFraction;
+        if (patch.showWindTunnel !== undefined) showWindTunnel = patch.showWindTunnel;
+        sync();
+      },
+      onSaveCraft: options.onSaveCraft,
+      onLaunchCraft: options.onLaunchCraft,
+      onNavigate: options.onNavigate,
+    },
+  );
+
+  const unsubscribe = editor.subscribe(sync);
+  sync();
+
+  return {
+    update(dtSec: number) {
+      vabScene.update(dtSec);
+    },
+    getEditor() {
+      return editor;
+    },
+    dispose() {
+      unsubscribe();
+      vabUi.dispose();
+      vabScene.dispose();
+    },
+  };
+}

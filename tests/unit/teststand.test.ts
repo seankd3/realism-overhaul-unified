@@ -1,0 +1,238 @@
+import { describe, expect, it, vi } from 'vitest';
+import * as THREE from 'three/webgpu';
+import type { JetDesign, RocketDesign } from '../../src/contracts/engine.ts';
+import { MATERIAL_IDS } from '../../src/data/materials.ts';
+import { BASE_CAPABILITIES } from '../../src/data/tech.ts';
+import { getMaterial } from '../../src/hardware/materials.ts';
+import {
+  DEFAULT_JET_DESIGN,
+  DEFAULT_ROCKET_DESIGN,
+  TestStandRunner,
+  TestStandScene,
+  analyzeForStand,
+} from '../../src/facilities/teststand/index.ts';
+
+function collectGeometries(root: THREE.Object3D): THREE.BufferGeometry[] {
+  const list: THREE.BufferGeometry[] = [];
+  root.traverse(node => {
+    if (node instanceof THREE.Mesh) list.push(node.geometry);
+  });
+  return list;
+}
+
+describe('TestStandRunner static-fire simulation', () => {
+  it('ramps chamber pressure through ignition and completes a nominal burn cleanly', () => {
+    const analysis = analyzeForStand(DEFAULT_ROCKET_DESIGN, BASE_CAPABILITIES);
+    expect(analysis.unlocked).toBe(true);
+    expect(analysis.designMargin).toBeGreaterThan(0);
+
+    const runner = new TestStandRunner(DEFAULT_ROCKET_DESIGN, analysis, BASE_CAPABILITIES, 30);
+    expect(runner.getState().state).toBe('idle');
+    expect(runner.ignite()).toBe(true);
+    expect(runner.getState().state).toBe('igniting');
+
+    // Halfway through ignition ramp: partial pressure & thrust.
+    runner.step(0.6);
+    const ramping = runner.getState();
+    expect(ramping.state).toBe('igniting');
+    expect(ramping.chamberPressureBar).toBeGreaterThan(2);
+    expect(ramping.chamberPressureBar).toBeLessThan(DEFAULT_ROCKET_DESIGN.chamberPressureBar);
+
+    // Run until completion.
+    let result = runner.step(1.0);
+    expect(runner.getState().state).toBe('firing');
+    expect(runner.getState().chamberPressureBar).toBeGreaterThan(DEFAULT_ROCKET_DESIGN.chamberPressureBar * 0.85);
+
+    for (let i = 0; i < 65 && !result.finished; i++) {
+      result = runner.step(0.5);
+    }
+
+    const final = runner.getState();
+    expect(result.finished).toBe(true);
+    expect(result.outcome).toBe('completed');
+    expect(final.state).toBe('completed');
+    expect(final.burnSec).toBeCloseTo(30, 5);
+    expect(final.peakTempK).toBeLessThan(final.tempLimitK);
+    expect(final.history.length).toBeGreaterThan(40);
+    expect(final.thrustN).toBe(0);
+    expect(final.chamberPressureBar).toBe(0);
+    expect(runner.buildStaticFireRecord().failure).toBeUndefined();
+  });
+
+  it('supports 4x accelerated burn speed cleanly', () => {
+    const analysis = analyzeForStand(DEFAULT_ROCKET_DESIGN, BASE_CAPABILITIES);
+    const runner = new TestStandRunner(DEFAULT_ROCKET_DESIGN, analysis, BASE_CAPABILITIES, 30);
+    runner.setSpeedMultiplier(4);
+    runner.ignite();
+
+    let result = runner.step(0.5);
+    for (let i = 0; i < 20 && !result.finished; i++) {
+      result = runner.step(0.5);
+    }
+    expect(result.finished).toBe(true);
+    expect(result.outcome).toBe('completed');
+    expect(runner.getState().burnSec).toBeCloseTo(30, 5);
+  });
+
+  it('drives throat temp into amber and crimson when over-pressurized and lets ABORT save the article', () => {
+    const hotRocket: RocketDesign = {
+      ...DEFAULT_ROCKET_DESIGN,
+      propellant: 'kerolox',
+      chamberPressureBar: 52,
+    };
+    const analysis = analyzeForStand(hotRocket, BASE_CAPABILITIES);
+    expect(analysis.designMargin).toBeLessThan(0);
+
+    const runner = new TestStandRunner(hotRocket, analysis, BASE_CAPABILITIES, 30);
+    runner.ignite();
+
+    let sawAmber = false;
+    let sawDanger = false;
+    for (let i = 0; i < 80; i++) {
+      runner.step(0.2);
+      const snap = runner.getState();
+      if (snap.thermalZone === 'amber') sawAmber = true;
+      if (snap.thermalZone === 'crimson') {
+        sawDanger = true;
+        break;
+      }
+    }
+
+    expect(sawAmber).toBe(true);
+    expect(sawDanger).toBe(true);
+    expect(runner.getState().state).toBe('firing');
+
+    // Slam the big red ABORT switch before burn-through!
+    expect(runner.abort()).toBe(true);
+    const afterAbort = runner.step(0);
+    const saved = runner.getState();
+    expect(afterAbort.finished).toBe(true);
+    expect(afterAbort.outcome).toBe('aborted');
+    expect(saved.state).toBe('aborted');
+    expect(saved.failureKind).toBeUndefined();
+    expect(saved.burnSec).toBeGreaterThan(2);
+    expect(saved.thrustN).toBe(0);
+    expect(saved.chamberPressureBar).toBe(0);
+    expect(saved.anomalyCause).toContain('saved test article');
+    expect(runner.buildStaticFireRecord().failure).toBeUndefined();
+  });
+
+  it('triggers physical thermal failure with clear anomaly cause when over-pressure runs past redline', () => {
+    const hotRocket: RocketDesign = {
+      ...DEFAULT_ROCKET_DESIGN,
+      propellant: 'kerolox',
+      chamberPressureBar: 58,
+    };
+    const analysis = analyzeForStand(hotRocket, BASE_CAPABILITIES);
+    const runner = new TestStandRunner(hotRocket, analysis, BASE_CAPABILITIES, 30);
+    runner.ignite();
+
+    let step = runner.step(0.5);
+    for (let i = 0; i < 60 && !step.finished; i++) {
+      step = runner.step(0.5);
+    }
+
+    const failed = runner.getState();
+    expect(step.finished).toBe(true);
+    expect(step.outcome).toBe('failed');
+    expect(failed.state).toBe('failed');
+    expect(failed.burnSec).toBeLessThan(30);
+    expect(failed.failureKind === 'burn-through' || failed.failureKind === 'pressure-loss').toBe(true);
+    expect(step.anomalyCause).toBeTruthy();
+    expect(failed.anomalyCause).toMatch(/burn-through|over-pressure/i);
+    expect(runner.buildStaticFireRecord().failure).toBe(failed.failureKind);
+  });
+
+  it('modulates chamber pressure, thrust, and throat heat with live interactive throttle', () => {
+    const analysis = analyzeForStand(DEFAULT_ROCKET_DESIGN, BASE_CAPABILITIES);
+    const runner = new TestStandRunner(DEFAULT_ROCKET_DESIGN, analysis, BASE_CAPABILITIES, 30);
+    runner.ignite();
+    runner.step(12);
+    const full = runner.getState();
+
+    runner.setThrottle(0.35);
+    runner.step(6);
+    const throttled = runner.getState();
+
+    expect(throttled.chamberPressureBar).toBeLessThan(full.chamberPressureBar * 0.5);
+    expect(throttled.thrustN).toBeLessThan(full.thrustN * 0.5);
+    expect(throttled.throatTempK).toBeLessThan(full.throatTempK);
+  });
+
+  it('runs nominal and over-temperature jet static fires cleanly', () => {
+    const nominalJet = analyzeForStand(DEFAULT_JET_DESIGN, BASE_CAPABILITIES);
+    const runner = new TestStandRunner(DEFAULT_JET_DESIGN, nominalJet, BASE_CAPABILITIES, 20);
+    runner.setSpeedMultiplier(4);
+    runner.ignite();
+    let res = runner.step(1);
+    for (let i = 0; i < 15 && !res.finished; i++) res = runner.step(1);
+    expect(res.outcome).toBe('completed');
+
+    const hotJetDesign: JetDesign = { ...DEFAULT_JET_DESIGN, turbineInletTempK: 1380 };
+    const hotJet = analyzeForStand(hotJetDesign, BASE_CAPABILITIES);
+    const hotRunner = new TestStandRunner(hotJetDesign, hotJet, BASE_CAPABILITIES, 30);
+    hotRunner.ignite();
+    let failRes = hotRunner.step(0.5);
+    for (let i = 0; i < 60 && !failRes.finished; i++) failRes = hotRunner.step(0.5);
+    expect(failRes.outcome).toBe('failed');
+    expect(hotRunner.getState().failureKind).toBe('turbine');
+    expect(failRes.anomalyCause).toMatch(/turbine/i);
+  });
+});
+
+describe('TestStandScene 3D assembly & geometry lifecycle', () => {
+  it('mounts live procedural engine + plume, animates firing visuals, and rebuilds without leaking geometries', () => {
+    const scene = new THREE.Scene();
+    const stand = new TestStandScene(scene, 'twilight');
+
+    const rocketAnalysis = analyzeForStand(DEFAULT_ROCKET_DESIGN, BASE_CAPABILITIES);
+    stand.setDesign(DEFAULT_ROCKET_DESIGN, rocketAnalysis, 'K-1A');
+
+    const firstEngine = stand.getEngineMesh()!;
+    const firstPlume = stand.getPlume()!;
+    expect(firstEngine).toBeTruthy();
+    expect(firstPlume.parent).toBe(firstEngine.plumeAnchor);
+    expect(firstPlume.visible).toBe(false);
+
+    // Drive active firing frame and confirm plume lights up.
+    const runner = new TestStandRunner(DEFAULT_ROCKET_DESIGN, rocketAnalysis, BASE_CAPABILITIES, 30);
+    runner.ignite();
+    runner.step(2);
+    stand.update(0.1, runner.getState());
+    expect(firstPlume.visible).toBe(true);
+
+    // Spy on every geometry of the first engine + plume and verify none of the shared library materials are disposed.
+    const firstGeos = collectGeometries(firstEngine);
+    expect(firstGeos.length).toBeGreaterThan(1);
+    const geoSpies = firstGeos.map(g => vi.spyOn(g, 'dispose'));
+    const sharedMatSpies = MATERIAL_IDS.map(id => vi.spyOn(getMaterial(id), 'dispose'));
+
+    // Rebuild with a high-expansion gas-generator rocket, then a jet engine.
+    const variantRocket: RocketDesign = {
+      ...DEFAULT_ROCKET_DESIGN,
+      cycle: 'gas-generator',
+      propellant: 'kerolox',
+      expansionRatio: 28,
+      nozzleAlloy: 'nozzle-alloy',
+      cooling: 'regenerative',
+    };
+    stand.setDesign(variantRocket, analyzeForStand(variantRocket, BASE_CAPABILITIES), 'K-2 GG');
+    for (const spy of geoSpies) expect(spy).toHaveBeenCalledOnce();
+    for (const spy of sharedMatSpies) expect(spy).not.toHaveBeenCalled();
+    expect(stand.engineMount.children).toHaveLength(1);
+    expect(stand.getEngineMesh()).not.toBe(firstEngine);
+
+    const secondGeos = collectGeometries(stand.getEngineMesh()!);
+    const secondSpies = secondGeos.map(g => vi.spyOn(g, 'dispose'));
+    const jetAnalysis = analyzeForStand(DEFAULT_JET_DESIGN, BASE_CAPABILITIES);
+    stand.setDesign(DEFAULT_JET_DESIGN, jetAnalysis, 'K-12 Jet');
+    for (const spy of secondSpies) expect(spy).toHaveBeenCalledOnce();
+    for (const spy of sharedMatSpies) expect(spy).not.toHaveBeenCalled();
+    expect(stand.engineMount.children).toHaveLength(1);
+    expect(stand.getEngineMesh()!.name).toBe('turbojet-engine');
+
+    stand.dispose();
+    expect(scene.children).toHaveLength(0);
+    for (const spy of sharedMatSpies) expect(spy).not.toHaveBeenCalled();
+  });
+});
