@@ -1,33 +1,20 @@
-import type { CraftId } from '../contracts/hardware.ts';
-import { initialCommand, type SimCommand } from '../contracts/sim.ts';
+import type { PilotAction, PilotInput } from '../contracts/pilot.ts';
+
+const actions: Partial<Record<string, PilotAction>> = {
+  KeyG: 'gear', KeyZ: 'full', KeyX: 'cut', Space: 'stage', KeyR: 'reset',
+};
 
 const bindings = new Set([
   'BracketLeft', 'BracketRight', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
-  'ControlLeft', 'ControlRight', 'KeyX', 'KeyZ', 'Space', 'KeyG', 'KeyB', 'KeyR',
+  'ControlLeft', 'ControlRight', 'KeyB', ...Object.keys(actions),
 ]);
 
-export { initialCommand };
-
-/** Edge-triggered controls. SimCore needs ignition and clamp release held through the burn. */
-export function pressKey(command: SimCommand, code: string, craft: CraftId): SimCommand {
-  switch (code) {
-    case 'KeyG': return { ...command, gearDown: !command.gearDown };
-    case 'KeyZ': return { ...command, throttle: 1 };
-    case 'KeyX': return { ...command, stage: false, throttle: 0, ignite: false, releaseClamps: false };
-    case 'Space': return { ...command, stage: true, throttle: command.throttle || 1, ignite: true, releaseClamps: true };
-    case 'KeyR': return { ...initialCommand(craft), reset: true };
-    default: return command;
-  }
-}
-
-/** Held controls. Positive pitch raises the nose, positive roll banks right. */
-export function sampleKeys(command: SimCommand, keys: ReadonlySet<string>, dtSec: number): SimCommand {
+export function sampleKeys(keys: ReadonlySet<string>, actions: readonly PilotAction[] = []): PilotInput {
   const down = (...codes: string[]) => Number(codes.some(code => keys.has(code)));
-  const rate = down('ShiftLeft', 'ShiftRight') - down('ControlLeft', 'ControlRight');
   return {
-    ...command,
-    throttle: Math.min(1, Math.max(0, command.throttle + rate * Math.max(0, dtSec) * 0.6)),
-    trim: Math.min(1, Math.max(-1, command.trim + dtSec * (down('BracketRight') - down('BracketLeft')) * 0.2)),
+    actions,
+    throttleRate: (down('ShiftLeft', 'ShiftRight') - down('ControlLeft', 'ControlRight')) * 0.6,
+    trimRate: (down('BracketRight') - down('BracketLeft')) * 0.2,
     pitch: down('KeyS') - down('KeyW'),
     yaw: down('KeyD') - down('KeyA'),
     roll: down('KeyE') - down('KeyQ'),
@@ -38,11 +25,10 @@ export function sampleKeys(command: SimCommand, keys: ReadonlySet<string>, dtSec
 export class FlightInputController {
   private readonly events = new AbortController();
   private readonly keys = new Set<string>();
-  private state: SimCommand;
+  private readonly pending: PilotAction[] = [];
   pilotActive = false;
 
-  constructor(private readonly craft: CraftId, autostart = false, target: Window = window) {
-    this.state = initialCommand(craft, autostart);
+  constructor(target: Window = window) {
     const { signal } = this.events;
     target.addEventListener('keydown', event => {
       const { code } = event;
@@ -56,7 +42,8 @@ export class FlightInputController {
       if (code === 'KeyR') this.keys.clear();
       this.pilotActive = true;
       this.keys.add(code);
-      this.state = pressKey(this.state, code, this.craft);
+      const action = actions[code];
+      if (action) this.pending.push(action);
     }, { signal });
     target.addEventListener('keyup', event => this.keys.delete(event.code), { signal });
     target.addEventListener('blur', () => this.keys.clear(), { signal });
@@ -65,10 +52,8 @@ export class FlightInputController {
     }, { signal });
   }
 
-  getCommand(dtSec: number): SimCommand {
-    const result = sampleKeys(this.state, this.keys, dtSec);
-    this.state = { ...result, reset: false, stage: false };
-    return result;
+  sample(): PilotInput {
+    return sampleKeys(this.keys, this.pending.splice(0));
   }
 
   dispose(): void {

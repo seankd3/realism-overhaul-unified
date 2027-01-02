@@ -1,43 +1,44 @@
-import type { FlightRequest, SceneRoute, SimCommand, SimSnapshot } from '../contracts/index.ts';
-import { FixedClock, FlightSession, STEP_SECONDS } from '../sim/scenario.ts';
+import type { FlightReply, FlightRequest, PilotInput, SceneRoute, SimSnapshot } from '../contracts/index.ts';
+import { FixedClock } from '../sim/clock.ts';
 
 interface Controls {
   readonly pilotActive: boolean;
-  getCommand(dtSec: number): SimCommand;
+  sample(): PilotInput;
 }
 
 export interface Flight {
-  readonly snapshot: SimSnapshot | null;
+  readonly reply: FlightReply | null;
   advance(seconds: number): void;
-  stepAutostart?: (seconds: number) => SimSnapshot;
+  stepAutostart?: (seconds: number) => Promise<SimSnapshot>;
   dispose(): void;
 }
 
 export function createFlight(route: SceneRoute, controls: Controls): Flight {
-  // Scripted playback needs synchronous inspections between rendered frames.
-  // Both hosts run the same fixed-tick simulation and command path.
-  if (route.autostart) {
-    const session = new FlightSession(route);
-    const advance = (seconds: number) => session.advance(seconds,
-      controls.pilotActive ? dt => controls.getCommand(dt) : undefined);
-    return {
-      get snapshot() { return session.snapshot; },
-      advance, stepAutostart: advance, dispose() {},
-    };
-  }
-
   const worker = new Worker(new URL('../sim/worker.ts', import.meta.url), { type: 'module' });
   const clock = new FixedClock();
-  let snapshot: SimSnapshot | null = null;
-  worker.onmessage = (event: MessageEvent<SimSnapshot>) => { snapshot = event.data; };
-  const send = (request: FlightRequest) => worker.postMessage(request);
+  let reply: FlightReply | null = null;
+  // A dedicated Worker processes requests in FIFO order. Inspection awaits
+  // its own batch even when normal display ticks are already in flight.
+  const pending: Array<((snapshot: SimSnapshot) => void) | undefined> = [];
+  worker.onmessage = ({ data }: MessageEvent<FlightReply>) => {
+    reply = data;
+    pending.shift()?.(data.snapshot);
+  };
+  function send(request: FlightRequest, resolve?: (s: SimSnapshot) => void) {
+    pending.push(resolve);
+    worker.postMessage(request);
+  }
+  function advance(seconds: number, resolve?: (s: SimSnapshot) => void) {
+    const ticks = clock.ticks(seconds);
+    if (!ticks && !resolve) return;
+    const input = ticks && (!route.autostart || controls.pilotActive) ? controls.sample() : undefined;
+    send({ type: 'advance', ticks, input }, resolve);
+  }
   send({ type: 'start', site: route.site, craft: route.craft });
   return {
-    get snapshot() { return snapshot; },
-    advance(seconds) {
-      const length = clock.ticks(seconds);
-      if (length) send({ type: 'advance', commands: Array.from({ length }, () => controls.getCommand(STEP_SECONDS)) });
-    },
+    get reply() { return reply; },
+    advance,
+    stepAutostart: route.autostart ? seconds => new Promise(resolve => advance(seconds, resolve)) : undefined,
     dispose() { worker.terminate(); },
   };
 }

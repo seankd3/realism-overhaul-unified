@@ -100,17 +100,13 @@ export interface SimCommand {
   readonly reset: boolean;
 }
 
-export function initialCommand(craft: CraftId, autostart = false): SimCommand {
+export function initialCommand(craft: CraftId): SimCommand {
   return {
-    throttle: autostart ? 1 : 0, pitch: 0, yaw: 0, roll: 0, stage: false, trim: 0,
-    ignite: autostart, releaseClamps: autostart || craft === 'xplane-0',
+    throttle: 0, pitch: 0, yaw: 0, roll: 0, stage: false, trim: 0,
+    ignite: false, releaseClamps: craft === 'xplane-0',
     gearDown: craft === 'xplane-0', brakes: false, timeWarp: 1, reset: false,
   };
 }
-
-export type FlightRequest =
-  | { readonly type: 'start'; readonly site: SiteId; readonly craft: CraftId }
-  | { readonly type: 'advance'; readonly commands: readonly SimCommand[] };
 
 export type FlightPhase =
   | 'pad-clamped'
@@ -139,6 +135,8 @@ export interface SimSnapshot {
   readonly lonRad: number;
   readonly altitudeM: number;
   readonly aglM: number;
+  /** Signed blueprint-origin height over the terrain or pad deck. */
+  readonly heightAboveSurfaceM: number;
   readonly verticalSpeedMS: number;
   readonly surfaceSpeedMS: number;
   readonly orbitalSpeedMS: number;

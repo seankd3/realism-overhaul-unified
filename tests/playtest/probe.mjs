@@ -13,6 +13,7 @@ export function installProbe() {
   let lastTime;
   let warmup;
   let target;
+  let stepping = false;
 
   function sample(s, route) {
     if (s.craftId !== route.craft || s.siteId !== route.site) throw Error('Wrong flight snapshot');
@@ -73,14 +74,24 @@ export function installProbe() {
       lastFrame = frameCount;
       Object.assign(data, { frameCount, route, backend });
       if (route.scene === 'flight') {
-        const current = app.getSnapshot();
-        if (current) {
+        const reply = app.getWorkerFrame();
+        if (reply) {
+          const { snapshot, ticks, groundTransitions } = reply;
+          if (groundTransitions > 1) throw Error('Ground contact resumed during ascent at tick ' + ticks);
+          if (!Number.isSafeInteger(ticks) || ticks < (flight.workerTicks ?? 0)) throw Error('Invalid Worker tick');
+          flight.workerTicks = ticks;
+          flight.groundTransitions = groundTransitions;
+          const clearance = app.minimumClearanceM();
+          if (!Number.isFinite(clearance) || clearance < -0.05) throw Error('Mesh clearance ' + clearance + ' m');
+          flight.minClearanceM = Math.min(flight.minClearanceM ?? Infinity, clearance);
           data.flight = flight;
-          sample(current, route);
-          if (target && !events[target]) {
-            const next = app.stepAutostart(target === 'karman' ? 1 : 0.25);
-            if (!(next.simTimeSec > current.simTimeSec)) throw Error('Autostart failed to advance');
-            sample(next, route);
+          sample(snapshot, route);
+          if (target && !events[target] && !stepping) {
+            stepping = true;
+            app.stepAutostart(target === 'karman' ? 1 : 0.25).then(next => {
+              if (!(next.simTimeSec > snapshot.simTimeSec)) throw Error('Worker did not advance');
+              stepping = false;
+            });
           }
         }
       }

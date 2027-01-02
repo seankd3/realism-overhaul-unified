@@ -1,7 +1,9 @@
 import type { SceneRoute, SimCommand, SimSnapshot } from '../contracts/index.ts';
+import { FixedClock, STEP_SECONDS } from './clock.ts';
+import { pilotCommand, type PilotInput } from '../contracts/pilot.ts';
 import { SimWorld } from './simWorld.ts';
 
-export const STEP_SECONDS = 0.01;
+export { FixedClock, STEP_SECONDS };
 
 /** The scripted pilot uses the same controls and sensors as manual flight. */
 export function scenarioCommand(s: SimSnapshot): Partial<SimCommand> {
@@ -14,22 +16,11 @@ export function scenarioCommand(s: SimSnapshot): Partial<SimCommand> {
   return { throttle: 1, pitch: !rotating ? 0 : s.aglM < 80 ? 0.45 : climb, gearDown: s.aglM < 80 };
 }
 
-/** Accumulate fractional ticks across display frames, replay calls and input batches. */
-export class FixedClock {
-  private remainder = 0;
-
-  ticks(seconds: number) {
-    if (!Number.isFinite(seconds) || seconds < 0) throw new RangeError('Invalid elapsed time');
-    this.remainder += seconds;
-    const count = Math.floor((this.remainder + 1e-10) / STEP_SECONDS);
-    this.remainder -= count * STEP_SECONDS;
-    return count;
-  }
-}
-
 export class FlightSession {
   readonly sim: SimWorld;
   snapshot: SimSnapshot;
+  ticks = 0;
+  groundTransitions = 0;
   private readonly clock = new FixedClock();
 
   constructor(route: Pick<SceneRoute, 'site' | 'craft'>) {
@@ -37,11 +28,15 @@ export class FlightSession {
     this.snapshot = this.sim.getSnapshot();
   }
 
-  advance(seconds: number, input?: (dt: number) => SimCommand) {
-    const count = this.clock.ticks(seconds);
+  advance(seconds: number) {
+    return this.runTicks(this.clock.ticks(seconds));
+  }
+
+  runTicks(count: number, input?: PilotInput) {
     for (let i = 0; i < count; i++) {
-      const command = input ? input(STEP_SECONDS) : scenarioCommand(this.snapshot);
-      this.tick(command);
+      this.tick(input ? pilotCommand(this.sim.currentCommand, this.snapshot.craftId, input, STEP_SECONDS)
+        : scenarioCommand(this.snapshot));
+      if (input?.actions.length) input = { ...input, actions: [] };
     }
     return this.snapshot;
   }
@@ -49,6 +44,9 @@ export class FlightSession {
   tick(command: Partial<SimCommand>) {
     this.sim.applyCommand(command);
     if (!command.reset) this.sim.step(STEP_SECONDS);
-    this.snapshot = this.sim.getSnapshot();
+    const next = this.sim.getSnapshot();
+    if (next.onGround !== this.snapshot.onGround) this.groundTransitions++;
+    this.ticks++;
+    this.snapshot = next;
   }
 }

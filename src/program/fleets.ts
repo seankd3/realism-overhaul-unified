@@ -1,4 +1,5 @@
-import { PROPELLANTS, type LiquidPropellantId } from '../data/propellants.ts';
+import type { LiquidPropellantId } from '../contracts/engine.ts';
+import { PROPELLANTS } from '../data/propellants.ts';
 import { EARTH_BODY, MOON_BODY } from '../data/worlds.ts';
 import {
   advanceSpaceport, CLASS_RANK, connections, freeCapacityKg, fuelFacility, PRICE_PER_KG, storePropellant,

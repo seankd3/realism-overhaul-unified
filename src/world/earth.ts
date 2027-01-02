@@ -1,13 +1,15 @@
 import {
-  BufferGeometry, Float32BufferAttribute, Matrix3, Matrix4, Mesh, MeshBasicNodeMaterial,
+  BufferGeometry, Float32BufferAttribute, Mesh, MeshBasicNodeMaterial,
   Quaternion, Vector3,
 } from 'three/webgpu';
 import {
-  cameraFar, cameraPosition, mix, mx_noise_float, positionGeometry, smoothstep, uniform,
+  attribute, modelWorldMatrix, cameraFar, cameraPosition, cameraProjectionMatrix, cameraViewMatrix,
+  mix, mx_noise_float, positionGeometry, smoothstep, uniform,
   varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { SimSnapshot } from '../contracts/sim.ts';
 import type { LaunchSiteDef } from '../contracts/world.ts';
+import { earthTerrain } from '../data/terrain.ts';
 import { EARTH_BODY } from '../data/worlds.ts';
 
 const R = EARTH_BODY.radiusM;
@@ -31,20 +33,35 @@ export function siteTransform(site: LaunchSiteDef, snap: SimSnapshot) {
 }
 
 // Continuous radial LOD. The shared edge of each pair of rings has identical indices.
-// Store offsets from the subsatellite point in units of R, never Earth-centered metres.
+// Store offsets from the launch site in units of R, never Earth-centered metres.
 // 1 - cos(a) loses the curvature near the pad, so use 2 sin²(a/2).
-function horizonGeometry() {
+function horizonGeometry(site: LaunchSiteDef) {
+  const phi = site.latDeg * RAD, lambda = site.lonDeg * RAD;
+  const terrain: number[] = [];
+  function sample(east: number, north: number, up: number) {
+    const lat = Math.asin(Math.min(1, Math.max(-1, north * Math.cos(phi) + up * Math.sin(phi))));
+    const lon = lambda + Math.atan2(east, up * Math.cos(phi) - north * Math.sin(phi));
+    const ground = earthTerrain(lat, lon);
+    terrain.push(ground.elevationM - site.elevationM, ground.coastM ?? (ground.elevationM ? -1000 : 1000));
+  }
+  sample(0, 0, 1);
+  function nextRing(arc: number) {
+    // Keep a regular kilometre grid across the approach and first mountain belt.
+    const boundary = arc < 24000 ? (Math.floor(arc / 1000) + 1) * 1000 : Infinity;
+    return Math.min(arc * 1.065, boundary);
+  }
   const sectors = 192;
   const points = [0, 0, 0];
   const indices: number[] = [];
   let start = 1;
-  for (let arc = 0.5; ; arc *= 1.065) {
+  for (let arc = 0.5; ; arc = nextRing(arc)) {
     const angle = Math.min(arc / R, Math.PI / 2);
     const radius = Math.sin(angle);
     const sag = -2 * Math.sin(angle / 2) ** 2;
     for (let i = 0; i < sectors; i++) {
       const theta = 2 * Math.PI * i / sectors;
       points.push(radius * Math.cos(theta), sag, -radius * Math.sin(theta));
+      sample(radius * Math.cos(theta), radius * Math.sin(theta), 1 + sag);
       const a = start + i;
       const b = start + (i + 1) % sectors;
       if (start === 1) indices.push(0, a, b);
@@ -55,6 +72,7 @@ function horizonGeometry() {
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(points, 3));
+  geometry.setAttribute('terrain', new Float32BufferAttribute(terrain, 2));
   geometry.setIndex(indices);
   return geometry;
 }
@@ -62,9 +80,6 @@ function horizonGeometry() {
 export class EarthSurface {
   readonly mesh: Mesh<BufferGeometry, MeshBasicNodeMaterial>;
   private readonly altitude = uniform(0);
-  private readonly localElevation = uniform(0);
-  private readonly vehicleInSite = uniform(new Vector3());
-  private readonly toSite = uniform(new Matrix3());
   private readonly clock = uniform(0);
 
   constructor(site: LaunchSiteDef, sunDirection: Vector3, twilight: boolean) {
@@ -72,31 +87,20 @@ export class EarthSurface {
     const desert = site.id === 'desert';
     const sun = uniform(sunDirection.clone().normalize());
     const radial = positionGeometry.add(vec3(0, 1, 0));
-    const ground = positionGeometry.mul(R + site.elevationM).sub(vec3(0, this.altitude, 0));
-    const local = this.toSite.mul(ground).add(this.vehicleInSite).xz;
-    const range = local.length();
-    // A flat launch apron blends into Mojave folds or dunes, then mean sea level.
-    const basin = smoothstep(6500, 13000, range).mul(smoothstep(24000, 85000, range).oneMinus());
-    const folds = mx_noise_float(local.mul(0.00023)).abs()
-      .add(mx_noise_float(local.mul(0.00076)).abs().mul(0.55));
-    const shore = smoothstep(2650, 3050, local.x);
-    const distantRelief = desert
-      ? basin.mul(folds.mul(1550).add(340)).sub(smoothstep(65000, 120000, range).mul(site.elevationM))
-      : smoothstep(2500, 3000, range).mul(folds.mul(7).mul(shore.oneMinus()).sub(site.elevationM));
-    // SimCore owns contact height, including off-runway landings. Keep scenic ridges
-    // outside the approach zone and blend to the actual terrain beneath the aircraft.
-    const distanceFromCraft = positionGeometry.xz.length().mul(R);
-    const relief = mix(this.localElevation, distantRelief, smoothstep(700, 4500, distanceFromCraft));
-    const surface = ground.add(radial.mul(relief));
+    const terrain = attribute('terrain', 'vec2');
+    const ground = positionGeometry.mul(R + site.elevationM).add(radial.mul(terrain.x));
+    const local = ground.xz;
+    const surface = modelWorldMatrix.mul(vec4(ground, 1)).xyz;
     // Keep the actual angular extent even for chase cameras with short far planes.
     const ray = surface.sub(cameraPosition);
     const scale = cameraFar.mul(0.94).div(ray.length().max(0.001)).min(1);
-    material.positionNode = cameraPosition.add(ray.mul(scale));
+    const point = cameraPosition.add(ray.mul(scale));
+    material.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(point, 1));
 
     const p = varying(local);
     const sightline = varying(ray);
     const viewer = sightline.negate().normalize();
-    const normal = varying(radial).normalize();
+    const normal = varying(modelWorldMatrix.mul(vec4(radial, 0)).xyz).normalize();
     const distance = sightline.length();
     const macro = mx_noise_float(p.mul(0.000016)).mul(0.55).add(mx_noise_float(p.mul(0.00017)).mul(0.3));
     const groundDetail = mx_noise_float(p.mul(0.018)).mul(0.1)
@@ -112,7 +116,7 @@ export class EarthSurface {
       const rock = mix(vec3(0.16, 0.072, 0.047), vec3(0.49, 0.28, 0.16), texture).mul(ridgeLight);
       albedo = mix(salt, rock, smoothstep(4600, 9200, p.length().add(macro.mul(3500)))).mul(lighting);
     } else {
-      const coast = p.x.sub(2940).add(macro.mul(p.length().mul(0.13).min(60000)));
+      const coast = varying(terrain.y);
       const grass = mix(vec3(0.044, 0.087, 0.035), vec3(0.29, 0.34, 0.12), texture);
       const marsh = smoothstep(0.64, 0.74, texture).mul(smoothstep(120, 500, p.length()));
       const flats = mix(grass, vec3(0.044, 0.15, 0.14), marsh);
@@ -129,7 +133,7 @@ export class EarthSurface {
     const fog = distance.div(desert ? -28000 : -44000).exp().oneMinus().mul(air);
     const limb = smoothstep(0, 0.22, viewer.dot(normal)).oneMinus().mul(air.oneMinus());
     material.fragmentNode = vec4(mix(mix(albedo, haze, fog), vec3(0.12, 0.37, 0.78), limb.mul(0.72)), 1);
-    this.mesh = new Mesh(horizonGeometry(), material);
+    this.mesh = new Mesh(horizonGeometry(site), material);
     this.mesh.name = 'Earth • continuous horizon rings';
     this.mesh.frustumCulled = false;
   }
@@ -137,10 +141,8 @@ export class EarthSurface {
   update(snapshot: SimSnapshot, site: LaunchSiteDef, sitePosition: Vector3, rotation: Quaternion) {
     const altitudeAboveSiteM = snapshot.altitudeM - site.elevationM;
     this.altitude.value = altitudeAboveSiteM;
-    this.localElevation.value = altitudeAboveSiteM - snapshot.aglM;
-    const inverse = rotation.clone().invert();
-    this.toSite.value.setFromMatrix4(new Matrix4().makeRotationFromQuaternion(inverse));
-    this.vehicleInSite.value.copy(sitePosition).negate().applyQuaternion(inverse);
+    this.mesh.position.copy(sitePosition);
+    this.mesh.quaternion.copy(rotation);
     this.clock.value = snapshot.simTimeSec;
   }
 }

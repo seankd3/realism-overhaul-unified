@@ -19,7 +19,7 @@ import {
   US1976_STANDARD_LAYERS,
   US1976_UPPER_KNOTS,
 } from '../data/worlds.ts';
-import { DEG_TO_RAD } from './coords.ts';
+import { earthTerrain } from '../data/terrain.ts';
 
 export interface WorldQueryOptions {
   readonly includeJ2?: boolean;
@@ -51,66 +51,7 @@ export class WorldQuery implements IWorldQuery {
       return { elevationM: 0, surfaceType: 'land', frictionCoeff: 0.5 };
     }
 
-    const cape = LAUNCH_SITES.cape;
-    const desert = LAUNCH_SITES.desert;
-
-    const capeDistM = greatCircleDistanceM(
-      latRad,
-      lonRad,
-      cape.latDeg * DEG_TO_RAD,
-      cape.lonDeg * DEG_TO_RAD,
-      EARTH_BODY.radiusM,
-    );
-    if (capeDistM <= 2500) {
-      return {
-        elevationM: cape.elevationM,
-        surfaceType: 'coastal',
-        frictionCoeff: 0.75,
-      };
-    }
-
-    const desertDistM = greatCircleDistanceM(
-      latRad,
-      lonRad,
-      desert.latDeg * DEG_TO_RAD,
-      desert.lonDeg * DEG_TO_RAD,
-      EARTH_BODY.radiusM,
-    );
-    if (desertDistM <= 6500) {
-      return {
-        elevationM: desert.elevationM,
-        surfaceType: 'runway',
-        frictionCoeff: 0.035,
-      };
-    }
-
-    if (capeDistM < 80_000) {
-      const lonDeltaDeg = (lonRad / DEG_TO_RAD) - cape.lonDeg;
-      if (lonDeltaDeg > 0.03) {
-        return { elevationM: 0, surfaceType: 'ocean', frictionCoeff: 0.2 };
-      }
-      const dune = Math.max(0, 3 + 4 * Math.sin(latRad * 900) * Math.cos(lonRad * 900));
-      return { elevationM: dune, surfaceType: 'coastal', frictionCoeff: 0.6 };
-    }
-
-    if (desertDistM < 120_000) {
-      const blend = Math.min(1, Math.max(0, (desertDistM - 6500) / 35_000));
-      const ridge =
-        blend *
-        (160 * Math.abs(Math.sin(latRad * 210 + lonRad * 140)) +
-          45 * Math.cos(latRad * 480 - lonRad * 310));
-      return {
-        elevationM: desert.elevationM + Math.max(0, ridge),
-        surfaceType: 'desert',
-        frictionCoeff: 0.55,
-      };
-    }
-
-    const macroRelief = 200 * Math.sin(latRad * 18) * Math.cos(lonRad * 18);
-    if (macroRelief < 0) {
-      return { elevationM: 0, surfaceType: 'ocean', frictionCoeff: 0.2 };
-    }
-    return { elevationM: macroRelief, surfaceType: 'land', frictionCoeff: 0.6 };
+    return earthTerrain(latRad, lonRad);
   }
 
   sampleAtmosphere(bodyId: BodyId, altM: number): AtmosphereSample {
@@ -285,19 +226,4 @@ function thirdBodyTidalAccel(
     muBody * (dy * invD3 - by * invB3),
     muBody * (dz * invD3 - bz * invB3),
   ];
-}
-
-function greatCircleDistanceM(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-  radiusM: number,
-): number {
-  const dLat = lat2 - lat1;
-  const dLon = lon2 - lon1;
-  const sinDLat = Math.sin(0.5 * dLat);
-  const sinDLon = Math.sin(0.5 * dLon);
-  const a = sinDLat * sinDLat + Math.cos(lat1) * Math.cos(lat2) * sinDLon * sinDLon;
-  return 2 * radiusM * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
 }

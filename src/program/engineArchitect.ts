@@ -1,14 +1,14 @@
+import type { EngineAnalysis, EngineDesign, JetAnalysis, JetDesign, RocketAnalysis, RocketDesign } from '../contracts/engine.ts';
 import { PROPELLANTS } from '../data/propellants.ts';
 import type { ProgramCapabilities } from '../data/tech.ts';
-import { jetPoint, type JetDesign } from './jet.ts';
-import { rocketPoint, type RocketDesign } from './rocket.ts';
+import { jetPoint } from './jet.ts';
+import { rocketPoint } from './rocket.ts';
 import {
   masteryPoints, recordStaticFire, resolveCapabilities,
   type ProgramState, type StaticFireRecord,
 } from './progression.ts';
 
-export type { JetDesign, RocketDesign };
-export type EngineDesign = JetDesign | RocketDesign;
+export type { JetDesign, RocketDesign, EngineDesign } from '../contracts/engine.ts';
 
 /** Qualification removes infant mortality, never the hazard of exceeding physical limits. */
 function reliability(margin: number, qualifiedSeconds: number) {
@@ -22,12 +22,12 @@ function reliability(margin: number, qualifiedSeconds: number) {
     failureProbability120S: 1 - startupReliability * burnReliability120S };
 }
 
-export function analyzeRocket(design: RocketDesign, caps: ProgramCapabilities, qualifiedSeconds = 0) {
+export function analyzeRocket(design: RocketDesign, caps: ProgramCapabilities, qualifiedSeconds = 0): RocketAnalysis {
   const point = rocketPoint(design, caps);
   return { ...point, ...reliability(point.designMargin, qualifiedSeconds) };
 }
 
-export function analyzeJet(design: JetDesign, caps: ProgramCapabilities, qualifiedSeconds = 0) {
+export function analyzeJet(design: JetDesign, caps: ProgramCapabilities, qualifiedSeconds = 0): JetAnalysis {
   const point = jetPoint(design, caps);
   const ratings = reliability(point.designMargin, qualifiedSeconds);
   return { ...point, ...ratings, ...(!point.operable && {
@@ -49,7 +49,7 @@ function designKey(d: EngineDesign): string {
       d.minThrottle ?? 1, d.restarts ?? 0])]);
 }
 
-export function analyzeEngine(state: ProgramState, design: EngineDesign) {
+export function analyzeEngine(state: ProgramState, design: EngineDesign): EngineAnalysis {
   const caps = resolveCapabilities(state);
   const seconds = state.qualifiedSeconds[designKey(design)] ?? 0;
   return design.kind === 'rocket' ? analyzeRocket(design, caps, seconds) : analyzeJet(design, caps, seconds);

@@ -39,7 +39,6 @@ export const XPLANE_0: VesselBlueprint = {
   defaultSite: 'desert',
   initialOrientation: 'horizontal-runway',
   referenceAreaM2: 22.0,
-  zeroLiftDragCoeff: 0.022,
   criticalAlphaDeg: 16,
   noseRadiusM: 0.14,
   gearHeightM: 1.85,
@@ -216,7 +215,6 @@ export const SOUNDING_0: VesselBlueprint = {
   defaultSite: 'cape',
   initialOrientation: 'vertical-pad',
   referenceAreaM2: 0.95,
-  zeroLiftDragCoeff: 0.24,
   criticalAlphaDeg: 18,
   noseRadiusM: 0.18,
   gearHeightM: 0.0,
@@ -363,7 +361,7 @@ export function bladeLayout(part: PartBlueprint, cruciform: boolean, bodyRadius:
 /** Shared tricycle contact and strut attachment stations in body metres. */
 export const GEAR_STATIONS = [
   { side: 0, z: 3.47, wheelScale: 0.76 },
-  { side: 1, z: -1.48, wheelScale: 1 },
-  { side: -1, z: -1.48, wheelScale: 1 },
+  { side: 1, z: -1.93, wheelScale: 1 },
+  { side: -1, z: -1.93, wheelScale: 1 },
 ] as const;
 export const GEAR_TRACK_HALF_M = 1.08;

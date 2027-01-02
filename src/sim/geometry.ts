@@ -1,3 +1,4 @@
+import { bodyProfile } from '../data/airframe.ts';
 import type { ControlAxis, VesselBlueprint } from '../contracts/hardware.ts';
 import type { Vec3Tuple } from '../contracts/world.ts';
 import { bladeLayout } from '../data/craft.ts';
@@ -17,10 +18,51 @@ export interface AeroPanel {
 }
 
 export interface CompiledAeroModel {
+  readonly frictionAreaM2: number;
+  readonly waveAreaM2: number;
   readonly panels: readonly AeroPanel[];
   readonly referenceAreaM2: number;
   readonly criticalAlphaRad: number;
   readonly noseRadiusM: number;
+}
+
+/** Sample the outer radius of the assembled axisymmetric body. Overlapping
+ * adapters have one exposed skin. Areas below are drag / dynamic pressure. */
+function axialModel(craft: VesselBlueprint) {
+  const profiles = craft.parts.filter(p => !p.aeroSurface && p.kind !== 'gear').map(p =>
+    bodyProfile(p, craft.parts, craft.initialOrientation === 'vertical-pad')
+      .map(([radius, z]) => ({ radius, z: z + p.offsetBodyM[2] })));
+  const aft = Math.min(...profiles.map(p => p[0]!.z));
+  const length = Math.max(...profiles.map(p => p.at(-1)!.z)) - aft;
+  const count = 128, dz = length / count;
+  let wetted = 0, base = 0, peak = 0, slopeEnergy = 0, last = 0;
+  for (let i = 0; i <= count; i++) {
+    const z = aft + i * dz;
+    let radius = 0;
+    for (const profile of profiles) {
+      for (let j = 1; j < profile.length; j++) {
+        const a = profile[j - 1]!, b = profile[j]!;
+        if (z < a.z || z > b.z) continue;
+        radius = Math.max(radius, a.radius + (b.radius - a.radius) * (z - a.z) / (b.z - a.z));
+      }
+    }
+    const area = Math.PI * radius ** 2;
+    if (i === 0) base = area;
+    else {
+      wetted += Math.PI * (last + radius) * Math.hypot(dz, last - radius);
+      slopeEnergy += (area - Math.PI * last ** 2) ** 2 / dz;
+    }
+    peak = Math.max(peak, area);
+    last = radius;
+  }
+  const fineness = length / (2 * Math.sqrt(peak / Math.PI));
+  const form = 1 + 60 / fineness ** 3 + fineness / 400;
+  const frictionAreaM2 = 0.003 * wetted * form + 0.12 * base;
+  // Sears-Haack minimum at fixed maximum section and length, with a penalty
+  // for abrupt area changes. Integral of (dA/dz)^2 for the ideal shape is 4.8 A²/L.
+  const roughness = Math.max(0, slopeEnergy * length / peak ** 2 - 4.8);
+  const waveAreaM2 = 4.5 * Math.PI * (peak / length) ** 2 * (1 + roughness / 10);
+  return { frictionAreaM2, waveAreaM2 };
 }
 
 /** Spanwise strips integrate the same tapered, swept blades that Hardware builds.
@@ -29,7 +71,6 @@ export function compileAeroModel(craft: VesselBlueprint): CompiledAeroModel {
   const panels: AeroPanel[] = [];
   const rocket = craft.initialOrientation === 'vertical-pad';
   const body = craft.parts.filter(p => !p.aeroSurface && p.kind !== 'gear');
-  const wetted = body.reduce((sum, p) => sum + p.radiusM * p.lengthM, 0);
   for (const part of craft.parts) {
     const s = part.aeroSurface;
     if (part.kind === 'gear') continue;
@@ -39,7 +80,7 @@ export function compileAeroModel(craft: VesselBlueprint): CompiledAeroModel {
         panels.push({ center: part.offsetBodyM, normal, areaM2: area * (part.kind === 'nose' ? 1 : 2),
           chordM: part.lengthM, aspect: 2 * part.radiusM / part.lengthM, sweep: 0,
           axis: 'none', deflectionRad: 0, body: true,
-          dragAreaM2: 0.5 * craft.zeroLiftDragCoeff * craft.referenceAreaM2 * area / wetted });
+          dragAreaM2: 0 });
       }
       continue;
     }
@@ -66,7 +107,7 @@ export function compileAeroModel(craft: VesselBlueprint): CompiledAeroModel {
       }
     }
   }
-  return { panels, referenceAreaM2: craft.referenceAreaM2,
+  return { ...axialModel(craft), panels, referenceAreaM2: craft.referenceAreaM2,
     criticalAlphaRad: craft.criticalAlphaDeg * DEG_TO_RAD, noseRadiusM: craft.noseRadiusM };
 }
 

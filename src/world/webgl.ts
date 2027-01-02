@@ -3,7 +3,7 @@ import {
   type PerspectiveCamera,
 } from 'three';
 import type { SceneRoute, SimSnapshot } from '../contracts/index.ts';
-import { EARTH_BODY } from '../data/worlds.ts';
+import { EARTH_BODY, LAUNCH_SITES } from '../data/worlds.ts';
 import { atmosphereAt } from './atmosphere.ts';
 import type { WorldScene } from './index.ts';
 
@@ -14,8 +14,7 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
   const desert = route.site === 'desert';
   const uniforms = {
     farM: { value: camera.far },
-    radius: { value: EARTH_BODY.radiusM },
-    height: { value: 0 },
+    radius: { value: EARTH_BODY.radiusM + LAUNCH_SITES[route.site].elevationM },
     horizon: { value: 0 },
     air: { value: 1 },
     clock: { value: 0 },
@@ -24,15 +23,16 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
     ground: { value: new Color(desert ? 0xe2c598 : 0x678452).multiplyScalar(dusk ? 0.45 : 1) },
     flame: { value: new Color(route.craft === 'xplane-0' ? 0x878aff : 0xff8337) },
   };
-  function shader(vertex: string, fragment: string) {
+  function shader(vertex: string, fragment: string, terrain = false) {
     const shared = `
-      uniform float farM, radius, height, horizon, air, clock;
+      uniform float farM, radius, horizon, air, clock;
       uniform vec3 skyColor, haze, ground, flame;
       varying vec3 p;
+      ${terrain ? 'varying vec3 sitePoint;' : ''}
     `;
     return new ShaderMaterial({
       uniforms,
-      vertexShader: shared + 'void main(){' + vertex + '}',
+      vertexShader: (terrain ? 'attribute vec2 terrain;' : '') + shared + 'void main(){' + vertex + '}',
       fragmentShader: shared + 'void main(){' + fragment + `
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -51,17 +51,19 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
   sky.side = BackSide;
   sky.depthWrite = sky.depthTest = false;
   const earth = shader(`
-    p = position * radius - vec3(0.,height,0.);
+    vec3 groundPoint = position * radius + (position + vec3(0.,1.,0.)) * terrain.x;
+    sitePoint = vec3(groundPoint.xz, terrain.y);
+    p = (modelMatrix * vec4(groundPoint,1.)).xyz;
     vec3 ray = p - cameraPosition;
     vec3 point = cameraPosition + ray * min(1., farM * .94 / max(length(ray), .001));
     gl_Position = projectionMatrix * viewMatrix * vec4(point, 1.);
   `, `
     float d = length(p);
-    float grain = .07 * sin(p.x * .23) * sin(p.z * .45) + .09 * cos(p.z * .0007);
+    float grain = .07 * sin(sitePoint.x * .23) * sin(sitePoint.y * .45) + .09 * cos(sitePoint.y * .0007);
     vec3 terrain = ground * (1. + grain);
-    ${desert ? '' : 'terrain = mix(terrain, vec3(.01,.18,.27), smoothstep(2700.,3100.,p.x));'}
+    ${desert ? '' : 'terrain = mix(terrain, vec3(.01,.18,.27), smoothstep(-10.,14.,sitePoint.z));'}
     gl_FragColor = vec4(mix(terrain,haze,(1. - exp(-d / 26000.)) * air),1.);
-  `);
+  `, true);
   const local = 'p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);';
   const runway = shader(local, `
     float dash = step(abs(p.z), .28) * step(fract((p.x + 65.) / 44.), .58);
@@ -91,7 +93,6 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
     const a = atmosphereAt(snapshot.altitudeM);
     uniforms.air.value = Math.sqrt(a.rayleigh);
     uniforms.horizon.value = a.horizonY;
-    uniforms.height.value = snapshot.aglM;
     uniforms.clock.value = snapshot.simTimeSec;
   };
 }

@@ -52,6 +52,10 @@ export type TerrainSurfaceKind = 'ocean' | 'coastal' | 'runway' | 'desert' | 'la
 export interface TerrainSample {
   readonly elevationM: number;
   readonly surfaceType: TerrainSurfaceKind;
+  /** Signed distance to the local shoreline, positive offshore. */
+  readonly coastM?: number;
+  /** Launch structure above natural terrain, when inside the pad footprint. */
+  readonly deckM?: number;
   readonly frictionCoeff: number;
 }
 

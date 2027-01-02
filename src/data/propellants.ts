@@ -1,3 +1,6 @@
+import type { LiquidPropellantId } from '../contracts/engine.ts';
+export type { LiquidPropellantId } from '../contracts/engine.ts';
+
 // Rounded design points, not equilibrium chemistry across the whole throttle range.
 // Reference properties: MIT 16.512 lecture 19, Georgia Tech AE4451 Rocket Propellants,
 // Sutton & Biblarz Rocket Propulsion Elements (liquid and composite performance tables).
@@ -73,9 +76,6 @@ export const PROPELLANTS = {
     fuel: { name: 'Jet A', densityKgM3: 805, boilingPointK: 500, boiloffFractionPerDay: 0 },
     lowerHeatingValueJKg: 43_000_000, stoichiometricAirFuelRatio: 14.7, combustionTempK: 2300,
   },
-} as const satisfies Record<string, Chemistry>;
+} as const satisfies Record<string, Chemistry> & Record<LiquidPropellantId, Extract<Chemistry, { kind: 'liquid' }>>;
 
 export type PropellantId = keyof typeof PROPELLANTS;
-export type LiquidPropellantId = {
-  [K in PropellantId]: (typeof PROPELLANTS)[K]['kind'] extends 'liquid' ? K : never
-}[PropellantId];

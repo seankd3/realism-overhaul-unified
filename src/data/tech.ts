@@ -1,12 +1,10 @@
 import type { MaterialId } from '../contracts/hardware.ts';
 import type { TechDisciplineId } from '../contracts/program.ts';
+import type { Cooling, JetCycle, RocketCycle } from '../contracts/engine.ts';
 import type { PropellantId } from './propellants.ts';
 
 export type Discipline = TechDisciplineId;
-export type RocketCycle = 'solid' | 'pressure-fed' | 'gas-generator' | 'tap-off'
-  | 'expander' | 'staged-combustion' | 'full-flow';
-export type JetCycle = 'turbojet' | 'afterburner' | 'turbofan' | 'ramjet';
-export type Cooling = 'ablative' | 'film' | 'regenerative';
+export type { Cooling, JetCycle, RocketCycle } from '../contracts/engine.ts';
 export type FlightRegime = 'mach1' | 'mach2' | 'mach3' | 'mach6' | 'stratosphere' | 'space'
   | 'reentry' | 'orbit';
 

@@ -140,3 +140,37 @@ describe('Compiled panel geometry and body rates', () => {
     expect(windFrame([0, 0.1, -0.1]).alphaRad / DEG).toBeCloseTo(-135);
   });
 });
+
+describe('Exposed body geometry at zero incidence', () => {
+  function drag(parts: VesselBlueprint['parts']) {
+    const model = compileAeroModel({ ...XPLANE_0, parts });
+    const solver = new FarAeroSolver(model);
+    const axial = (mach: number) => solver.computeAero(makeBaseInput({ mach, alphaRad: 0 }));
+    return { sub: axial(0.5).dragN, total: axial(1.05).dragN, wave: axial(1.05).cdWave };
+  }
+  function resize(radiusM: number, lengthM = 6.4) {
+    return drag(XPLANE_0.parts.map(p => p.kind === 'fuselage' ? { ...p, radiusM, lengthM } : p));
+  }
+  it('increases friction, axial drag and wave Cd as radius doubles and triples', () => {
+    const stock = resize(0.72), double = resize(1.44), triple = resize(2.16);
+    for (const key of ['sub', 'total', 'wave'] as const) {
+      expect(double[key]).toBeGreaterThan(stock[key] * 1.1);
+      expect(triple[key]).toBeGreaterThan(double[key] * 1.1);
+    }
+  });
+  it('responds to body length at constant diameter', () => {
+    const longer = drag(XPLANE_0.parts.map(p => p.kind === 'fuselage' ? { ...p, lengthM: 10.4 }
+      : p.aeroSurface || p.kind === 'gear' ? p
+      : { ...p, offsetBodyM: [0, p.offsetBodyM[1], p.offsetBodyM[2] + (p.engine ? -2 : 2)] }));
+    const stock = resize(0.72);
+    expect(longer.sub).toBeGreaterThan(stock.sub);
+    expect(longer.wave).toBeLessThan(stock.wave);
+    expect(Math.abs(longer.total - stock.total)).toBeGreaterThan(100);
+  });
+  it('distinguishes a waist from a straight barrel at equal length and maximum area', () => {
+    const straight = drag(XPLANE_0.parts.map(p => p.kind === 'fuselage' ? { ...p, kind: 'tank' } : p));
+    const stock = resize(0.72);
+    expect(Math.abs(straight.total - stock.total)).toBeGreaterThan(10);
+    expect(Math.abs(straight.wave - stock.wave)).toBeGreaterThan(1e-5);
+  });
+});

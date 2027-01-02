@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const ALL_SRC_MODULES = import.meta.glob<string>('../../src/**/*.ts', {
@@ -37,26 +38,41 @@ describe('Architecture boundary & file hygiene', () => {
     expect(violations).toEqual([]);
   });
 
-  it('keeps src/contracts/ free of external or non-contract runtime imports', () => {
-    const contractEntries = Object.entries(ALL_SRC_MODULES)
-      .map(([key, content]) => [toRepoRelPath(key), content] as const)
-      .filter(([path]) => path.startsWith('src/contracts/'));
-
-    expect(contractEntries.length).toBeGreaterThan(0);
-
-    const importRegex = /from\s+['"]([^'"]+)['"]/g;
+  it('enforces module boundaries for values, types, re-exports and dynamic imports', () => {
+    const shared = ['contracts', 'data'];
+    const allowed: Record<string, string[]> = {
+      contracts: [], data: ['contracts'], sim: shared, program: shared, hardware: shared,
+      experience: shared, world: shared, app: [...shared, 'sim', 'program', 'hardware', 'experience', 'world'],
+    };
     const violations: string[] = [];
-
-    for (const [path, content] of contractEntries) {
-      let match: RegExpExecArray | null;
-      while ((match = importRegex.exec(content)) !== null) {
-        const specifier = match[1]!;
-        if (!specifier.startsWith('./')) {
-          violations.push(`${path}: forbidden import "${specifier}"`);
+    for (const [file, code] of Object.entries(ALL_SRC_MODULES)) {
+      const path = toRepoRelPath(file);
+      const owner = path.split('/')[1]!;
+      const modules = allowed[owner];
+      if (!modules) throw Error('Unclassified source ' + path);
+      function check(spec: ts.Node | undefined) {
+        if (!spec || !ts.isStringLiteralLike(spec)) throw Error('Expected explicit module in ' + path);
+        const name = spec.text;
+        const external = name === '@dimforge/rapier3d-compat' ? owner === 'sim'
+          : /^three(\/|$)/.test(name) && ['hardware', 'experience', 'world', 'app'].includes(owner);
+        if (external) return;
+        const target = new URL(name, 'file:///' + path).pathname.split('/');
+        if (!name.startsWith('.') || target[1] !== 'src' ||
+            !(target[2] === owner || modules!.includes(target[2]!))) {
+          violations.push(path + ' imports ' + name);
         }
       }
+      function visit(node: ts.Node) {
+        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+          if (node.moduleSpecifier) check(node.moduleSpecifier);
+        } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) check(node.argument.literal);
+        else if (ts.isExternalModuleReference(node)) check(node.expression);
+        else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+          (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) check(node.arguments[0]);
+        ts.forEachChild(node, visit);
+      }
+      visit(ts.createSourceFile(path, code, ts.ScriptTarget.Latest));
     }
-
     expect(violations).toEqual([]);
   });
 

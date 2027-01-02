@@ -1,3 +1,4 @@
+import { bladePoint, chordCuts, HINGE } from '../data/airframe.ts';
 import * as THREE from 'three/webgpu';
 import type { AeroSurfaceSpec, MaterialId, PartBlueprint } from '../contracts/hardware.ts';
 import { bladeLayout } from '../data/craft.ts';
@@ -13,15 +14,10 @@ export interface ControlSurface {
 // One wing in local +X. Chord fraction runs from rounded leading edge to sharp trailing edge.
 function blade(base: THREE.Group, spec: AeroSurfaceSpec, layout: ReturnType<typeof bladeLayout>[number],
   id: MaterialId): ControlSurface | undefined {
-  const { rootChordM: root, tipChordM: tip, thicknessRatio } = spec;
-  const { sweep, leading, span, sign, allMoving } = layout;
-  const point = (s: number, t: number, face = 0) => {
-    const chord = root + (tip - root) * s;
-    const half = chord * thicknessRatio * 0.5 * (0.06 + 2.4 * Math.sqrt(t) * (1 - t));
-    return new THREE.Vector3(span * s, face * half, leading - sweep * s - chord * t);
-  };
+  const { sign, allMoving } = layout;
+  const point = (s: number, t: number, face = 0) => new THREE.Vector3(...bladePoint(spec, layout, s, t, face));
 
-  const hinge = allMoving ? 0 : 0.74;
+  const hinge = allMoving ? 0 : HINGE;
   const pivot = group(base, 'hinge');
   pivot.position.copy(point(0, allMoving ? 0.5 : hinge));
   // Hinge frame stays fixed. Deflection is a single rotation about its local X.
@@ -33,7 +29,7 @@ function blade(base: THREE.Group, spec: AeroSurfaceSpec, layout: ReturnType<type
 
   function skin(parent: THREE.Group, material: MaterialId, s0: number, s1: number, a: number, b: number) {
     const positions: number[] = [], uv: number[] = [], indices: number[] = [];
-    const cuts = [a, ...[0.015, 0.05, 0.13, 0.28, 0.45, 0.62, 0.87].filter(t => t > a && t < b), b];
+    const cuts = chordCuts(a, b);
     const outline = [...cuts.map(t => [t, 1] as const), ...cuts.reverse().map(t => [t, -1] as const)];
     const n = outline.length;
     for (const s of [s0, s1]) {

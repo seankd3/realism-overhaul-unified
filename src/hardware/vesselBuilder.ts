@@ -13,6 +13,22 @@ export class VesselMesh extends THREE.Group {
   readonly controlSurfaces: ControlSurface[] = [];
   readonly gearStruts: THREE.Group[] = [];
 
+  /** Lowest visible vertex in the rendered tangent frame, including moving
+   * surfaces and wheel deployment. Only called for inspections. */
+  minimumWorldY() {
+    this.updateWorldMatrix(true, true);
+    let low = Infinity;
+    this.traverseVisible(node => {
+      if (!(node instanceof THREE.Mesh)) return;
+      const p = node.geometry.getAttribute('position');
+      const m = node.matrixWorld.elements;
+      for (let i = 0; i < p.count; i++) {
+        low = Math.min(low, m[1] * p.getX(i) + m[5] * p.getY(i) + m[9] * p.getZ(i) + m[13]);
+      }
+    });
+    return low;
+  }
+
   setControls(commands: Commands) {
     for (const { axis, sign, pivot, maxDeflectionRad } of this.controlSurfaces) {
       if (axis === 'none') continue;

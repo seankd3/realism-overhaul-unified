@@ -1,10 +1,9 @@
 import * as THREE from 'three/webgpu';
 import type { MaterialId } from '../contracts/hardware.ts';
-import type { EngineDesign, JetDesign, RocketDesign, analyzeEngine } from '../program/engineArchitect.ts';
+import type { EngineDesign, JetDesign, RocketDesign, EngineAnalysis } from '../contracts/engine.ts';
 import { band, batchRigid, group, mesh, pipe, ring, shell, TAU, type Point, type Profile } from './geometry.ts';
 import { getMaterial } from './materials.ts';
 
-export type EngineAnalysis = ReturnType<typeof analyzeEngine>;
 type Visual = (throttle: number, heat: number) => void;
 
 /** Body +Z points toward the inlet. The origin bisects the ungimballed engine. */

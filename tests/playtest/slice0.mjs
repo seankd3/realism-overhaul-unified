@@ -6,9 +6,11 @@ import { serveDist } from './server.mjs';
 const output = new URL('../../artifacts/playtest/', import.meta.url);
 const viewport = { width: 1600, height: 900 };
 const sampleCount = 120;
+const allowFallback = process.env.KARMAN_ALLOW_WEBGL_FALLBACK === '1';
+const p95BudgetMs = 25;
 const report = {
   startedAt: new Date().toISOString(),
-  viewport,
+  viewport, p95BudgetMs, mode: allowFallback ? 'fallback-smoke' : 'webgpu-acceptance',
   passed: false,
   scenarios: [
     '?scene=gallery&time=day',
@@ -110,9 +112,12 @@ async function scenario(page, run) {
   const params = new URLSearchParams(run.query);
   check(run, 'requested scene loaded', [...params].every(([key, value]) =>
     route[key] === (key === 'autostart' ? value === '1' : value)));
-  check(run, 'renderer backend identified', backend === 'webgpu' || backend === 'webgl2');
+  check(run, 'WebGPU required unless fallback smoke was requested', backend === 'webgpu' ||
+    (allowFallback && backend === 'webgl2'));
 
   if (route.scene === 'flight') {
+    run.workers = page.workers().map(worker => worker.url());
+    check(run, 'dedicated simulation Worker running', run.workers.some(url => /\/worker[.-]/.test(url)));
     if (route.craft === 'xplane-0') {
       await advance(page, run, 'climb');
       const { roll, rotation, climb } = run.flight.events;
@@ -135,11 +140,20 @@ async function scenario(page, run) {
     }
   }
 
+  const initialTicks = run.flight?.workerTicks;
   // Measure normal playback separately from stepping and PNG encoding.
   await page.evaluate(() => window.__playtest.measure());
   await page.waitForFunction(count => window.__playtest.data.intervalsMs.length >= count, sampleCount);
   await collect(page, run);
   check(run, 'rendered frames advancing', run.pacing.samples === sampleCount && run.pacing.fps > 0);
+  console.log(run.backend, run.pacing.samples, 'frames, mean', run.pacing.meanMs.toFixed(2),
+    'ms, p95', run.pacing.p95Ms.toFixed(2), 'ms, budget', p95BudgetMs, 'ms');
+  check(run, 'p95 frame time within ' + p95BudgetMs + ' ms', run.pacing.p95Ms <= p95BudgetMs);
+  if (route.scene === 'flight') {
+    check(run, 'Worker progresses during real-time playback', run.flight.workerTicks > initialTicks);
+    check(run, 'one ground departure across all physics ticks', run.flight.groundTransitions === 1);
+    check(run, 'minimum visible hardware clearance', run.flight.minClearanceM >= -0.05);
+  }
   if (route.scene === 'gallery') {
     const image = await capture(page, run, 'gallery-' + route.time);
     if (route.time === 'day') daylight = image.meanRgb;

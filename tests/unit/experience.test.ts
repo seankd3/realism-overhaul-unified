@@ -3,94 +3,120 @@ import { MathUtils, PerspectiveCamera, Quaternion, Vector3 } from 'three/webgpu'
 import { parseSceneRoute } from '../../src/contracts/scenes.ts';
 import { pressureGain } from '../../src/experience/audio.ts';
 import { clampOrbit, FlightCameraController, inertialBlend } from '../../src/experience/camera.ts';
-import {
-  FlightInputController, initialCommand, pressKey, sampleKeys,
-} from '../../src/experience/input.ts';
+import { FlightInputController, sampleKeys } from '../../src/experience/input.ts';
+import { initialCommand, pilotCommand, type PilotAction, type SimCommand } from '../../src/contracts/index.ts';
 import { projectAttitude, projectVelocity } from '../../src/experience/navball.ts';
 import { FlightSession, SimWorld } from '../../src/sim/index.ts';
 
 const plane = initialCommand('xplane-0');
 const rocket = initialCommand('sounding-0');
 
+function sample(command: SimCommand, keys: Set<string>, dt: number, ...actions: PilotAction[]) {
+  return pilotCommand(command, 'xplane-0', sampleKeys(keys, actions), dt);
+}
+
 describe('Flight commands', () => {
   it('maps signed axes, opposing inputs and held brakes', () => {
     const keys = new Set(['KeyS', 'KeyD', 'KeyE', 'KeyB']);
-    expect(sampleKeys(plane, keys, 0)).toEqual({ ...plane, pitch: 1, yaw: 1, roll: 1, brakes: true });
+    expect(sample(plane, keys, 0)).toEqual({ ...plane, pitch: 1, yaw: 1, roll: 1, brakes: true });
     const opposite = ['KeyW', 'KeyA', 'KeyQ'];
-    expect(sampleKeys(plane, new Set(opposite), 0)).toMatchObject({ pitch: -1, yaw: -1, roll: -1 });
-    expect(sampleKeys(plane, new Set([...keys, ...opposite]), 0)).toEqual({ ...plane, brakes: true });
+    expect(sample(plane, new Set(opposite), 0)).toMatchObject({ pitch: -1, yaw: -1, roll: -1 });
+    expect(sample(plane, new Set([...keys, ...opposite]), 0)).toEqual({ ...plane, brakes: true });
   });
 
   it('slews throttle by elapsed seconds, clamps it and supports full and cut', () => {
     const increase = new Set(['ShiftRight']);
-    const half = sampleKeys(plane, increase, 0.5);
+    const half = sample(plane, increase, 0.5);
     expect(half.throttle).toBeCloseTo(0.3);
-    expect(sampleKeys(half, increase, 0.5)).toEqual(sampleKeys(plane, increase, 1));
-    expect(sampleKeys(half, new Set(['ControlLeft']), 10).throttle).toBe(0);
-    const full = pressKey(plane, 'KeyZ', 'xplane-0');
+    expect(sample(half, increase, 0.5)).toEqual(sample(plane, increase, 1));
+    expect(sample(half, new Set(['ControlLeft']), 10).throttle).toBe(0);
+    const full = sample(plane, new Set(), 0, 'full');
     expect(full.throttle).toBe(1);
-    expect(sampleKeys(plane, increase, 10)).toEqual(full);
-    expect(pressKey(full, 'KeyX', 'xplane-0').throttle).toBe(0);
+    expect(sample(plane, increase, 10)).toEqual(full);
+    expect(sample(full, new Set(), 0, 'cut').throttle).toBe(0);
   });
 
   it('holds ignition through clamp release and cuts thrust in SimCore', () => {
     const sim = new SimWorld({ craftId: 'sounding-0' });
     expect(rocket.releaseClamps).toBe(false);
     expect(rocket.gearDown).toBe(false);
-    const launch = pressKey(rocket, 'Space', 'sounding-0');
-    expect(launch).toEqual({ ...initialCommand('sounding-0', true), stage: true });
+    const launch = pilotCommand(rocket, 'sounding-0', sampleKeys(new Set(), ['stage']), 0);
+    expect(launch).toEqual({ ...rocket, throttle: 1, ignite: true, releaseClamps: true, stage: true });
     for (let i = 0; i < 5; i++) {
-      sim.applyCommand(sampleKeys(launch, new Set(), 0.05));
+      sim.applyCommand(pilotCommand(launch, 'sounding-0', sampleKeys(new Set()), 0.05));
       sim.step(0.05);
     }
     expect(sim.getSnapshot().thrustN).toBeGreaterThan(0);
     expect(sim.getSnapshot().clampsAttached).toBe(false);
-    sim.applyCommand(pressKey(launch, 'KeyX', 'sounding-0'));
+    sim.applyCommand(pilotCommand(launch, 'sounding-0', sampleKeys(new Set(), ['cut']), 0));
     sim.step(0.05);
     expect(sim.getSnapshot().thrustN).toBe(0);
   });
 
   it('holds trim, consumes staging once and resets the entire flight state', () => {
     const target = Object.assign(new EventTarget(), { document: new EventTarget() });
-    const input = new FlightInputController('sounding-0', false, target as unknown as Window);
+    const input = new FlightInputController(target as unknown as Window);
     const press = (code: string) => target.dispatchEvent(Object.assign(new Event('keydown'), { code }));
     const session = new FlightSession({ site: 'cape', craft: 'sounding-0' });
     const pad = session.snapshot;
+    const read = () => pilotCommand(session.sim.currentCommand, 'sounding-0', input.sample(), 1);
     press('Space');
     press('BracketRight');
-    const stage = input.getCommand(1);
+    const stage = read();
     expect(stage.stage).toBe(true);
     session.tick(stage);
     target.dispatchEvent(new Event('blur'));
-    const next = input.getCommand(1);
+    const next = read();
     expect(next).toMatchObject({ stage: false, trim: 0.2 });
     session.tick(next);
     expect(session.snapshot).toMatchObject({ clampsAttached: false, pitch: 0.2 });
     press('KeyR');
-    session.tick(input.getCommand(1));
+    session.tick(read());
     expect(session.snapshot).toEqual(pad);
+    input.dispose();
+  });
+
+  it('takes over 45 s of autostart without restoring gear or losing throttle', () => {
+    const target = Object.assign(new EventTarget(), { document: new EventTarget() });
+    const input = new FlightInputController(target as unknown as Window);
+    const press = (code: string) => target.dispatchEvent(Object.assign(new Event('keydown'), { code }));
+    const session = new FlightSession({ site: 'desert', craft: 'xplane-0' });
+    const flight = session.advance(45);
+    expect(flight.mach).toBeGreaterThan(1);
+    expect(flight).toMatchObject({ gearDown: false, throttle: 1 });
+    press('KeyE');
+    expect(input.pilotActive).toBe(true);
+    expect(session.runTicks(1, input.sample())).toMatchObject({ roll: 1, gearDown: false, throttle: 1 });
+    press('KeyG');
+    expect(session.runTicks(4, input.sample())).toMatchObject({ roll: 1, gearDown: true, throttle: 1 });
     input.dispose();
   });
 
   it('clears held keys on blur, suppresses repeats and sends only one reset', () => {
     const target = Object.assign(new EventTarget(), { document: new EventTarget() });
-    const input = new FlightInputController('xplane-0', false, target as unknown as Window);
+    const input = new FlightInputController(target as unknown as Window);
     const press = (code: string, repeat = false) =>
       target.dispatchEvent(Object.assign(new Event('keydown'), { code, repeat }));
+    const session = new FlightSession({ site: 'desert', craft: 'xplane-0' });
+    const read = () => {
+      const command = pilotCommand(session.sim.currentCommand, 'xplane-0', input.sample(), 1);
+      session.tick(command);
+      return command;
+    };
     press('KeyG');
     press('KeyG', true);
     press('KeyB');
     press('KeyS');
     press('ShiftLeft');
-    expect(input.getCommand(1)).toMatchObject({ gearDown: false, brakes: true, pitch: 1 });
+    expect(read()).toMatchObject({ gearDown: false, brakes: true, pitch: 1 });
     target.dispatchEvent(new Event('blur'));
-    expect(input.getCommand(1)).toEqual({ ...plane, gearDown: false, throttle: 0.6 });
+    expect(read()).toEqual({ ...plane, gearDown: false, throttle: 0.6 });
     press('KeyR');
-    expect(input.getCommand(1)).toEqual({ ...plane, reset: true });
-    expect(input.getCommand(1)).toEqual(plane);
+    expect(read()).toEqual({ ...plane, reset: true });
+    expect(read()).toEqual(plane);
     input.dispose();
     press('KeyZ');
-    expect(input.getCommand(1)).toEqual(plane);
+    expect(read()).toEqual(plane);
   });
 });
 

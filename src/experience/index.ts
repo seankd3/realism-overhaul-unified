@@ -1,6 +1,6 @@
 import type { PerspectiveCamera, Vector3 } from 'three/webgpu';
 import type { SceneRoute } from '../contracts/scenes.ts';
-import type { SimCommand, SimSnapshot } from '../contracts/sim.ts';
+import type { SimSnapshot } from '../contracts/sim.ts';
 import { KarmanAudioEngine } from './audio.ts';
 import { FlightCameraController } from './camera.ts';
 import { FlightHud } from './hud.ts';
@@ -24,7 +24,7 @@ export class ExperienceController {
     const { root, canvas, camera, route } = options;
     this.camera = new FlightCameraController(camera, canvas, route);
     if (route.scene === 'flight') {
-      this.input = new FlightInputController(route.craft, route.autostart);
+      this.input = new FlightInputController();
       this.audio = new KarmanAudioEngine();
     }
     this.hud = new FlightHud(root, route, muted => this.audio?.setMuted(muted));
@@ -32,10 +32,10 @@ export class ExperienceController {
 
   get pilotActive() { return this.input?.pilotActive ?? false; }
 
-  getCommand(dtSec: number): SimCommand {
+  sample() {
     if (!this.input) throw new Error('The gallery has no flight controls');
-    const command = this.input.getCommand(dtSec);
-    if (command.reset) this.camera.recenter();
+    const command = this.input.sample();
+    if (command.actions.includes('reset')) this.camera.recenter();
     return command;
   }
 

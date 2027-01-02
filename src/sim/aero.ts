@@ -51,7 +51,10 @@ export class FarAeroSolver implements IAeroSolver {
     const cop = 0.25 + 0.23 * smoothstep(0.85, 1.35, mach);
     const wave = 0.045 * Math.exp(-(((mach - 1.05) / (mach < 1.05 ? 0.13 : 0.24)) ** 2))
       + 0.014 * smoothstep(1.05, 1.3, mach) / sup;
-    let liftN = 0, sideForceN = 0, parasitic = 0, induced = 0, waveDrag = 0;
+    const axialQ = 0.5 * rho * velocity[2] ** 2;
+    let parasitic = axialQ * this.model.frictionAreaM2;
+    let waveDrag = axialQ * this.model.waveAreaM2 * wave / 0.045;
+    let liftN = 0, sideForceN = 0, induced = 0;
     let pitchMomentNm = 0, yawMomentNm = 0, rollMomentNm = 0;
     let stalled = false;
     if (qS > 1e-12) for (const p of panels) {
@@ -77,7 +80,7 @@ export class FarAeroSolver implements IAeroSolver {
       const di = projectedQ * p.areaM2 * (p.body ? 0.85 * sin * sin * Math.abs(sin)
         : cl * cl / (Math.PI * 0.82 * ar) * (1 - separation) + 1.45 * sin * sin * separation);
       const dp = q * p.dragAreaM2;
-      const dw = q * wave * (p.body ? p.dragAreaM2 : p.areaM2 * Math.cos(p.sweep));
+      const dw = q * wave * (p.body ? 0 : p.areaM2 * Math.cos(p.sweep));
       induced += di;
       parasitic += dp;
       waveDrag += dw;

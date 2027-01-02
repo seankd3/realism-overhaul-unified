@@ -1,3 +1,4 @@
+import { canopyShape, cockpitProfile, noseProfile, PITOT_LENGTH_M, sectionProfile } from '../data/airframe.ts';
 import * as THREE from 'three/webgpu';
 import type { PartBlueprint } from '../contracts/hardware.ts';
 import { GEAR_STATIONS, GEAR_TRACK_HALF_M } from '../data/craft.ts';
@@ -33,8 +34,7 @@ export function addSection(parent: THREE.Group, part: PartBlueprint, aftRadius =
   const jet = part.kind === 'fuselage';
   const radius = (z: number) => THREE.MathUtils.lerp(aftRadius, r, (z + h) / (2 * h));
   if (jet) {
-    shell(parent, part.materialId, [[aftRadius, -h], [r, -h * 0.78], [r * 0.91, -h * 0.2],
-      [r * 0.94, h * 0.16], [r, h * 0.61], [r, h]]);
+    shell(parent, part.materialId, sectionProfile(part, aftRadius));
     for (const [z, ratio] of [[-0.78, 1], [-0.2, 0.91], [0.61, 1]] as const) {
       band(parent, 'stainless', r * ratio - 0.002, z * h, 0.028, 0.006);
     }
@@ -42,7 +42,7 @@ export function addSection(parent: THREE.Group, part: PartBlueprint, aftRadius =
     band(parent, 'paint-white', r, h * 0.84, 0.065);
     hatch(parent, r, -h * 0.88);
   } else {
-    shell(parent, part.materialId, [[aftRadius, -h], [r, h]]);
+    shell(parent, part.materialId, sectionProfile(part, aftRadius));
     for (const sign of [-1, 1]) {
       const z = sign * (h - 0.032);
       flange(parent, radius(z), z);
@@ -91,36 +91,28 @@ export function addSection(parent: THREE.Group, part: PartBlueprint, aftRadius =
 
 export function addNose(parent: THREE.Group, part: PartBlueprint, pitot: boolean) {
   const r = part.radiusM, h = part.lengthM / 2;
-  const profile: Profile = [];
-  for (let i = 0; i <= 24; i++) {
-    const t = i / 24;
-    profile.push([r * (1 - t ** (pitot ? 1.48 : 2)), (2 * t - 1) * h]);
-  }
+  const profile = noseProfile(part, pitot);
   shell(parent, part.materialId, profile);
   band(parent, 'paint-black', r - 0.006, -0.94 * h, 0.072, 0.011);
   if (pitot) {
     shell(parent, 'paint-black', profile.slice(17).map(([radius, z]) => [radius + 0.003, z]));
-    shell(parent, 'stainless', [[0.022, h - 0.1], [0.007, h + 0.42], [0, h + 0.43]]);
+    shell(parent, 'stainless', [[0.022, h - 0.1], [0.007, h + 0.42], [0, h + PITOT_LENGTH_M]]);
   }
   batchRigid(parent);
 }
 
 export function addCockpit(parent: THREE.Group, part: PartBlueprint, aft: number, front: number) {
-  const h = part.lengthM / 2, r = part.radiusM;
+  const h = part.lengthM / 2;
   const sill = group(parent, 'cockpit-shell', 0, -part.offsetBodyM[1]);
-  shell(sill, 'paint-white', [[aft, -h], [r, 0], [front, h]]);
+  shell(sill, 'paint-white', cockpitProfile(part, aft, front));
   band(sill, 'paint-black', aft - 0.01, -0.91 * h, 0.14, 0.013);
-  const canopy = group(sill, 'canopy', 0, r * 0.79);
-  const profile: Profile = [];
-  for (let i = 0; i <= 24; i++) {
-    const a = Math.PI * i / 24;
-    profile.push([0.47 * Math.sin(a), -h * Math.cos(a)]);
-  }
-  canopy.scale.x = 0.85;
+  const { profile, offset, scale, frame } = canopyShape(part);
+  const canopy = group(sill, 'canopy', 0, offset);
+  canopy.scale.x = scale;
   shell(canopy, part.materialId, profile, Math.PI / 2, Math.PI);
   for (const station of [6, 15, 19]) {
     const [radius, z] = profile[station]!;
-    shell(canopy, 'paint-black', [[radius + 0.021, z - 0.029], [radius + 0.021, z + 0.029]],
+    shell(canopy, 'paint-black', [[radius + frame, z - 0.029], [radius + frame, z + 0.029]],
       Math.PI / 2, Math.PI);
   }
   pipe(canopy, 'al-bare', 0.014, ...profile.map(([radius, z]): [number, number, number] => [0, radius, z]));

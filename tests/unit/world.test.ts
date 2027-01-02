@@ -44,6 +44,44 @@ describe('Curved Earth and camera-relative coordinates', () => {
     expect(center.y).toBeCloseTo(-EARTH_BODY.radiusM - snap.altitudeM, 6);
   });
 
+  it.each(['desert', 'cape'] as const)('matches terrain vertices at fixed stations around %s', siteId => {
+    const site = LAUNCH_SITES[siteId], R = EARTH_BODY.radiusM;
+    const phi = site.latDeg * Math.PI / 180, lambda = site.lonDeg * Math.PI / 180;
+    const route = parseSceneRoute('?site=' + siteId);
+    const world = createWorldScene(new Scene(), route);
+    const sim = new SimWorld({ craftId: route.craft });
+    const query = new WorldQuery();
+    const mesh = world.earth!.mesh;
+    const vertices = mesh.geometry.getAttribute('position');
+    const indices = [0];
+    for (const range of [5000, 13000]) {
+      const east = Math.sin(range / R);
+      const index = Array.from({ length: vertices.count }, (_, i) => i)
+        .find(i => Math.abs(vertices.getX(i) - east) < 1e-9 && vertices.getZ(i) === 0);
+      expect(index).toBeDefined();
+      indices.push(index!, index! + 48);
+    }
+    for (const seconds of [0, 20]) {
+      sim.applyCommand({ stage: true });
+      sim.step(seconds);
+      const snap = sim.getSnapshot();
+      world.updateWorld(snap, seconds);
+      mesh.updateMatrixWorld();
+      for (const i of indices) {
+        const v = new Vector3().fromBufferAttribute(vertices, i);
+        const radial = v.clone().add(new Vector3(0, 1, 0));
+        const lat = Math.asin(radial.y * Math.sin(phi) - radial.z * Math.cos(phi));
+        const lon = lambda + Math.atan2(radial.x, radial.y * Math.cos(phi) + radial.z * Math.sin(phi));
+        const expected = query.sampleTerrain('earth', lat, lon).elevationM;
+        const point = v.multiplyScalar(R + site.elevationM)
+          .addScaledVector(radial, mesh.geometry.getAttribute('terrain').getX(i)).applyMatrix4(mesh.matrixWorld);
+        point.y += R + snap.altitudeM;
+        expect(point.length() - R).toBeCloseTo(expected, 3);
+      }
+    }
+    world.dispose();
+  });
+
   it('stores a continuous spherical cap with detail within one metre of the origin', () => {
     const world = createWorldScene(new Scene(), parseSceneRoute('?site=cape'));
     const geometry = world.earth!.mesh.geometry;

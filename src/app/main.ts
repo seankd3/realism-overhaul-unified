@@ -1,6 +1,6 @@
 import { WebGLRenderer } from 'three';
 import { ACESFilmicToneMapping, PerspectiveCamera, Scene, WebGPURenderer } from 'three/webgpu';
-import { parseSceneRoute, type SceneRoute, type SimSnapshot } from '../contracts/index.ts';
+import { parseSceneRoute, type FlightReply, type SceneRoute, type SimSnapshot } from '../contracts/index.ts';
 import { CRAFT_BLUEPRINTS } from '../data/craft.ts';
 import { ExperienceController } from '../experience/index.ts';
 import { buildGalleryStage, buildVesselMesh } from '../hardware/index.ts';
@@ -12,7 +12,9 @@ interface Inspection {
   readonly backend: 'webgpu' | 'webgl';
   readonly frameCount: number;
   getSnapshot(): SimSnapshot | null;
-  stepAutostart?: (seconds: number) => SimSnapshot;
+  getWorkerFrame(): FlightReply | null;
+  minimumClearanceM(): number;
+  stepAutostart?: (seconds: number) => Promise<SimSnapshot>;
 }
 
 declare global {
@@ -66,10 +68,13 @@ async function boot() {
     ? (await import('../world/webgl.ts')).enableWebGL(world, route, camera) : undefined;
 
   let frameCount = 0;
+  let rendered: FlightReply | null = null;
   window.__karman = {
     route, backend,
     get frameCount() { return frameCount; },
-    getSnapshot: () => flight?.snapshot ?? null,
+    getSnapshot: () => rendered?.snapshot ?? null,
+    getWorkerFrame: () => rendered,
+    minimumClearanceM: () => rendered && vessel ? rendered.snapshot.heightAboveSurfaceM + vessel.minimumWorldY() : NaN,
     ...(flight?.stepAutostart && { stepAutostart: flight.stepAutostart }),
   };
 
@@ -79,7 +84,8 @@ async function boot() {
     const seconds = lastMs === undefined ? 0 : Math.min(0.25, Math.max(0, now - lastMs) / 1000);
     lastMs = now;
     flight?.advance(seconds);
-    const snapshot = flight?.snapshot ?? null;
+    rendered = flight?.reply ?? null;
+    const snapshot = rendered?.snapshot ?? null;
     if (snapshot && vessel) {
       const elapsed = Math.max(0, snapshot.simTimeSec - lastSimTime);
       lastSimTime = snapshot.simTimeSec;

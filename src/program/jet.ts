@@ -1,21 +1,7 @@
+import type { JetDesign } from '../contracts/engine.ts';
 import { PROPELLANTS } from '../data/propellants.ts';
 import type { ProgramCapabilities } from '../data/tech.ts';
 import { EARTH_BODY, GAMMA_AIR, GAS_CONSTANT_AIR_J_KG_K, STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
-
-interface Turbine {
-  readonly pressureRatio: number;
-  readonly turbineInletTempK: number;
-}
-
-export type JetDesign = {
-  readonly kind: 'jet';
-  /** Total air passing through the engine at the chosen test condition. */
-  readonly airFlowKgS: number;
-} & (
-  | (Turbine & { readonly cycle: 'turbojet' | 'afterburner' })
-  | (Turbine & { readonly cycle: 'turbofan'; readonly bypassRatio: number })
-  | { readonly cycle: 'ramjet'; readonly combustorTempK: number; readonly inletMach: number }
-);
 
 const fuel = PROPELLANTS['jet-a'];
 const exponent = (GAMMA_AIR - 1) / GAMMA_AIR;

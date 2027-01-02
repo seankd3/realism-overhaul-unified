@@ -1,3 +1,4 @@
+import { contactRig } from './colliders.ts';
 import type { CraftId, EngineSpec, VesselBlueprint } from '../contracts/hardware.ts';
 import type {
   FlightPhase,
@@ -12,7 +13,7 @@ import { CRAFT_BLUEPRINTS, summarizeBlueprintMass } from '../data/craft.ts';
 import { CLAMP_CLEARANCE_M, EARTH_BODY, STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
 import { aeroForcesToBodyVector, FarAeroSolver, windFrame } from './aero.ts';
 import {
-  atmosphereVelocityEci, footprintHeight, surfaceGravity,
+  atmosphereVelocityEci, supportedAttitude, surfaceGravity,
   computeLocalSurfaceFrame,
   enforceSurfaceBoundary,
   resolveGroundContact,
@@ -129,6 +130,8 @@ export class SimWorld {
     return this.blueprint;
   }
 
+  get currentCommand() { return this.command; }
+
   applyCommand(partial: Partial<SimCommand>): void {
     if (partial.reset) return this.reset();
     this.command = {
@@ -167,7 +170,9 @@ export class SimWorld {
     const local = quatFromBasis(normalize3(cross3(yBody, zBody)), yBody, zBody);
     const basis = computeEnuBasisInEci(latRad, lonRad, EARTH_BODY.rotationRateRadS * this.epochSec);
     this.quatEci = composeQuat(enuRotation(basis), local);
-    const startAltM = site.elevationM + footprintHeight(this.blueprint, !isPad, site.surfaceType === 'pad', local)
+    const terrain = this.worldQuery.sampleTerrain('earth', latRad, lonRad);
+    const startAltM = terrain.elevationM + (terrain.deckM ?? 0)
+      + contactRig(this.blueprint).supports(local, this.command).height
       + (isPad ? CLAMP_CLEARANCE_M : 0);
     this.maxAltitudeM = startAltM;
 
@@ -233,22 +238,37 @@ export class SimWorld {
     });
     const force = aeroForcesToBodyVector(aero, velocity);
     force[2] += thrustN;
-    const site = this.worldQuery.getLaunchSite(this.siteId);
-    const pad = site.surfaceType === 'pad' && Math.abs(frame.latRad - site.latDeg * DEG_TO_RAD) < 10 / EARTH_BODY.radiusM
-      && Math.abs(frame.lonRad - site.lonDeg * DEG_TO_RAD) < 16 / EARTH_BODY.radiusM;
-    const height = footprintHeight(this.blueprint, cmd.gearDown, pad, local);
-    const contact = resolveGroundContact(frame, height, gravity, rotateVecByQuat(force, local), mass, cmd.brakes, dtSec);
+    const freeAttitude = stepAttitude(this.quatEci, this.omegaBody, inertia,
+      [-aero.pitchMomentNm, -aero.yawMomentNm, aero.rollMomentNm], dtSec);
+    const controls = { ...cmd, pitch: pitchCmd };
+    const contact = resolveGroundContact(this.blueprint, controls, frame, local,
+      gravity, force, mass, center, inertia, this.omegaBody, dtSec);
+    // The orbital integrator advances mass-center velocity. Convert its
+    // displacement back to the blueprint origin as the body turns about it.
+    const before = rotateVecByQuat(center, this.quatEci);
+    const supported = contact.supported ? supportedAttitude(local, this.omegaBody, frame, dtSec) : undefined;
+    const after = rotateVecByQuat(center, supported ? composeQuat(enuRotation(frame.basis), supported) : freeAttitude);
     this.propagator.step(this.stateEci, this.epochSec, dtSec, enuToEciVector(contact.accelEnu, frame.basis));
+    for (const i of [0, 1, 2] as const) this.stateEci[i] = this.stateEci[i]! + (before[i] - after[i]);
     this.epochSec = nextEpoch;
     const next = computeLocalSurfaceFrame(this.stateEci, nextEpoch, this.worldQuery);
-    const runway = contact.onGround && this.blueprint.initialOrientation === 'horizontal-runway'
-      ? { before: frame.basis, after: next.basis } : undefined;
-    this.quatEci = stepAttitude(this.quatEci, this.omegaBody, inertia,
-      [-aero.pitchMomentNm, -aero.yawMomentNm, aero.rollMomentNm], dtSec, runway);
-    const nextHeight = footprintHeight(this.blueprint, cmd.gearDown, pad, localAttitude(this.quatEci, next.basis));
-    const boundary = enforceSurfaceBoundary(this.stateEci, nextEpoch, nextHeight, this.worldQuery, contact.onGround);
-    this.onGround = boundary.touchedGround;
-    this.maxAltitudeM = Math.max(this.maxAltitudeM, boundary.altM);
+    this.quatEci = freeAttitude;
+    let altitude = next.altM;
+    this.onGround = false;
+    const rig = contactRig(this.blueprint);
+    if (contact.supported || next.altM - next.surfaceM <= rig.radiusM) {
+      const attitude = supported ?? localAttitude(this.quatEci, next.basis);
+      if (supported) {
+        this.quatEci = composeQuat(enuRotation(next.basis), attitude);
+        altitude = frame.altM + next.velSurfEnu[2] * dtSec
+          + rotateVecByQuat(center, local)[2] - rotateVecByQuat(center, attitude)[2];
+      }
+      const { height, hardStop } = rig.supports(attitude, controls);
+      const boundary = enforceSurfaceBoundary(this.stateEci, next, height, hardStop, altitude);
+      altitude = boundary.altM;
+      this.onGround = boundary.touchedGround;
+    }
+    this.maxAltitudeM = Math.max(this.maxAltitudeM, altitude);
     this.telemetry = {
       mach, alphaRad, liftN: aero.liftN, dragN: aero.dragN, dynamicPressurePa: aero.dynamicPressurePa,
       stagnationHeatFluxWM2: aero.stagnationHeatFluxWM2,
@@ -298,6 +318,7 @@ export class SimWorld {
       lonRad: f.lonRad,
       altitudeM: f.altM,
       aglM: Math.max(0, f.altM - f.terrain.elevationM),
+      heightAboveSurfaceM: f.altM - f.surfaceM,
       verticalSpeedMS: dot3(f.velRelEci, f.basis.up),
       surfaceSpeedMS: Math.hypot(f.velSurfEnu[0], f.velSurfEnu[1], f.velSurfEnu[2]),
       orbitalSpeedMS: Math.hypot(f.velEci[0], f.velEci[1], f.velEci[2]),

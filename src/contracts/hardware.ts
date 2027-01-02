@@ -117,7 +117,6 @@ export interface VesselBlueprint {
   readonly defaultSite: SiteId;
   readonly initialOrientation: InitialOrientation;
   readonly referenceAreaM2: number;
-  readonly zeroLiftDragCoeff: number;
   readonly criticalAlphaDeg: number;
   readonly noseRadiusM: number;
   readonly gearHeightM: number;

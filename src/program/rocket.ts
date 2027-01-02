@@ -1,26 +1,8 @@
+import type { RocketCycle, RocketDesign } from '../contracts/engine.ts';
 import { MATERIALS } from '../data/materials.ts';
-import { PROPELLANTS, type LiquidPropellantId } from '../data/propellants.ts';
-import type { Cooling, ProgramCapabilities, RocketCycle } from '../data/tech.ts';
+import { PROPELLANTS } from '../data/propellants.ts';
+import type { ProgramCapabilities } from '../data/tech.ts';
 import { EARTH_BODY, STANDARD_GRAVITY_MS2 as g0 } from '../data/worlds.ts';
-
-export type RocketDesign = {
-  readonly kind: 'rocket';
-  readonly chamberPressureBar: number;
-  readonly throatDiameterM: number;
-  readonly expansionRatio: number;
-  readonly nozzleAlloy: 'stainless' | 'nozzle-alloy';
-  readonly gimbalDeg?: number;
-} & (
-  | {
-      readonly propellant: LiquidPropellantId;
-      readonly cycle: Exclude<RocketCycle, 'solid'>;
-      readonly cooling: Cooling;
-      readonly mixtureRatio?: number;
-      readonly minThrottle?: number;
-      readonly restarts?: number;
-    }
-  | { readonly propellant: 'composite-solid'; readonly cycle: 'solid'; readonly cooling: 'ablative' }
-);
 
 // Lumped installed exhaust losses, feed-system mass factors and practical cycle limits.
 const CYCLES = {
