@@ -1,6 +1,9 @@
 import { formatSceneRoute, type SceneId, type SceneRoute } from '../../contracts/scenes.ts';
 import type { Discipline } from '../../data/tech.ts';
-import type { FactoryState } from '../../program/factoryAndTooling.ts';
+import type {
+  AdvanceFactoryResult, AssignProductionLineInput, FactoryState, FactoryToolingId,
+  FactoryUpgradeResult, MaterialRecipe, TestStandInstrumentLevel,
+} from '../../program/factoryAndTooling.ts';
 import type { Anomaly, ProgramState } from '../../program/progression.ts';
 import {
   handleLabFactoryClick,
@@ -23,10 +26,19 @@ export interface LabWorkspaceOptions {
   readonly onNavigate: (scene: SceneId, route: SceneRoute) => void;
   readonly onInvestigateAnomaly?: (anomaly: Anomaly) => void;
   readonly calendarDate?: string;
+  readonly getCalendarDate?: () => string;
   readonly factoryState?: FactoryState;
+  readonly getFactory?: () => FactoryState;
   readonly getAvailableFunds?: () => number;
   readonly onSpendFunds?: (amountFunds: number, reason: string) => boolean | void;
   readonly onFactoryStateChange?: (state: FactoryState) => void;
+  readonly onUnlockTooling?: (toolingId: FactoryToolingId) => FactoryUpgradeResult;
+  readonly onUpgradeTestStand?: (targetLevel: TestStandInstrumentLevel) => FactoryUpgradeResult;
+  readonly onDeliverMaterials?: (delivery: MaterialRecipe) => FactoryState;
+  readonly onAssignLine?: (input: AssignProductionLineInput) => FactoryState;
+  readonly onAdvanceFactoryDays?: (days: number) => AdvanceFactoryResult;
+  readonly onTogglePauseLine?: (lineId: string, paused: boolean) => FactoryState;
+  readonly onRemoveLine?: (lineId: string) => FactoryState;
 }
 
 export interface LabWorkspaceHandle {
@@ -193,9 +205,17 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
   const factory = new LabFactoryController({
     initialState: options.factoryState,
     initialFunds: state.funds,
+    getFactory: options.getFactory,
     getAvailableFunds: options.getAvailableFunds ?? (() => state.funds),
     onSpendFunds: options.onSpendFunds,
     onStateChange: options.onFactoryStateChange,
+    onUnlockTooling: options.onUnlockTooling,
+    onUpgradeTestStand: options.onUpgradeTestStand,
+    onDeliverMaterials: options.onDeliverMaterials,
+    onAssignLine: options.onAssignLine,
+    onAdvanceFactoryDays: options.onAdvanceFactoryDays,
+    onTogglePauseLine: options.onTogglePauseLine,
+    onRemoveLine: options.onRemoveLine,
   });
 
   const render = () => {
@@ -224,10 +244,11 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
         </section>`
       : '';
 
+    const displayDate = options.getCalendarDate?.() ?? calendarDate;
     container.innerHTML = `<div class="km-lab-shell">
       <header class="km-lab-panel km-lab-header">
         <div class="km-lab-brand">
-          <span class="km-lab-eyebrow">${escapeHtml(vm.agencyName)}${calendarDate ? ` · ${escapeHtml(calendarDate)}` : ''} · R&amp;D DIRECTORATE</span>
+          <span class="km-lab-eyebrow">${escapeHtml(vm.agencyName)}${displayDate ? ` · ${escapeHtml(displayDate)}` : ''} · R&amp;D DIRECTORATE</span>
           <h1 class="km-lab-title">Engineering &amp; Materials Lab</h1>
         </div>
         <div class="km-lab-stats">

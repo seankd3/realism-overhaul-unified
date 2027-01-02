@@ -24,6 +24,7 @@ import {
   getFactoryCapabilities,
   TEST_STAND_INSTRUMENTATION,
 } from '../../src/program/factoryAndTooling.ts';
+import { GameSession } from '../../src/program/session.ts';
 import {
   GIMBAL_ACTUATOR_SPECS,
   IGNITER_SPECS,
@@ -357,5 +358,147 @@ describe('Wave 10-B Engineering Lab Rocket Factory & Serial Production Wiring', 
     expect(standOk.ok).toBe(true);
     expect(controller.getState().testStandInstrumentLevel).toBe(2);
     expect(liveFunds).toBe(500_000 - TEST_STAND_INSTRUMENTATION[2].upgradeCostFunds);
+  });
+});
+
+describe('Wave 10 GameSession Factory Persistence & Lab/TestStand Sync', () => {
+  it('persists factory tooling, materials, serial lines, and test stand level across toJSON/fromJSON and migrates legacy saves', () => {
+    const session = new GameSession('Karman Works');
+    const startFunds = session.getSnapshot().funds;
+    expect(session.getFactory().unlockedTooling).toEqual(['manual-lathes']);
+    expect(session.getFactory().testStandInstrumentLevel).toBe(1);
+
+    // Unlock 5-Axis CNC ($180k) and Test Stand Lv 2 ($140k) against real program funds
+    const cnc = session.unlockFactoryTooling('cnc-5axis');
+    expect(cnc.costFunds).toBe(FACTORY_TOOLING_CATALOG['cnc-5axis'].costFunds);
+    expect(session.getSnapshot().funds).toBe(startFunds - 180_000);
+
+    const standLv2 = session.upgradeTestStandInstrumentation(2);
+    expect(standLv2.costFunds).toBe(TEST_STAND_INSTRUMENTATION[2].upgradeCostFunds);
+    expect(session.getSnapshot().funds).toBe(startFunds - 180_000 - 140_000);
+    expect(session.getFactory().testStandInstrumentLevel).toBe(2);
+
+    // Duplicate unlock or downgrade throws without mutating funds/state
+    expect(() => session.unlockFactoryTooling('cnc-5axis')).toThrow(RangeError);
+    expect(() => session.upgradeTestStandInstrumentation(2)).toThrow(RangeError);
+    expect(session.getSnapshot().funds).toBe(startFunds - 320_000);
+
+    // Deliver materials & assign serial line, then verify unified calendar advance ticks production
+    session.deliverFactoryMaterials({ aluminumKg: 500, steelKg: 1_000 });
+    session.assignFactoryProductionLine({
+      id: 'line-k1a-1',
+      designId: 'k1a-sustainer',
+      designName: 'K-1A Sustainer Engine',
+      kind: 'engine',
+      proven: true,
+      baseCostFunds: 85_000,
+      materialsPerUnit: { aluminumKg: 180, steelKg: 280 },
+      requiredAlloys: ['aluminum', 'steel'],
+    });
+
+    const beforeDate = session.getSnapshot().calendarDate;
+    // waitDays (spaceport/general calendar) must automatically advance active factory lines!
+    session.waitDays(10);
+    expect(session.getFactory().day).toBe(10);
+    expect(session.getFactory().productionLines[0]?.progressDays).toBe(10);
+
+    // advanceFactoryDays advances BOTH GameSession calendar AND factory production (20d total under CNC -> completes Unit #1!)
+    const adv = session.advanceFactoryDays(15);
+    expect(adv.completedUnits).toHaveLength(1);
+    expect(session.getFactory().day).toBe(25);
+    expect(session.getFactory().inventory['k1a-sustainer']?.unitsReady).toBe(1);
+    expect(session.getSnapshot().calendarDate).not.toBe(beforeDate);
+
+    // recordFlightDebrief also advances unified calendar & active factory serial lines
+    const dayBeforeDebrief = session.getFactory().day;
+    session.recordFlightDebrief({
+      craftName: 'Karman-0',
+      siteId: 'cape',
+      durationSec: 120,
+      peakAltitudeM: 20_000,
+      peakMach: 1.5,
+      peakDynamicPressurePa: 20_000,
+      peakGLoad: 3,
+    });
+    expect(session.getFactory().day).toBeGreaterThanOrEqual(dayBeforeDebrief + 2);
+
+    // Round-trip persistence via toJSON / fromJSON
+    const raw = session.toJSON();
+    const restored = GameSession.fromJSON(raw);
+    expect(restored.getSnapshot().funds).toBe(session.getSnapshot().funds);
+    expect(restored.getFactory()).toEqual(session.getFactory());
+    expect(restored.getFactory().unlockedTooling).toContain('cnc-5axis');
+    expect(restored.getFactory().testStandInstrumentLevel).toBe(2);
+    expect(restored.getFactory().inventory['k1a-sustainer']?.unitsReady).toBe(1);
+
+    // Backward-compatible migration of legacy v1/v2 saves lacking a factory field
+    const legacyPayload = JSON.parse(raw) as Record<string, unknown>;
+    delete legacyPayload.factory;
+    const migrated = GameSession.fromJSON(JSON.stringify(legacyPayload));
+    expect(migrated.getFactory()).toEqual(createInitialFactoryState());
+  });
+
+  it('keeps Lab Factory & Test Stand Instrumentation strictly in sync via GameSession with zero split-brain', () => {
+    const session = new GameSession('Zero Split-Brain Lab');
+    const startFunds = session.getSnapshot().funds;
+
+    const labController = new LabFactoryController({
+      getFactory: () => session.getFactory(),
+      getAvailableFunds: () => session.getProgramState().funds,
+      onUnlockTooling: (id) => session.unlockFactoryTooling(id),
+      onUpgradeTestStand: (lvl) => session.upgradeTestStandInstrumentation(lvl),
+      onDeliverMaterials: (d) => session.deliverFactoryMaterials(d),
+      onAssignLine: (input) => session.assignFactoryProductionLine(input),
+      onAdvanceFactoryDays: (days) => session.advanceFactoryDays(days),
+      onTogglePauseLine: (id, paused) => session.setFactoryProductionLinePaused(id, paused),
+      onRemoveLine: (id) => session.removeFactoryProductionLine(id),
+    });
+
+    const standHost = makeMockElement();
+    const standPanel = new TestStandArchitecturePanel(standHost, {
+      onSelectionChange: () => {},
+      onInstrumentationChange(targetLevel) {
+        const cur = session.getFactory().testStandInstrumentLevel;
+        if (targetLevel <= cur) return;
+        session.upgradeTestStandInstrumentation(targetLevel);
+      },
+    });
+
+    // 1. Upgrade Test Stand Lv 1 -> Lv 2 from Lab -> immediately reflected in session & Test Stand panel
+    const labStandRes = labController.upgradeTestStand(2);
+    expect(labStandRes.ok).toBe(true);
+    expect(session.getFactory().testStandInstrumentLevel).toBe(2);
+    expect(session.getProgramState().funds).toBe(startFunds - TEST_STAND_INSTRUMENTATION[2].upgradeCostFunds);
+
+    const vmAfterLab = standPanel.update({
+      design: VACUUM_UPPER_BELL,
+      capabilities: BASE_CAPABILITIES,
+      instrumentLevel: session.getFactory().testStandInstrumentLevel,
+      burnSec: 30,
+    });
+    expect(vmAfterLab.instrumentLevel).toBe(2);
+    expect(vmAfterLab.standCapability.acousticFftEnabled).toBe(true);
+
+    // 2. Upgrade Test Stand Lv 2 -> Lv 3 from Test Stand panel -> immediately reflected in session & Lab controller
+    dispatchButtonClick(standHost, { standUpgrade: '3' });
+    expect(session.getFactory().testStandInstrumentLevel).toBe(3);
+    expect(labController.getState().testStandInstrumentLevel).toBe(3);
+    expect(labController.getAvailableFunds()).toBe(
+      startFunds - TEST_STAND_INSTRUMENTATION[2].upgradeCostFunds - TEST_STAND_INSTRUMENTATION[3].upgradeCostFunds,
+    );
+
+    // 3. Assign a line, reload session, and assign a second line of same template without line-ID collision
+    expect(labController.deliver({ aluminumKg: 500, steelKg: 500 }).ok).toBe(true);
+    expect(labController.assignTemplateLine('k1a-engine').ok).toBe(true);
+    const reloaded = GameSession.fromJSON(session.toJSON());
+    const reloadedController = new LabFactoryController({
+      getFactory: () => reloaded.getFactory(),
+      getAvailableFunds: () => reloaded.getProgramState().funds,
+      onAssignLine: (input) => reloaded.assignFactoryProductionLine(input),
+    });
+    const secondLine = reloadedController.assignTemplateLine('k1a-engine');
+    expect(secondLine.ok).toBe(true);
+    expect(reloaded.getFactory().productionLines).toHaveLength(2);
+    expect(new Set(reloaded.getFactory().productionLines.map(l => l.id)).size).toBe(2);
   });
 });

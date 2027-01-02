@@ -1,4 +1,7 @@
+import type { EngineDesign } from '../contracts/engine.ts';
+import type { CertifiedEngineEntry, CustomCraftEntry, FlightDebriefSummary } from '../contracts/session.ts';
 import { LAUNCH_SITES } from '../data/worlds.ts';
+import { retireCraftToHall, type HeritageState, type RetireCraftInput } from './crew.ts';
 import {
   createInitialExplorationState,
   migrateExplorationState,
@@ -12,8 +15,43 @@ import {
   type SatelliteRole,
 } from './explorationFog.ts';
 import type { FrontierNetworkState } from './frontierAviation.ts';
-import type { ProgramState } from './progression.ts';
-import { isObj, slugify, type FlightDebriefInput } from './sessionState.ts';
+import {
+  advanceFactoryDays as advanceFactoryStateDays,
+  assignProductionLine,
+  createInitialFactoryState,
+  deliverMaterials,
+  migrateFactoryState,
+  removeProductionLine,
+  setProductionLinePaused,
+  unlockFactoryTooling,
+  upgradeTestStandInstrumentation,
+  type AdvanceFactoryResult,
+  type AssignProductionLineInput,
+  type FactoryState,
+  type FactoryToolingId,
+  type FactoryUpgradeResult,
+  type MaterialRecipe,
+  type TestStandInstrumentLevel,
+} from './factoryAndTooling.ts';
+import type { EngineMaturity } from './hardwareFaults.ts';
+import { recordDiscovery, recordFlight, scientificDiscovery, type ProgramState } from './progression.ts';
+import {
+  applyMaturityToAnalysis, assertRunnable, classifyAnomaly, engineDesignToSpec,
+  evaluateContractForDebrief, hitAtmoMach, isAirborneSample, isObj, MILESTONES,
+  qualificationFor, slugify, type FlightDebriefInput,
+} from './sessionState.ts';
+
+export {
+  createInitialFactoryState,
+  migrateFactoryState,
+  type AdvanceFactoryResult,
+  type AssignProductionLineInput,
+  type FactoryState,
+  type FactoryToolingId,
+  type FactoryUpgradeResult,
+  type MaterialRecipe,
+  type TestStandInstrumentLevel,
+};
 
 export const CONTROL_CENTER_UPGRADE_COSTS: Readonly<Record<2 | 3, number>> = {
   2: 120_000,
@@ -210,5 +248,125 @@ export function migrateWave8State(
     exploration,
     provenLaunchFamilies: migrateProvenLaunchFamilies(raw.provenLaunchFamilies),
     provenManualDockings: migrateProvenManualDockings(raw.provenManualDockings),
+  };
+}
+
+export function applyFactoryToolingUnlock(
+  factory: FactoryState,
+  programState: ProgramState,
+  toolingId: FactoryToolingId,
+): { readonly factory: FactoryState; readonly programState: ProgramState; readonly result: FactoryUpgradeResult } {
+  const result = unlockFactoryTooling(factory, toolingId, programState.funds);
+  return {
+    factory: result.state,
+    programState: { ...programState, funds: result.remainingFunds },
+    result,
+  };
+}
+
+export function applyTestStandInstrumentationUpgrade(
+  factory: FactoryState,
+  programState: ProgramState,
+  targetLevel: TestStandInstrumentLevel,
+): { readonly factory: FactoryState; readonly programState: ProgramState; readonly result: FactoryUpgradeResult } {
+  const result = upgradeTestStandInstrumentation(factory, targetLevel, programState.funds);
+  return {
+    factory: result.state,
+    programState: { ...programState, funds: result.remainingFunds },
+    result,
+  };
+}
+
+export const applyFactoryDeliverMaterials = (factory: FactoryState, delivery: MaterialRecipe): FactoryState =>
+  deliverMaterials(factory, delivery);
+
+export const applyFactoryAssignLine = (factory: FactoryState, input: AssignProductionLineInput): FactoryState =>
+  assignProductionLine(factory, input);
+
+export const applyFactoryTogglePause = (factory: FactoryState, lineId: string, paused: boolean): FactoryState =>
+  setProductionLinePaused(factory, lineId, paused);
+
+export const applyFactoryRemoveLine = (factory: FactoryState, lineId: string): FactoryState =>
+  removeProductionLine(factory, lineId);
+
+export const applyFactoryAdvance = (factory: FactoryState, days: number): AdvanceFactoryResult =>
+  advanceFactoryStateDays(factory, days);
+
+export function applyRetireActiveCraft(
+  heritage: HeritageState, craft: CustomCraftEntry, debrief: FlightDebriefSummary | null,
+  calendarDate: string, overrides: Partial<RetireCraftInput> = {},
+): HeritageState {
+  const assigned = heritage.roster.filter((a) => heritage.assignedCrewIds.includes(a.id));
+  return retireCraftToHall(heritage, {
+    craftName: overrides.craftName ?? craft.name,
+    missionTitle: overrides.missionTitle ?? debrief?.craftName ?? `${craft.name} Record Flight`,
+    retiredDate: overrides.retiredDate ?? calendarDate,
+    flights: overrides.flights ?? Math.max(1, assigned[0]?.flights ?? 1),
+    peakMach: overrides.peakMach ?? debrief?.peakMach ?? 0,
+    peakAltitudeM: overrides.peakAltitudeM ?? debrief?.peakAltitudeM ?? 0,
+    scorchLevel01: overrides.scorchLevel01 ?? Math.min(1, (debrief?.peakMach ?? 0) / 5),
+    crewNames: overrides.crewNames ?? assigned.map((a) => a.name),
+    plaqueNote: overrides.plaqueNote ?? 'Preserved in flight-flown condition.',
+    ...(overrides.id ? { id: overrides.id } : {}),
+  });
+}
+
+export function buildCertifiedEngineEntry(
+  existingEngines: readonly CertifiedEngineEntry[], programState: ProgramState, maturity: EngineMaturity,
+  name: string, design: EngineDesign, totalBurnSec: number, testRuns: number,
+): { readonly entry: CertifiedEngineEntry; readonly idx: number } {
+  const trimmed = name.trim();
+  if (!trimmed) throw new RangeError('Engine name is required');
+  if (!Number.isFinite(totalBurnSec) || totalBurnSec < 0 || !Number.isFinite(testRuns) || testRuns < 0) {
+    throw new RangeError('Invalid certification test totals');
+  }
+  const analysis = applyMaturityToAnalysis(assertRunnable(programState, design), maturity);
+  const slug = `eng-${slugify(trimmed)}`;
+  const idx = existingEngines.findIndex((e) => e.id === slug || e.name.toLowerCase() === trimmed.toLowerCase());
+  const existing = idx >= 0 ? existingEngines[idx] : undefined;
+  const id = existing ? existing.id : slug;
+  const revision = existing ? existing.revision + 1 : 1;
+  return {
+    entry: {
+      id, name: trimmed, revision, qualification: qualificationFor(analysis, totalBurnSec, testRuns),
+      totalTestBurnSec: totalBurnSec, testRuns: Math.floor(testRuns),
+      design: structuredClone(design), analysis, spec: engineDesignToSpec(id, trimmed, design, analysis),
+    },
+    idx,
+  };
+}
+
+export function evaluateDebriefProgramState(
+  before: ProgramState, achievedMilestones: Set<string>,
+  activeContractId: string | null, completedContractIds: readonly string[], input: FlightDebriefInput,
+) {
+  let next = before;
+  const anomaly = input.anomalyCause?.trim() ? classifyAnomaly(input.anomalyCause, 'recovery') : undefined;
+  const samples = input.telemetrySamples ?? [];
+  let attached = false;
+  for (const s of samples) {
+    const fail = anomaly && !attached && isAirborneSample(s) ? anomaly : undefined;
+    if (fail) attached = true;
+    next = recordFlight(next, s, fail);
+  }
+  if (samples.some((s) => isAirborneSample(s) && s.altitudeM >= 15_000) || hitAtmoMach(samples, 1)) next = recordDiscovery(next, 'earth', 'atmosphere');
+  if (samples.some((s) => isAirborneSample(s) && s.altitudeM >= 100_000)) next = recordDiscovery(next, 'earth', 'radiation');
+  const milestonesHit: string[] = [];
+  let prestige = 0, grant = 0;
+  for (const m of MILESTONES) {
+    if (m.check(samples) && !achievedMilestones.has(m.label)) {
+      achievedMilestones.add(m.label); milestonesHit.push(m.label);
+      prestige += m.prestige; grant += m.grantFunds;
+    }
+  }
+  const contractOutcome = evaluateContractForDebrief(activeContractId, completedContractIds, input);
+  if (contractOutcome.milestone) milestonesHit.push(contractOutcome.milestone);
+  const totalPrestige = prestige + (contractOutcome.delivery?.prestigeDelta ?? 0);
+  if (totalPrestige !== 0) next = { ...next, sciencePoints: Math.max(0, next.sciencePoints + totalPrestige) };
+  const fundsDelta = Math.round(grant * scientificDiscovery(next, 'earth').budgetMultiplier)
+    + (contractOutcome.delivery?.payoutFunds ?? 0);
+  return {
+    programState: { ...next, funds: next.funds + fundsDelta },
+    milestonesHit, fundsDelta, contractOutcome,
   };
 }

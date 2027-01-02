@@ -97,10 +97,12 @@ export interface TestStandWorkspaceOptions {
   readonly qualifiedSeconds?: Readonly<Record<string, number>>;
   readonly initialDesign?: EngineDesign;
   readonly initialInstrumentLevel?: TestStandInstrumentLevel;
+  readonly testStandLevel?: TestStandInstrumentLevel;
   readonly getEngineMaturity?: (design: EngineDesign) => EngineMaturity | undefined;
   readonly onMaturityChange?: (maturity: EngineMaturity) => void;
   readonly onArchitectureChange?: (selection: TestStandArchitectureSelection, profile: EngineArchitectureProfile | null) => void;
   readonly onUpgradeInstrumentation?: (targetLevel: TestStandInstrumentLevel) => TestStandInstrumentLevel | boolean | void;
+  readonly onUpgradeTestStand?: (targetLevel: TestStandInstrumentLevel) => TestStandInstrumentLevel | boolean | void;
   readonly onRecordBurn?: (event: TestStandBurnResult) => TestStandBurnFeedback | void;
   readonly onCertifyEngine?: (entry: TestStandCertifyPayload) => CertifiedEngineEntry | void;
   readonly onNavigate?: (scene: SceneId) => void;
@@ -124,7 +126,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
   let design: EngineDesign = options.initialDesign ?? DEFAULT_ROCKET_DESIGN;
   let engineName = design.kind === 'rocket' ? 'K-1A Ethanol Sustainer' : 'K-12 Axial Turbojet';
   let capabilities: ProgramCapabilities = options.capabilities;
-  let instrumentLevel: TestStandInstrumentLevel = options.initialInstrumentLevel ?? 1;
+  let instrumentLevel: TestStandInstrumentLevel = options.testStandLevel ?? options.initialInstrumentLevel ?? 1;
   const certifiedList: CertifiedEngineEntry[] = [...options.certifiedEngines];
   const qualifiedMap = new Map<string, number>(Object.entries(options.qualifiedSeconds ?? {}));
   const maturityMap = new Map<string, EngineMaturity>();
@@ -260,7 +262,8 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
         options.onArchitectureChange?.(selection, vm.profile);
       },
       onInstrumentationChange(targetLevel) {
-        const res = options.onUpgradeInstrumentation?.(targetLevel);
+        const upgradeCb = options.onUpgradeTestStand ?? options.onUpgradeInstrumentation;
+        const res = upgradeCb?.(targetLevel);
         if (res === false) return;
         instrumentLevel = res === 1 || res === 2 || res === 3 ? res : targetLevel;
         ui.setInstrumentationLevel(instrumentLevel);

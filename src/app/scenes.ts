@@ -100,7 +100,20 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         capabilities: session.getCapabilities(),
         certifiedEngines: session.getSnapshot().certifiedEngines,
         qualifiedSeconds: session.getProgramState().qualifiedSeconds,
+        testStandLevel: session.getFactory().testStandInstrumentLevel,
         getEngineMaturity: (design) => getSession().getEngineMaturity(design),
+        onUpgradeTestStand(targetLevel) {
+          const active = getSession();
+          const current = active.getFactory().testStandInstrumentLevel;
+          if (targetLevel <= current) return current;
+          try {
+            active.upgradeTestStandInstrumentation(targetLevel);
+            saveSession(active);
+            return active.getFactory().testStandInstrumentLevel;
+          } catch {
+            return false;
+          }
+        },
         onMaturityChange(maturity) {
           const active = getSession();
           active.setEngineMaturity(maturity);
@@ -190,6 +203,54 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         root,
         programState: session.getProgramState(),
         calendarDate: session.getSnapshot().calendarDate,
+        getCalendarDate: () => getSession().getSnapshot().calendarDate,
+        getFactory: () => getSession().getFactory(),
+        getAvailableFunds: () => getSession().getProgramState().funds,
+        onUnlockTooling(toolingId) {
+          const active = getSession();
+          const res = active.unlockFactoryTooling(toolingId);
+          saveSession(active);
+          return res;
+        },
+        onUpgradeTestStand(targetLevel) {
+          const active = getSession();
+          const res = active.upgradeTestStandInstrumentation(targetLevel);
+          saveSession(active);
+          return res;
+        },
+        onDeliverMaterials(delivery) {
+          const active = getSession();
+          const next = active.deliverFactoryMaterials(delivery);
+          saveSession(active);
+          return next;
+        },
+        onAssignLine(input) {
+          const active = getSession();
+          const next = active.assignFactoryProductionLine(input);
+          saveSession(active);
+          return next;
+        },
+        onAdvanceFactoryDays(days) {
+          const active = getSession();
+          const res = active.advanceFactoryDays(days);
+          saveSession(active);
+          return res;
+        },
+        onTogglePauseLine(lineId, paused) {
+          const active = getSession();
+          const next = active.setFactoryProductionLinePaused(lineId, paused);
+          saveSession(active);
+          return next;
+        },
+        onRemoveLine(lineId) {
+          const active = getSession();
+          const next = active.removeFactoryProductionLine(lineId);
+          saveSession(active);
+          return next;
+        },
+        onFactoryStateChange() {
+          lab.setProgramState(getSession().getProgramState());
+        },
         onUnlockTech(discipline, nodeId) {
           const active = getSession();
           const target = nodeId.endsWith(':analysis') ? discipline : nodeId;
@@ -215,7 +276,11 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
       return {
         ...noFlight,
         render3d: false,
-        workspace: { scene: 'lab', refresh: () => lab.setProgramState(getSession().getProgramState()) },
+        workspace: {
+          scene: 'lab',
+          refresh: () => lab.setProgramState(getSession().getProgramState()),
+          getFactory: () => getSession().getFactory(),
+        },
         update() { return true; },
         dispose() { lab.dispose(); },
       };
