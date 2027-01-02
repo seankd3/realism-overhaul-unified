@@ -114,6 +114,8 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
   const dusk = route.time === 'twilight';
   const desert = route.site === 'desert';
   const site = LAUNCH_SITES[route.site];
+  const phi = (site.latDeg * Math.PI) / 180;
+  const lambda = (site.lonDeg * Math.PI) / 180;
   const sky = adaptAtmosphereWebGL(world.atmosphere, route.time, camera.far);
   const updatePlume = world.plume
     ? adaptPlumeWebGL(world.plume, route.craft === 'xplane-0' ? 'jet' : 'rocket')
@@ -123,16 +125,18 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
     radius: { value: EARTH_BODY.radiusM + site.elevationM },
     earthR: { value: EARTH_BODY.radiusM },
     clock: { value: 0 },
+    altitude: { value: 0 },
     air: { value: 1 },
-    haze: { value: new Color(dusk ? 0xff9861 : 0xd7efff) },
+    sunDir: { value: world.atmosphere.sun.position.clone().normalize() },
+    haze: { value: new Color(dusk ? 0xcf592b : 0x94b8d6) },
     ground: { value: new Color(desert ? 0xe2c598 : 0x678452).multiplyScalar(dusk ? 0.45 : 1) },
   };
   function shader(vertex: string, fragment: string, terrain = false) {
     const shared = `
-      uniform float farM, radius, earthR, clock, air;
-      uniform vec3 haze, ground;
+      uniform float farM, radius, earthR, clock, altitude, air;
+      uniform vec3 sunDir, haze, ground;
       varying vec3 p;
-      ${terrain ? 'varying vec3 sitePoint;' : ''}
+      ${terrain ? 'varying vec3 sitePos, worldNormal, sightline;' : ''}
     `;
     return new ShaderMaterial({
       uniforms,
@@ -143,54 +147,93 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
       }`,
     });
   }
+  const t = TERRAIN_SHADING;
   const earth = shader(`
-    vec3 groundPoint = position * radius + (position + vec3(0.,1.,0.)) * terrain.x;
-    sitePoint = vec3(position.x * earthR, -position.z * earthR, terrain.y);
-    p = (modelMatrix * vec4(groundPoint,1.)).xyz;
-    vec3 ray = p - cameraPosition;
-    vec3 point = cameraPosition + ray * min(1., farM * .94 / max(length(ray), .001));
+    vec3 radial = position + vec3(0., 1., 0.);
+    vec3 groundPoint = position * radius + radial * terrain.x;
+    sitePos = position;
+    worldNormal = normalize(mat3(modelMatrix) * radial);
+    p = (modelMatrix * vec4(groundPoint, 1.)).xyz;
+    sightline = p - cameraPosition;
+    vec3 point = cameraPosition + sightline * min(1., farM * .94 / max(length(sightline), .001));
     gl_Position = projectionMatrix * viewMatrix * vec4(point, 1.);
   `, `
-    float d = length(p);
-    float eastM = sitePoint.x;
-    float northM = sitePoint.y;
+    vec3 normal = normalize(worldNormal);
+    float d = length(sightline);
+    vec3 viewer = -sightline / max(d, .001);
+    float eastM = sitePos.x * earthR;
+    float northM = -sitePos.z * earthR;
     float range = length(vec2(eastM, northM));
-    float fade = smoothstep(${TERRAIN_SHADING.siteFadeStartM.toFixed(1)}, ${TERRAIN_SHADING.siteFadeEndM.toFixed(1)}, range);
-    float siteMask = smoothstep(${TERRAIN_SHADING.siteFadeEndM.toFixed(1)}, ${TERRAIN_SHADING.siteMaskInnerM.toFixed(1)}, range);
+    float fade = smoothstep(${t.siteFadeStartM.toFixed(1)}, ${t.siteFadeEndM.toFixed(1)}, range);
+    vec3 sDir = normalize(vec3(sitePos.x, 1. + sitePos.y, -sitePos.z));
+    float lat = asin(clamp(sDir.z * ${Math.cos(phi).toFixed(10)} + sDir.y * ${Math.sin(phi).toFixed(10)}, -1., 1.));
+    float lon = ${lambda.toFixed(10)} + atan(sDir.x, sDir.y * ${Math.cos(phi).toFixed(10)} - sDir.z * ${Math.sin(phi).toFixed(10)});
+    float coastMacro = -${t.macroAmpM.toFixed(1)} * sin(lat * ${t.macroFreq.toFixed(1)}) * cos(lon * ${t.macroFreq.toFixed(1)});
     vec2 uv = p.xz;
     float texture = clamp(fbm(uv * .00007) * .72 + fbm(uv * .0014) * .22 + .08, 0., 1.);
-    vec3 lit = ${dusk ? 'vec3(1.12,.78,.7)' : 'vec3(1.,.97,.9)'};
-    ${desert ? `
-    float ridge = abs(sin(eastM / ${TERRAIN_SHADING.desertRidgeFreqX.toFixed(1)} + cos(northM / ${TERRAIN_SHADING.desertRidgeFreqY.toFixed(1)})) * cos(northM / ${TERRAIN_SHADING.desertRidgeFreqZ.toFixed(1)}))
-      + .28 * abs(sin(eastM / ${TERRAIN_SHADING.desertRidgeFineX.toFixed(1)} - northM / ${TERRAIN_SHADING.desertRidgeFineY.toFixed(1)}));
-    vec3 salt = mix(vec3(.46,.32,.21), vec3(.89,.77,.58), texture);
-    vec3 rock = mix(vec3(.18,.08,.05), vec3(.52,.3,.17), texture * .7 + ridge * .3);
-    vec3 terrainCol = mix(salt, rock, smoothstep(4600., 9200., range + (texture - .5) * 3500.)) * lit;
-    ` : `
-    float coastRaw = eastM - ${TERRAIN_SHADING.capeShoreOffsetM.toFixed(1)} + ${TERRAIN_SHADING.capeShoreAmpM.toFixed(1)} * sin(northM * ${TERRAIN_SHADING.capeShoreFreq});
-    float coastSite = coastRaw * (1. - fade);
-    float coast = mix(sitePoint.z, coastSite, siteMask);
-    float aa = max(fwidth(coast) * 1.35, 2.4);
+    float sunDot = max(dot(normal, sunDir), 0.);
+    float diffuse = sunDot * .9 + ${dusk ? '.18' : '.48'};
+    vec3 lit = ${dusk ? 'vec3(1.2,.78,.72)' : 'vec3(1.,.96,.88)'} * diffuse;
+    float coastSite = eastM - ${t.capeShoreOffsetM.toFixed(1)} + ${t.capeShoreAmpM.toFixed(1)} * sin(northM * ${t.capeShoreFreq});
+    float coast = ${desert ? 'coastMacro' : 'mix(coastSite, coastMacro, fade)'};
+    float coastDepth = coast * mix(1., 80., fade);
+    float aa = max(fwidth(coast) * 1.35, mix(2.4, .25, fade));
     vec3 grass = mix(vec3(.038,.082,.03), vec3(.3,.35,.12), texture);
     vec3 scrub = mix(grass, vec3(.18,.24,.09), fbm(uv * .0009));
     float marsh = smoothstep(.62, .76, texture) * smoothstep(120., 500., length(uv));
     vec3 flats = mix(scrub, vec3(.05,.16,.14), marsh);
     float dune = fbm(vec2(eastM * .0042, northM * .0031));
     vec3 sand = mix(vec3(.72,.6,.38), vec3(.86,.76,.54), dune);
-    float beachMask = smoothstep(-aa * 18. - 160., -aa * 2. - 18., coast)
-      * smoothstep(aa * 2. + 22., -aa - 4., coast);
-    vec3 wet = mix(sand, vec3(.52,.44,.3), smoothstep(-70., -8., coast));
-    vec3 shore = mix(flats, wet, max(beachMask, smoothstep(-150., -28., coast) * smoothstep(18., -6., coast)));
-    vec3 shelf = mix(vec3(.05,.42,.4), vec3(.02,.28,.34), smoothstep(0., 2200., coast));
-    vec3 deep = mix(shelf, vec3(.006,.045,.12), smoothstep(1800., 16000., coast));
+    float beachMask = smoothstep(-aa * 18. - 160., -aa * 2. - 18., coastDepth)
+      * smoothstep(aa * 2. + 22., -aa - 4., coastDepth);
+    vec3 wet = mix(sand, vec3(.52,.44,.3), smoothstep(-70., -8., coastDepth));
+    vec3 shore = mix(flats, wet, max(beachMask, smoothstep(-150., -28., coastDepth) * smoothstep(18., -6., coastDepth)));
+    vec3 shelf = mix(vec3(.05,.42,.4), vec3(.02,.28,.34), smoothstep(0., 2200., coastDepth));
+    vec3 deep = mix(shelf, vec3(.006,.045,.12), smoothstep(1800., 16000., coastDepth));
     vec3 water = mix(deep, vec3(.01,.09,.16), fbm(uv * .000045) * .35);
     float chop = fbm(uv * vec2(.018, .064) + clock * .22);
     float swell = fbm(uv * vec2(.004, .011) + clock * .07);
-    float foam = smoothstep(aa * 3. + 28., -aa, abs(coast)) * (chop * .25 + .55);
-    vec3 ocean = water * lit * (swell * .06 + .97) + vec3(.72,.84,.8) * foam * .35;
-    vec3 terrainCol = mix(shore * lit, ocean, smoothstep(-aa, aa, coast));
+    vec3 halfVec = normalize(sunDir + viewer);
+    float nDotH = max(dot(normal, halfVec), 0.);
+    float sunGate = smoothstep(.0, .14, sunDot);
+    float glint = (pow(nDotH, 320.) * (chop * 1.15 + .55) * 3.8 + pow(nDotH, 42.) * .38) * sunGate;
+    float fresnel = pow(1. - max(dot(viewer, normal), 0.), 4.) * .22 * sunGate;
+    float foam = smoothstep(aa * 3. + 28., -aa, abs(coastDepth)) * (chop * .25 + .55) * (1. - fade * .85);
+    vec3 ocean = water * lit * (swell * .06 + .97)
+      + ${dusk ? 'vec3(1.,.62,.32)' : 'vec3(1.,.90,.72)'} * glint
+      + ${dusk ? 'vec3(.88,.48,.34)' : 'vec3(.42,.68,.95)'} * fresnel
+      + vec3(.72,.84,.8) * foam * .35;
+    vec3 coastalCol = mix(shore * lit, ocean, smoothstep(-aa, aa, coast));
+    ${desert ? `
+    float ridge = abs(sin(eastM / ${t.desertRidgeFreqX.toFixed(1)} + cos(northM / ${t.desertRidgeFreqY.toFixed(1)})) * cos(northM / ${t.desertRidgeFreqZ.toFixed(1)}))
+      + .28 * abs(sin(eastM / ${t.desertRidgeFineX.toFixed(1)} - northM / ${t.desertRidgeFineY.toFixed(1)}));
+    vec3 salt = mix(vec3(.46,.32,.21), vec3(.89,.77,.58), texture);
+    vec3 rock = mix(vec3(.18,.08,.05), vec3(.52,.3,.17), texture * .7 + ridge * .3);
+    vec3 desertCol = mix(salt, rock, smoothstep(4600., 9200., range + (texture - .5) * 3500.)) * lit;
+    vec3 terrainCol = mix(desertCol, coastalCol, fade);
+    ` : `
+    vec3 terrainCol = coastalCol;
     `}
-    gl_FragColor = vec4(mix(terrainCol, haze, (1. - exp(-d / ${desert ? '28000.' : '44000.'})) * air), 1.);
+    float drift = clock * .00018;
+    float warp = (noise21(vec2(lon * 9.5 + drift * .6, lat * 11.5)) - .5) * .85;
+    vec2 cUv = vec2(lon * 15. + drift + warp, lat * 22. + warp * .65);
+    float cNoise = noise21(cUv) * .50 + noise21(cUv * 2.15 + vec2(3.7, 1.9)) * .28
+      + noise21(cUv * 4.6 + vec2(8.1, -4.3)) * .15 + noise21(cUv * 9.8 + vec2(-2.4, 6.2)) * .07;
+    float cloudMask = smoothstep(6000., 28000., d) * (.35 + .65 * smoothstep(4000., 35000., altitude));
+    float cloudAlpha = smoothstep(.48, .78, cNoise) * cloudMask * .78;
+    float cloudLit = clamp(.34 + .72 * sunDot, 0., 1.);
+    vec3 cloudCol = ${dusk ? 'mix(vec3(.42,.26,.34), vec3(1.,.68,.48), cloudLit)' : 'mix(vec3(.54,.62,.74), vec3(.97,.98,1.), cloudLit)'};
+    vec3 surfaceCol = mix(terrainCol, cloudCol, cloudAlpha);
+    float fog = (1. - exp(-d / ${desert ? '28000.' : '44000.'})) * air;
+    vec3 fogged = mix(surfaceCol, haze, fog);
+    float ndotv = max(dot(viewer, normal), 0.);
+    float sunScatter = .35 + .65 * smoothstep(-.15, .45, dot(normal, sunDir));
+    float limbBroad = pow(1. - smoothstep(0., .42, ndotv), 2.2) * (1. - air);
+    float limbSharp = pow(1. - smoothstep(0., .16, ndotv), 3.0) * (1. - air);
+    vec3 limbBase = ${dusk ? 'vec3(.24,.34,.72)' : 'vec3(.10,.36,.86)'};
+    vec3 limbEdge = ${dusk ? 'vec3(.92,.48,.34)' : 'vec3(.46,.80,1.)'};
+    vec3 finalCol = mix(fogged, limbBase, limbBroad * .74 * sunScatter) + limbEdge * limbSharp * .58 * sunScatter;
+    gl_FragColor = vec4(finalCol, 1.);
   `, true);
   const runway = shader(
     'p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(p,1.);',
@@ -208,7 +251,8 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
   return (snapshot: SimSnapshot | null) => {
     if (!snapshot) return;
     sky.setAltitude(snapshot.altitudeM);
-    uniforms.air.value = Math.sqrt(atmosphereAt(snapshot.altitudeM).rayleigh);
+    uniforms.altitude.value = snapshot.altitudeM - site.elevationM;
+    uniforms.air.value = Math.exp(-Math.max(0, snapshot.altitudeM - site.elevationM) / 16000);
     uniforms.clock.value = snapshot.simTimeSec;
     updatePlume?.(snapshot.simTimeSec);
   };

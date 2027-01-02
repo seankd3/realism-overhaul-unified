@@ -3,9 +3,9 @@ import {
   Quaternion, Vector3,
 } from 'three/webgpu';
 import {
-  attribute, cameraFar, cameraPosition, cameraProjectionMatrix, cameraViewMatrix,
-  fwidth, mix, modelWorldMatrix, mx_noise_float, positionGeometry,
-  sin, smoothstep, uniform, varying, vec2, vec3, vec4, cos,
+  asin, atan, attribute, cameraFar, cameraPosition, cameraProjectionMatrix, cameraViewMatrix,
+  cos, fwidth, mix, modelWorldMatrix, mx_noise_float, positionGeometry,
+  sin, smoothstep, uniform, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import type { SimSnapshot } from '../contracts/sim.ts';
 import type { LaunchSiteDef } from '../contracts/world.ts';
@@ -14,6 +14,26 @@ import { EARTH_BODY } from '../data/worlds.ts';
 
 const R = EARTH_BODY.radiusM;
 const RAD = Math.PI / 180;
+
+/** Reconstructs spherical geodetic (lat, lon) in radians from unit-sphere site offset (east, sag, -north). */
+export function siteOffsetToLatLon(site: LaunchSiteDef, siteX: number, siteY: number, siteZ: number) {
+  const phi = site.latDeg * RAD;
+  const lambda = site.lonDeg * RAD;
+  const len = Math.hypot(siteX, 1 + siteY, -siteZ) || 1;
+  const east = siteX / len;
+  const up = (1 + siteY) / len;
+  const north = -siteZ / len;
+  const lat = Math.asin(Math.max(-1, Math.min(1, north * Math.cos(phi) + up * Math.sin(phi))));
+  const lon = lambda + Math.atan2(east, up * Math.cos(phi) - north * Math.sin(phi));
+  return { lat, lon };
+}
+
+/** Canonical per-fragment macro coastline signed field (<0 land, >0 ocean) matching earthTerrain. */
+export function macroCoastM(latRad: number, lonRad: number): number {
+  return -TERRAIN_SHADING.macroAmpM
+    * Math.sin(latRad * TERRAIN_SHADING.macroFreq)
+    * Math.cos(lonRad * TERRAIN_SHADING.macroFreq);
+}
 
 // ENU -> Three: east +X, up +Y, north -Z. Subtract in doubles BEFORE packing for the GPU.
 export function relativePosition(point: ArrayLike<number>, origin: ArrayLike<number>, out = new Vector3()) {
@@ -106,9 +126,17 @@ export class EarthSurface {
     const eastM = sitePos.x.mul(R);
     const northM = sitePos.z.negate().mul(R);
     const range = vec2(eastM, northM).length();
-    const coastAttr = varying(terrain.y);
     const fade = smoothstep(TERRAIN_SHADING.siteFadeStartM, TERRAIN_SHADING.siteFadeEndM, range);
-    const siteMask = smoothstep(TERRAIN_SHADING.siteFadeEndM, TERRAIN_SHADING.siteMaskInnerM, range);
+    const phi = site.latDeg * RAD;
+    const lambda = site.lonDeg * RAD;
+    const sinPhi = Math.sin(phi);
+    const cosPhi = Math.cos(phi);
+    const sphereDir = vec3(sitePos.x, sitePos.y.add(1), sitePos.z.negate()).normalize();
+    const lat = asin(sphereDir.z.mul(cosPhi).add(sphereDir.y.mul(sinPhi)).clamp(-1, 1));
+    const lon = atan(sphereDir.x, sphereDir.y.mul(cosPhi).sub(sphereDir.z.mul(sinPhi))).add(lambda);
+    const coastMacro = sin(lat.mul(TERRAIN_SHADING.macroFreq))
+      .mul(cos(lon.mul(TERRAIN_SHADING.macroFreq)))
+      .mul(-TERRAIN_SHADING.macroAmpM);
     const octaves = mx_noise_float(p.mul(0.000016)).mul(0.42)
       .add(mx_noise_float(p.mul(0.00007)).mul(0.28))
       .add(mx_noise_float(p.mul(0.00031)).mul(0.18))
@@ -116,9 +144,45 @@ export class EarthSurface {
     const grain = mx_noise_float(p.mul(0.018)).mul(0.09)
       .add(mx_noise_float(p.mul(1.15)).mul(0.038).mul(smoothstep(30, 180, distance).oneMinus()));
     const texture = octaves.add(grain).add(0.5).saturate();
-    const diffuse = normal.dot(sun).max(0).mul(0.9).add(twilight ? 0.18 : 0.48);
+    const sunDot = normal.dot(sun).max(0);
+    const diffuse = sunDot.mul(0.9).add(twilight ? 0.18 : 0.48);
     const lighting = vec3(twilight ? 1.2 : 1, twilight ? 0.78 : 0.96, twilight ? 0.72 : 0.88).mul(diffuse);
-    let albedo;
+
+    const coastSite = eastM.sub(TERRAIN_SHADING.capeShoreOffsetM)
+      .add(sin(northM.mul(TERRAIN_SHADING.capeShoreFreq)).mul(TERRAIN_SHADING.capeShoreAmpM));
+    const coast = desert ? coastMacro : mix(coastSite, coastMacro, fade);
+    const coastDepth = coast.mul(mix(1, 80, fade));
+    const aa = fwidth(coast).mul(1.35).max(mix(2.4, 0.25, fade));
+    const grass = mix(vec3(0.038, 0.082, 0.03), vec3(0.3, 0.35, 0.12), texture);
+    const scrub = mix(grass, vec3(0.18, 0.24, 0.09), mx_noise_float(p.mul(0.0009)).mul(0.5).add(0.5));
+    const marsh = smoothstep(0.62, 0.76, texture).mul(smoothstep(120, 500, p.length()));
+    const flats = mix(scrub, vec3(0.05, 0.16, 0.14), marsh);
+    const dune = mx_noise_float(vec2(eastM.mul(0.0042), northM.mul(0.0031))).mul(0.5).add(0.5);
+    const sand = mix(vec3(0.72, 0.6, 0.38), vec3(0.86, 0.76, 0.54), dune);
+    const beachMask = smoothstep(aa.mul(-18).sub(160), aa.mul(-2).sub(18), coastDepth)
+      .mul(smoothstep(aa.mul(2).add(22), aa.negate().sub(4), coastDepth));
+    const wet = mix(sand, vec3(0.52, 0.44, 0.3), smoothstep(-70, -8, coastDepth));
+    const shore = mix(flats, wet, beachMask.max(smoothstep(-150, -28, coastDepth).mul(smoothstep(18, -6, coastDepth))));
+    const shelf = mix(vec3(0.05, 0.42, 0.4), vec3(0.02, 0.28, 0.34), smoothstep(0, 2200, coastDepth));
+    const deep = mix(shelf, vec3(0.006, 0.045, 0.12), smoothstep(1800, 16000, coastDepth));
+    const water = mix(deep, vec3(0.01, 0.09, 0.16), mx_noise_float(p.mul(0.000045)).mul(0.5).add(0.5).mul(0.35));
+    const chop = mx_noise_float(p.mul(vec2(0.018, 0.064)).add(this.clock.mul(0.22)));
+    const swell = mx_noise_float(p.mul(vec2(0.004, 0.011)).add(this.clock.mul(0.07)));
+    const halfVector = sun.add(viewer).normalize();
+    const nDotH = normal.dot(halfVector).max(0);
+    const sunGate = smoothstep(0, 0.14, sunDot);
+    const glint = nDotH.pow(320).mul(chop.add(0.75).max(0)).mul(3.8).add(nDotH.pow(42).mul(0.38)).mul(sunGate);
+    const fresnel = viewer.dot(normal).max(0).oneMinus().pow(4).mul(0.22).mul(sunGate);
+    const foam = smoothstep(aa.mul(3).add(28), aa.negate(), coastDepth.abs()).mul(chop.mul(0.25).add(0.55))
+      .mul(fade.mul(0.85).oneMinus());
+    const glintTint = twilight ? vec3(1, 0.62, 0.32) : vec3(1, 0.9, 0.72);
+    const fresnelTint = twilight ? vec3(0.88, 0.48, 0.34) : vec3(0.42, 0.68, 0.95);
+    const ocean = water.mul(lighting).mul(swell.mul(0.06).add(0.97))
+      .add(glintTint.mul(glint))
+      .add(fresnelTint.mul(fresnel))
+      .add(vec3(0.72, 0.84, 0.8).mul(foam).mul(0.35));
+    const coastalAlbedo = mix(shore.mul(lighting), ocean, smoothstep(aa.negate(), aa, coast));
+    let albedo = coastalAlbedo;
     if (desert) {
       const ridge = sin(eastM.div(TERRAIN_SHADING.desertRidgeFreqX).add(cos(northM.div(TERRAIN_SHADING.desertRidgeFreqY))))
         .mul(cos(northM.div(TERRAIN_SHADING.desertRidgeFreqZ))).abs()
@@ -127,40 +191,40 @@ export class EarthSurface {
       const facets = sightline.dFdx().cross(sightline.dFdy()).normalize();
       const ridgeLight = facets.dot(sun).abs().mul(0.65).add(0.42);
       const rock = mix(vec3(0.16, 0.072, 0.047), vec3(0.52, 0.3, 0.17), texture.mul(0.7).add(ridge.mul(0.3))).mul(ridgeLight);
-      albedo = mix(salt, rock, smoothstep(4600, 9200, range.add(octaves.mul(3500)))).mul(lighting);
-    } else {
-      const coastRaw = eastM.sub(TERRAIN_SHADING.capeShoreOffsetM)
-        .add(sin(northM.mul(TERRAIN_SHADING.capeShoreFreq)).mul(TERRAIN_SHADING.capeShoreAmpM));
-      const coastSite = coastRaw.mul(fade.oneMinus());
-      const coast = mix(coastAttr, coastSite, siteMask);
-      const aa = fwidth(coast).mul(1.35).max(2.4);
-      const grass = mix(vec3(0.038, 0.082, 0.03), vec3(0.3, 0.35, 0.12), texture);
-      const scrub = mix(grass, vec3(0.18, 0.24, 0.09), mx_noise_float(p.mul(0.0009)).mul(0.5).add(0.5));
-      const marsh = smoothstep(0.62, 0.76, texture).mul(smoothstep(120, 500, p.length()));
-      const flats = mix(scrub, vec3(0.05, 0.16, 0.14), marsh);
-      const dune = mx_noise_float(vec2(eastM.mul(0.0042), northM.mul(0.0031))).mul(0.5).add(0.5);
-      const sand = mix(vec3(0.72, 0.6, 0.38), vec3(0.86, 0.76, 0.54), dune);
-      const beachMask = smoothstep(aa.mul(-18).sub(160), aa.mul(-2).sub(18), coast)
-        .mul(smoothstep(aa.mul(2).add(22), aa.negate().sub(4), coast));
-      const wet = mix(sand, vec3(0.52, 0.44, 0.3), smoothstep(-70, -8, coast));
-      const shore = mix(flats, wet, beachMask.max(smoothstep(-150, -28, coast).mul(smoothstep(18, -6, coast))));
-      const shelf = mix(vec3(0.05, 0.42, 0.4), vec3(0.02, 0.28, 0.34), smoothstep(0, 2200, coast));
-      const deep = mix(shelf, vec3(0.006, 0.045, 0.12), smoothstep(1800, 16000, coast));
-      const water = mix(deep, vec3(0.01, 0.09, 0.16), mx_noise_float(p.mul(0.000045)).mul(0.5).add(0.5).mul(0.35));
-      const chop = mx_noise_float(p.mul(vec2(0.018, 0.064)).add(this.clock.mul(0.22)));
-      const swell = mx_noise_float(p.mul(vec2(0.004, 0.011)).add(this.clock.mul(0.07)));
-      const halfVector = sun.add(viewer).normalize();
-      const sparkle = normal.dot(halfVector).max(0).pow(240).mul(chop.add(0.65).max(0)).mul(3);
-      const foam = smoothstep(aa.mul(3).add(28), aa.negate(), coast.abs()).mul(chop.mul(0.25).add(0.55));
-      const ocean = water.mul(lighting).mul(swell.mul(0.06).add(0.97)).add(vec3(1, 0.79, 0.48).mul(sparkle))
-        .add(vec3(0.72, 0.84, 0.8).mul(foam).mul(0.35));
-      albedo = mix(shore.mul(lighting), ocean, smoothstep(aa.negate(), aa, coast));
+      const desertAlbedo = mix(salt, rock, smoothstep(4600, 9200, range.add(octaves.mul(3500)))).mul(lighting);
+      albedo = mix(desertAlbedo, coastalAlbedo, fade);
     }
+    // Drifting multi-octave orbital cloud deck (masked strictly zero within 6 km for clear approaches).
+    const drift = this.clock.mul(0.00018);
+    const warp = mx_noise_float(vec2(lon.mul(9.5).add(drift.mul(0.6)), lat.mul(11.5))).mul(0.85);
+    const cUv = vec2(lon.mul(15).add(drift).add(warp), lat.mul(22).add(warp.mul(0.65)));
+    const cNoise = mx_noise_float(cUv).mul(0.5)
+      .add(mx_noise_float(cUv.mul(2.15).add(vec2(3.7, 1.9))).mul(0.28))
+      .add(mx_noise_float(cUv.mul(4.6).add(vec2(8.1, -4.3))).mul(0.15))
+      .add(mx_noise_float(cUv.mul(9.8).add(vec2(-2.4, 6.2))).mul(0.07))
+      .add(0.5);
+    const cloudMask = smoothstep(6000, 28000, distance)
+      .mul(smoothstep(4000, 35000, this.altitude).mul(0.65).add(0.35));
+    const cloudAlpha = smoothstep(0.48, 0.78, cNoise).mul(cloudMask).mul(0.78);
+    const cloudLit = sunDot.mul(0.72).add(0.34).saturate();
+    const cloudColor = twilight
+      ? mix(vec3(0.42, 0.26, 0.34), vec3(1, 0.68, 0.48), cloudLit)
+      : mix(vec3(0.54, 0.62, 0.74), vec3(0.97, 0.98, 1), cloudLit);
+    const surfaceColor = mix(albedo, cloudColor, cloudAlpha);
+
     const haze = twilight ? vec3(0.81, 0.35, 0.17) : vec3(0.58, 0.72, 0.84);
     const air = this.altitude.max(0).div(-16000).exp();
     const fog = distance.div(desert ? -28000 : -44000).exp().oneMinus().mul(air);
-    const limb = smoothstep(0, 0.22, viewer.dot(normal)).oneMinus().mul(air.oneMinus());
-    material.fragmentNode = vec4(mix(mix(albedo, haze, fog), vec3(0.12, 0.37, 0.78), limb.mul(0.72)), 1);
+    const fogged = mix(surfaceColor, haze, fog);
+    const ndotv = viewer.dot(normal).max(0);
+    const sunScatter = smoothstep(-0.15, 0.45, normal.dot(sun)).mul(0.65).add(0.35);
+    const limbBroad = smoothstep(0, 0.42, ndotv).oneMinus().pow(2.2).mul(air.oneMinus());
+    const limbSharp = smoothstep(0, 0.16, ndotv).oneMinus().pow(3.0).mul(air.oneMinus());
+    const limbBase = twilight ? vec3(0.24, 0.34, 0.72) : vec3(0.1, 0.36, 0.86);
+    const limbEdge = twilight ? vec3(0.92, 0.48, 0.34) : vec3(0.46, 0.8, 1);
+    const finalCol = mix(fogged, limbBase, limbBroad.mul(0.74).mul(sunScatter))
+      .add(limbEdge.mul(limbSharp).mul(0.58).mul(sunScatter));
+    material.fragmentNode = vec4(finalCol, 1);
     this.mesh = new Mesh(horizonGeometry(site), material);
     this.mesh.name = 'Earth • continuous horizon rings';
     this.mesh.frustumCulled = false;

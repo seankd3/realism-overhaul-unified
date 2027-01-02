@@ -60,9 +60,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 function mix3(a: RGB, b: RGB, t: number, out: [number, number, number]): [number, number, number] {
   const k = clamp01(t);
-  out[0] = a[0] + (b[0] - a[0]) * k;
-  out[1] = a[1] + (b[1] - a[1]) * k;
-  out[2] = a[2] + (b[2] - a[2]) * k;
+  out[0] = a[0] + (b[0] - a[0]) * k; out[1] = a[1] + (b[1] - a[1]) * k; out[2] = a[2] + (b[2] - a[2]) * k;
   return out;
 }
 
@@ -76,10 +74,10 @@ function seededRandom(seed: number): () => number {
   };
 }
 
-function gridAxisCoord(index: number, segments: number): number {
+const gridAxisCoord = (index: number, segments: number): number => {
   const u = (index / segments) * 2 - 1;
   return ALIEN_TERRAIN_EXTENT_M * u * (0.35 + 0.65 * u * u);
-}
+};
 
 function applyVertexColors<T extends BufferGeometry>(
   geometry: T,
@@ -90,9 +88,7 @@ function applyVertexColors<T extends BufferGeometry>(
   const rgb: [number, number, number] = [0, 0, 0];
   for (let i = 0; i < pos.count; i++) {
     sampleRgb(pos.getX(i), pos.getY(i), pos.getZ(i), i, rgb);
-    colors[i * 3] = rgb[0];
-    colors[i * 3 + 1] = rgb[1];
-    colors[i * 3 + 2] = rgb[2];
+    colors[i * 3] = rgb[0]; colors[i * 3 + 1] = rgb[1]; colors[i * 3 + 2] = rgb[2];
   }
   geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
   return geometry;
@@ -101,51 +97,50 @@ function applyVertexColors<T extends BufferGeometry>(
 function colorForVeridisVertex(
   eastM: number, northM: number, elevM: number, ny: number, out: [number, number, number],
 ): void {
-  if (elevM < -1.5) {
-    mix3([0.22, 0.54, 0.5], [0.05, 0.14, 0.19], smoothstep(-2, -26, elevM), out);
-    return;
-  }
+  const ripple = 0.5 + 0.5 * Math.sin(eastM * 0.014 + northM * 0.011);
+  if (elevM < -1.5) { mix3([0.18, 0.66, 0.64], [0.04, 0.14, 0.21], smoothstep(-1.5, -26, elevM), out); return; }
   if (Math.abs(eastM) <= 1_400 && Math.abs(northM) <= 180 && Math.abs(elevM - VERIDIS_ATOLL_ELEVATION_M) < 0.25) {
-    mix3([0.45, 0.44, 0.4], [0.76, 0.69, 0.52], smoothstep(145, 178, Math.abs(northM)), out);
-    return;
+    mix3([0.45, 0.44, 0.4], [0.76, 0.69, 0.52], smoothstep(145, 178, Math.abs(northM)), out); return;
   }
-  if (elevM < 9) {
-    mix3([0.82, 0.74, 0.55], [0.16, 0.44, 0.24], smoothstep(3.5, 8.8, elevM), out);
-    return;
+  if (elevM < 4.2) {
+    const reefSand: [number, number, number] = [0, 0, 0];
+    mix3([0.18, 0.72, 0.68], [0.84, 0.76, 0.56], smoothstep(-0.8, 3.4, elevM), reefSand);
+    const foam = smoothstep(-0.9, 0.2, elevM) * (1 - smoothstep(0.6, 2.3, elevM)) * (0.45 + 0.4 * ripple);
+    mix3(reefSand, [0.88, 0.96, 0.93], foam, out); return;
   }
+  if (elevM < 9.5) { mix3([0.84, 0.76, 0.56], [0.15, 0.44, 0.24], smoothstep(4.0, 9.2, elevM), out); return; }
   const flora: [number, number, number] = [0, 0, 0];
   mix3([0.11, 0.43, 0.22], [0.24, 0.49, 0.26], smoothstep(40, 320, elevM), flora);
   mix3([0.17, 0.18, 0.2], flora, smoothstep(0.56, 0.86, ny) * (1 - smoothstep(460, 780, elevM)), out);
+  mix3(out, [0.68, 0.54, 0.42], smoothstep(220, 720, elevM) * (0.24 + 0.28 * (1 - clamp01(ny))), out);
 }
 
 function colorForKestrelVertex(elevM: number, ny: number, out: [number, number, number]): void {
   const relFloor = elevM - KESTREL_CANYON_FLOOR_M;
   if (relFloor < 45) {
-    mix3([0.55, 0.27, 0.16], [0.68, 0.38, 0.23], (0.5 + 0.5 * Math.sin(elevM * 0.22)) * 0.5, out);
-    return;
+    mix3([0.55, 0.27, 0.16], [0.68, 0.38, 0.23], (0.5 + 0.5 * Math.sin(elevM * 0.22)) * 0.5, out); return;
   }
-  const strata = 0.5 + 0.5 * Math.sin(elevM * 0.036 + 0.5 * Math.sin(elevM * 0.009));
-  const darkSill = smoothstep(0.84, 0.96, 0.5 + 0.5 * Math.sin(elevM * 0.13));
+  const strataBand = smoothstep(0.26, 0.74, 0.5 + 0.5 * Math.sin(elevM * 0.045));
+  const ironBand = smoothstep(0.66, 0.92, 0.5 + 0.5 * Math.sin(elevM * 0.045 * 3.1 + 0.8));
+  const wallSteep = 1 - smoothstep(0.64, 0.95, ny);
   const wallTint: [number, number, number] = [0, 0, 0];
-  mix3([0.48, 0.19, 0.11], [0.78, 0.46, 0.26], strata, wallTint);
-  mix3(wallTint, [0.27, 0.14, 0.11], darkSill * 0.55, wallTint);
-  mix3(wallTint, [0.72, 0.42, 0.26], smoothstep(0.86, 0.97, ny) * smoothstep(2_900, 3_350, relFloor), out);
+  mix3([0.46, 0.17, 0.10], [0.84, 0.54, 0.30], strataBand, wallTint);
+  mix3(wallTint, [0.64, 0.25, 0.14], (0.5 + 0.5 * Math.cos(elevM * 0.09)) * 0.35 * wallSteep, wallTint);
+  mix3(wallTint, [0.24, 0.11, 0.09], ironBand * 0.58 * wallSteep, wallTint);
+  mix3(wallTint, [0.88, 0.56, 0.43], smoothstep(0.18, 0.76, wallSteep) * smoothstep(260, 2_500, relFloor) * 0.26, wallTint);
+  mix3(wallTint, [0.74, 0.44, 0.28], smoothstep(0.86, 0.97, ny) * smoothstep(2_900, 3_350, relFloor), out);
 }
 
 function buildTerrainGeometry(worldId: AlienWorldId): BufferGeometry {
-  const segs = ALIEN_TERRAIN_SEGMENTS;
-  const cols = segs + 1;
+  const segs = ALIEN_TERRAIN_SEGMENTS, cols = segs + 1;
   const positions = new Float32Array(cols * cols * 3);
   const indices: number[] = [];
-
   for (let iz = 0; iz <= segs; iz++) {
     const northM = Math.fround(gridAxisCoord(iz, segs));
     for (let ix = 0; ix <= segs; ix++) {
       const eastM = Math.fround(gridAxisCoord(ix, segs));
       const idx = (iz * cols + ix) * 3;
-      positions[idx] = eastM;
-      positions[idx + 1] = alienElevationM(worldId, eastM, northM);
-      positions[idx + 2] = -northM;
+      positions[idx] = eastM; positions[idx + 1] = alienElevationM(worldId, eastM, northM); positions[idx + 2] = -northM;
     }
   }
   for (let iz = 0; iz < segs; iz++) {
@@ -154,7 +149,6 @@ function buildTerrainGeometry(worldId: AlienWorldId): BufferGeometry {
       indices.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
     }
   }
-
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setIndex(indices);
@@ -169,18 +163,15 @@ function buildTerrainGeometry(worldId: AlienWorldId): BufferGeometry {
 }
 
 function buildSkyGeometry(palette: WorldPalette): SphereGeometry {
-  const dir = new Vector3();
-  const g = palette.mieG;
-  const g2 = g * g;
+  const dir = new Vector3(), g = palette.mieG, g2 = g * g;
   return applyVertexColors(new SphereGeometry(SKY_DOME_RADIUS_M, 48, 32), (x, y, z, _i, out) => {
     dir.set(x, y, z).normalize();
-    const elev = Math.max(0, dir.y);
-    const mu = Math.max(-1, Math.min(1, dir.dot(palette.sunDirection)));
+    const elev = Math.max(0, dir.y), mu = Math.max(-1, Math.min(1, dir.dot(palette.sunDirection)));
     const phaseR = 0.75 * (1 + mu * mu);
     const phaseM = (1 - g2) / Math.pow(Math.max(0.06, 1 + g2 - 2 * g * mu), 1.5);
     const rScale = (1 - palette.rayleighBoost) + palette.rayleighBoost * phaseR;
-    const zenith: RGB = [palette.skyZenith[0] * rScale, palette.skyZenith[1] * rScale, palette.skyZenith[2] * rScale];
-    mix3(zenith, palette.skyHorizon, Math.exp(-palette.horizonFalloff * elev), out);
+    mix3([palette.skyZenith[0] * rScale, palette.skyZenith[1] * rScale, palette.skyZenith[2] * rScale],
+      palette.skyHorizon, Math.exp(-palette.horizonFalloff * elev), out);
     const mie = Math.min(palette.mieCap, phaseM * palette.mieGain);
     out[0] = clamp01(out[0] + mie * palette.mieColor[0]);
     out[1] = clamp01(out[1] + mie * palette.mieColor[1]);
@@ -194,7 +185,9 @@ function buildVeridisOceanGeometry(): PlaneGeometry {
   geometry.rotateX(-Math.PI / 2);
   return applyVertexColors(geometry, (x, _y, z, _i, out) => {
     const depthM = Math.max(0, -veridisElevationM(x, -z));
-    mix3([0.04, 0.34, 0.48], [0.14, 0.74, 0.72], 1 - smoothstep(2, 26, depthM), out);
+    mix3([0.03, 0.30, 0.46], [0.16, 0.78, 0.75], 1 - smoothstep(1.5, 24, depthM), out);
+    const shoreFoam = (1 - smoothstep(0.1, 3.8, depthM)) * (0.35 + 0.25 * Math.sin(x * 0.014 - z * 0.012));
+    mix3(out, [0.84, 0.95, 0.92], shoreFoam, out);
   });
 }
 
@@ -253,6 +246,7 @@ export class AlienSurfaceScene {
   private readonly sunHaloMaterial: MeshBasicMaterial;
   private readonly hazeMaterial: MeshBasicMaterial;
   private readonly oceanMaterial?: MeshStandardMaterial;
+  private readonly rimLight?: DirectionalLight;
   private readonly palette: WorldPalette;
   private readonly datumDensityKgM3: number;
   private readonly disposables: Disposable[] = [];
@@ -336,7 +330,9 @@ export class AlienSurfaceScene {
       const boulderGeom = this.own(buildKestrelBoulderGeometry());
       const boulderMat = this.own(new MeshStandardMaterial({ roughness: 0.92, metalness: 0.04 }));
       this.bouldersMesh = this.own(buildKestrelBoulders(boulderGeom, boulderMat));
-      this.root.add(this.bouldersMesh);
+      this.rimLight = this.own(new DirectionalLight(0xe89274, 0.65));
+      this.rimLight.name = 'kestrel-twilight-rim-light';
+      this.root.add(this.bouldersMesh, this.rimLight, this.rimLight.target);
     }
 
     scene.add(this.root);
@@ -370,6 +366,16 @@ export class AlienSurfaceScene {
     this.sunHaloMaterial.opacity = 0.15 + 0.75 * airRatio;
     this.hazeMaterial.opacity = this.palette.hazeBandOpacity * airRatio;
     this.ambientLight.intensity = this.palette.ambientIntensity * (0.25 + 0.75 * Math.sqrt(airRatio));
+    if (this.rimLight) {
+      this.rimLight.target.position.set(cx, cy, cz);
+      this.rimLight.target.updateMatrixWorld();
+      this.rimLight.position.set(
+        cx - this.palette.sunDirection.x * SUN_LIGHT_DISTANCE_M,
+        cy + 0.28 * SUN_LIGHT_DISTANCE_M,
+        cz - this.palette.sunDirection.z * SUN_LIGHT_DISTANCE_M,
+      );
+      this.rimLight.intensity = 0.65 * Math.sqrt(airRatio);
+    }
     if (this.oceanMaterial) {
       this.oceanMaterial.roughness = 0.21 + 0.03 * Math.sin(this.clockSec * 1.15);
     }

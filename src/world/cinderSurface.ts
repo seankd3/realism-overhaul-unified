@@ -23,18 +23,20 @@ function hash2(x: number, y: number): number {
 }
 
 /** Procedural monochrome lunar regolith PBR maps (pure Uint8Array; works in WebGPU, WebGL2 & Node). */
-function createRegolithTextures(size = 128): { readonly albedo: DataTexture; readonly bump: DataTexture } {
+function createRegolithTextures(size = 256): { readonly albedo: DataTexture; readonly bump: DataTexture } {
   const albedoBytes = new Uint8Array(size * size * 4);
   const bumpBytes = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const n1 = hash2(x, y);
-      const n2 = hash2(Math.floor(x / 2), Math.floor(y / 2));
-      const n3 = hash2(Math.floor(x / 4), Math.floor(y / 4));
-      const dust = 0.52 * n3 + 0.31 * n2 + 0.17 * n1;
-      const pit = n1 > 0.94 ? -0.18 : 0;
-      const c = Math.round(Math.max(0.25, Math.min(0.95, 0.58 + (dust - 0.5) * 0.42 + pit)) * 255);
-      const b = Math.round(Math.max(0, Math.min(1, dust + pit)) * 255);
+      const n0 = hash2(x, y);
+      const n1 = hash2(Math.floor(x / 2), Math.floor(y / 2));
+      const n2 = hash2(Math.floor(x / 4), Math.floor(y / 4));
+      const n3 = hash2(Math.floor(x / 8), Math.floor(y / 8));
+      const grain = (n0 - 0.5) * 0.24 + (hash2(x + 17, y + 31) - 0.5) * 0.12;
+      const dust = 0.42 * n3 + 0.28 * n2 + 0.18 * n1 + 0.12 * n0;
+      const microPit = n0 > 0.955 ? -0.26 : n1 > 0.965 ? 0.14 : 0;
+      const c = Math.round(Math.max(0.22, Math.min(0.96, 0.56 + (dust - 0.5) * 0.48 + grain * 0.35 + microPit * 0.7)) * 255);
+      const b = Math.round(Math.max(0, Math.min(1, dust + grain + microPit)) * 255);
       const idx = (y * size + x) * 4;
       albedoBytes[idx] = c; albedoBytes[idx + 1] = c;
       albedoBytes[idx + 2] = Math.min(255, Math.round(c * 1.02)); albedoBytes[idx + 3] = 255;
@@ -43,13 +45,13 @@ function createRegolithTextures(size = 128): { readonly albedo: DataTexture; rea
   }
   const albedo = new DataTexture(albedoBytes, size, size, RGBAFormat, UnsignedByteType);
   albedo.wrapS = albedo.wrapT = RepeatWrapping;
-  albedo.repeat.set(36, 36);
+  albedo.repeat.set(44, 44);
   albedo.colorSpace = SRGBColorSpace;
   albedo.needsUpdate = true;
 
   const bump = new DataTexture(bumpBytes, size, size, RGBAFormat, UnsignedByteType);
   bump.wrapS = bump.wrapT = RepeatWrapping;
-  bump.repeat.set(36, 36);
+  bump.repeat.set(44, 44);
   bump.needsUpdate = true;
   return { albedo, bump };
 }
@@ -122,18 +124,30 @@ function buildCraterTerrainGeometry(halfExtentM: number, segments: number, sunDi
       uvs[vi * 2] = (eastM / halfExtentM) * 0.5 + 0.5;
       uvs[vi * 2 + 1] = (northM / halfExtentM) * 0.5 + 0.5;
 
-      let rimGlow = 0, bowlShadow = 0;
+      let rimGlow = 0, ejectaRays = 0, bowlShadow = 0;
       for (let c = 0; c < CINDER_CRATERS.length; c++) {
         const cr = CINDER_CRATERS[c]!;
-        const u = Math.hypot(eastM - cr.eastM, northM - cr.northM) / cr.radiusM;
-        if (u < 1.35) {
-          rimGlow = Math.max(rimGlow, Math.exp(-Math.pow((u - 1.0) / 0.22, 2)));
-          if (u < 0.85) bowlShadow = Math.max(bowlShadow, (1 - u / 0.85) * 0.24);
+        const dx = eastM - cr.eastM;
+        const dy = northM - cr.northM;
+        const u = Math.hypot(dx, dy) / cr.radiusM;
+        if (u < 2.15) {
+          rimGlow = Math.max(rimGlow, Math.exp(-Math.pow((u - 1.0) / 0.19, 2)));
+          if (u >= 0.92) {
+            const ang = Math.atan2(dy, dx);
+            const streaks = 0.4 + 0.6 * Math.pow(0.5 + 0.5 * Math.sin(ang * 7 + c * 1.9) * Math.cos(ang * 13 - c * 0.7), 2);
+            ejectaRays = Math.max(ejectaRays, Math.exp(-Math.pow((u - 1.08) / 0.52, 2)) * streaks);
+          }
+          if (u < 0.88) bowlShadow = Math.max(bowlShadow, (1 - u / 0.88) * 0.30);
         }
       }
       const slopeDot = Math.max(0, ne * sunDir.x + nu * sunDir.y - nn * sunDir.z);
-      const shade = Math.max(0.18, Math.min(0.95, 0.44 + 0.24 * rimGlow - bowlShadow + 0.16 * slopeDot));
-      colors[vi * 3] = shade; colors[vi * 3 + 1] = shade; colors[vi * 3 + 2] = Math.min(1, shade * 1.03);
+      const microGrain = (hash2(ix * 1.37, iz * 1.73) - 0.5) * 0.05;
+      const ejectaBoost = 0.34 * rimGlow + 0.15 * ejectaRays;
+      const shade = Math.max(0.14, Math.min(0.98, 0.41 + ejectaBoost - bowlShadow + 0.18 * slopeDot + microGrain));
+      const coolTint = 1 + 0.03 * (1 - bowlShadow) + 0.02 * rimGlow;
+      colors[vi * 3] = shade;
+      colors[vi * 3 + 1] = Math.min(1, shade * (1 + 0.01 * rimGlow));
+      colors[vi * 3 + 2] = Math.min(1, shade * coolTint);
     }
   }
 
@@ -230,7 +244,7 @@ export class CinderSurfaceScene extends Group {
     this.ownedTextures.push(regolith.albedo, regolith.bump);
     const terrainGeo = buildCraterTerrainGeometry(halfExtentM, gridSegments, this.sunDirection);
     const terrainMat = new MeshStandardMaterial({
-      color: 0xd8dade, map: regolith.albedo, bumpMap: regolith.bump, bumpScale: 0.35,
+      color: 0xd8dade, map: regolith.albedo, bumpMap: regolith.bump, bumpScale: 0.58,
       roughness: 0.95, metalness: 0.02, vertexColors: true,
     });
     this.ownedGeometries.push(terrainGeo);
