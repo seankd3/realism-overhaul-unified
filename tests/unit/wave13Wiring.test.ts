@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Line, LineSegments, Mesh, PerspectiveCamera } from 'three/webgpu';
+import { Line, LineSegments, Mesh, PerspectiveCamera, Scene } from 'three/webgpu';
 import { formatSceneRoute, parseSceneRoute } from '../../src/contracts/scenes.ts';
 import type { SimSnapshot } from '../../src/contracts/sim.ts';
 import { FRONTIER_AIRFIELDS } from '../../src/data/frontierNetwork.ts';
 import { EARTH_BODY } from '../../src/data/worlds.ts';
 import { ExperienceController, ExperienceLayer } from '../../src/experience/index.ts';
+import { FlightInputController } from '../../src/experience/input.ts';
 import { KarmanAudioEngine } from '../../src/experience/audio.ts';
+import { FlightMapController } from '../../src/app/flightMap.ts';
 import { FrontierFlightHud } from '../../src/app/frontierFlightHud.ts';
 import { ManeuverUi } from '../../src/app/maneuverUi.ts';
 import { getWorldCoverageFraction } from '../../src/program/explorationFog.ts';
@@ -204,6 +206,15 @@ describe('Wave 13 OrbitMapScene maneuver preview', () => {
       }
     });
 
+    // Camera-distance scaling & billboarding for maneuver and encounter markers (N1)
+    const cam = new PerspectiveCamera(48, 16 / 9, 0.1, 2000);
+    cam.position.set(0, 0, 320);
+    cam.updateMatrixWorld();
+    const vOrb = Math.sqrt(EARTH_BODY.muM3S2 / r);
+    map.update([r, 0, 0], [0, vOrb, 0], EARTH_BODY.muM3S2, EARTH_BODY.radiusM, cam);
+    expect(nodeMark.scale.x).toBeCloseTo(320 / 16, 4);
+    expect(encMark.scale.x).toBeCloseTo(320 / 16, 4);
+
     // Clear encounter only
     map.setManeuverPreview({
       postBurnPointsEci: [[r, 0, 0], [0, r, 0]],
@@ -276,10 +287,123 @@ describe('Wave 13 ManeuverUi presets, steppers, and encounter readout', () => {
     expect(ui.getEvaluation()).toBeNull();
     ui.dispose();
   });
+
+  it('anchors live burnEpochSec to count down as epoch advances and preserves node across Map View toggle (B2)', () => {
+    const { root } = installStubDom();
+    const previews: unknown[] = [];
+    const ui = new ManeuverUi({
+      container: root as unknown as HTMLElement,
+      onPreviewChange: p => previews.push(p),
+    });
+
+    const t0 = 5_000;
+    ui.update(makeOrbitSnapshot(220_000, 220_000, { epochSec: t0 }));
+    ui.setNode({ leadTimeSec: 300, progradeMS: 450, normalMS: 0, radialMS: 0 });
+    expect(ui.getBurnEpochSec()).toBeCloseTo(t0 + 300, 6);
+    const evalsAfterSet = previews.length;
+
+    // Small sub-0.25s step updates leadTime countdown without recomputing Kepler/encounter at 60 Hz
+    ui.update(makeOrbitSnapshot(220_000, 220_000, { epochSec: t0 + 0.05 }));
+    expect(previews.length).toBe(evalsAfterSet);
+    expect(ui.getNode()!.leadTimeSec).toBeCloseTo(299.95, 4);
+
+    // Advancing >= 0.25s recomputes with reduced leadTimeSec counting down toward T-0
+    ui.update(makeOrbitSnapshot(220_000, 220_000, { epochSec: t0 + 45 }));
+    expect(previews.length).toBe(evalsAfterSet + 1);
+    expect(ui.getNode()!.leadTimeSec).toBeCloseTo(255, 4);
+
+    // Stepping LEAD adjusts burnEpochSec clamped >= liveEpochSec
+    ui.adjust('leadTimeSec', 30);
+    expect(ui.getBurnEpochSec()).toBeCloseTo(t0 + 330, 6);
+    ui.adjust('leadTimeSec', -900);
+    expect(ui.getBurnEpochSec()).toBeCloseTo(t0 + 45, 6);
+    expect(ui.getNode()!.leadTimeSec).toBeCloseTo(0, 6);
+    ui.dispose();
+
+    // Toggling FlightMapController.setActive(false) then setActive(true) preserves the planned node
+    const scene = new Scene();
+    const canvas = new StubElement('canvas') as unknown as HTMLElement;
+    const camera = new PerspectiveCamera(48, 16 / 9, 0.1, 10_000);
+    const mapCtrl = new FlightMapController(scene, root as unknown as HTMLElement, canvas);
+    mapCtrl.setActive(true);
+    mapCtrl.update(makeOrbitSnapshot(220_000, 220_000, { epochSec: 1_000 }), 0.016, camera);
+    const planned = mapCtrl.applyManeuverPreset('cinder-tli');
+    expect(planned?.encounterCaptured).toBe(true);
+    const nodeBeforeHide = mapCtrl.getManeuverNode();
+    expect(nodeBeforeHide).not.toBeNull();
+
+    mapCtrl.setActive(false);
+    expect(mapCtrl.getManeuverNode()).not.toBeNull();
+    expect(mapCtrl.getManeuverEvaluation()).not.toBeNull();
+
+    mapCtrl.setActive(true);
+    mapCtrl.update(makeOrbitSnapshot(220_000, 220_000, { epochSec: 1_020 }), 0.016, camera);
+    expect(mapCtrl.getManeuverNode()).not.toBeNull();
+    expect(mapCtrl.getManeuverNode()!.leadTimeSec).toBeCloseTo(Math.max(0, nodeBeforeHide!.leadTimeSec - 20), 4);
+
+    // Explicit clearManeuverNode clears it
+    mapCtrl.clearManeuverNode();
+    expect(mapCtrl.getManeuverNode()).toBeNull();
+    expect(mapCtrl.getManeuverEvaluation()).toBeNull();
+    mapCtrl.dispose();
+  });
 });
 
 describe('Wave 13 FrontierFlightHud tracker, 8x warp, auto-drop, and idempotent proving', () => {
-  it('toggles 8x warp via W, drops on unsteady/terminal bubble, and commits route + fog once', () => {
+  it('routes warp hotkey via FlightInputController Period (.) without hijacking KeyW pitch-down (B1)', () => {
+    const { root, winTarget } = installStubDom();
+    const hud = new FrontierFlightHud({
+      root: root as unknown as HTMLElement,
+      originId: 'desert',
+      destinationId: 'red-mesa-radar',
+      aircraftName: 'Caribou STOL Mk1',
+      aircraftBlueprintId: 'caribou-stol-mk1',
+      avionicsTier: 3,
+      payloadKg: 800,
+      departedAtSec: 1_000,
+    });
+    const input = new FlightInputController(
+      winTarget as unknown as Window,
+      undefined,
+      undefined,
+      () => { hud.toggleWarpRequested(); },
+    );
+
+    expect(hud.element.innerHTML).toContain('<kbd>.</kbd>');
+
+    // KeyW MUST drive pitch-down (-1) and NEVER toggle cruise warp
+    const wDown = Object.assign(new Event('keydown', { cancelable: true }), { code: 'KeyW', key: 'w' });
+    Object.defineProperty(wDown, 'target', { value: winTarget, configurable: true });
+    winTarget.dispatchEvent(wDown);
+    expect(hud.isWarpRequested()).toBe(false);
+    expect(input.sample().pitch).toBe(-1);
+
+    // Period inside an input element does NOT toggle warp
+    const inputEl = new StubElement('input');
+    const dotInInput = Object.assign(new Event('keydown', { cancelable: true }), { code: 'Period', key: '.' });
+    Object.defineProperty(dotInInput, 'target', { value: inputEl, configurable: true });
+    winTarget.dispatchEvent(dotInInput);
+    expect(hud.isWarpRequested()).toBe(false);
+
+    // Period while HUD hidden (e.g. map/IVA) does NOT toggle warp
+    hud.setHidden(true);
+    const dotHidden = Object.assign(new Event('keydown', { cancelable: true }), { code: 'Period', key: '.' });
+    Object.defineProperty(dotHidden, 'target', { value: winTarget, configurable: true });
+    winTarget.dispatchEvent(dotHidden);
+    expect(hud.isWarpRequested()).toBe(false);
+
+    // Period while HUD visible toggles cruise warp via FlightInputController
+    hud.setHidden(false);
+    const dotVisible = Object.assign(new Event('keydown', { cancelable: true }), { code: 'Period', key: '.' });
+    Object.defineProperty(dotVisible, 'target', { value: winTarget, configurable: true });
+    winTarget.dispatchEvent(dotVisible);
+    expect(hud.isWarpRequested()).toBe(true);
+
+    input.dispose();
+    hud.dispose();
+  });
+
+  it('toggles 8x warp via Period (.), drops on unsteady/terminal bubble, and commits route + fog once', () => {
     const { root, winTarget } = installStubDom();
     const session = new GameSession('Frontier Test Agency');
     const coverageBefore = getWorldCoverageFraction(session.getExploration(), 'aurelia');
@@ -303,13 +427,19 @@ describe('Wave 13 FrontierFlightHud tracker, 8x warp, auto-drop, and idempotent 
       avionicsTier: 3,
       payloadKg: 800,
       departedAtSec: 1_000,
-      keyTarget: winTarget,
       onCommitProven: (report, fogTrack) => {
         commitCalls += 1;
-        session.proveFrontierRoute(report, stolSpec);
+        const result = session.proveFrontierRoute(report, stolSpec);
         session.revealFrontierFogTrack(fogTrack);
+        return result;
       },
     });
+    const input = new FlightInputController(
+      winTarget as unknown as Window,
+      undefined,
+      undefined,
+      () => { hud.toggleWarpRequested(); },
+    );
 
     // Live SimSnapshot path (converts rad->deg and extracts Euler attitude from quatLocalEnu)
     const runwaySimSnap = new SimWorld({ craftId: 'xplane-0', siteId: 'desert' }).getSnapshot();
@@ -320,17 +450,10 @@ describe('Wave 13 FrontierFlightHud tracker, 8x warp, auto-drop, and idempotent 
     expect(hud.element.querySelector('[data-frontier="route"]')?.textContent).toContain('Mojave Dry Lakebed');
     expect(hud.element.querySelector('[data-frontier="route"]')?.textContent).toContain('Red Mesa Radar Peak');
 
-    // Pressing W inside an input element does NOT toggle warp
-    const inputEl = new StubElement('input');
-    const inputKey = Object.assign(new Event('keydown'), { code: 'KeyW', key: 'w' });
-    Object.defineProperty(inputKey, 'target', { value: inputEl, configurable: true });
-    winTarget.dispatchEvent(inputKey);
-    expect(hud.isWarpRequested()).toBe(false);
-
-    // Pressing W globally toggles warpRequested on
-    const wKey = Object.assign(new Event('keydown'), { code: 'KeyW', key: 'w' });
-    Object.defineProperty(wKey, 'target', { value: root, configurable: true });
-    winTarget.dispatchEvent(wKey);
+    // Pressing Period globally toggles warpRequested on
+    const dotKey = Object.assign(new Event('keydown', { cancelable: true }), { code: 'Period', key: '.' });
+    Object.defineProperty(dotKey, 'target', { value: root, configurable: true });
+    winTarget.dispatchEvent(dotKey);
     expect(hud.isWarpRequested()).toBe(true);
 
     // Mid-leg steady level cruise outside 8 km bubbles engages 8x warp
@@ -422,6 +545,9 @@ describe('Wave 13 FrontierFlightHud tracker, 8x warp, auto-drop, and idempotent 
     expect(commitCalls).toBe(1);
     expect(hud.isProvenCommitted()).toBe(true);
     expect(hud.element.querySelector<HTMLElement>('[data-frontier="proven-badge"]')?.hidden).toBe(false);
+    expect(hud.element.querySelector<HTMLElement>('[data-frontier="proven-badge"]')?.textContent).toBe(
+      'CORRIDOR PROVEN · FOG REVEALED',
+    );
 
     // Subsequent grounded frames never double-credit
     hud.updateSample({
@@ -440,6 +566,95 @@ describe('Wave 13 FrontierFlightHud tracker, 8x warp, auto-drop, and idempotent 
     expect(commitCalls).toBe(1);
     expect(session.getFrontier().provenRoutes.length).toBe(1);
     expect(getWorldCoverageFraction(session.getExploration(), 'aurelia')).toBeGreaterThan(coverageBefore);
+
+    // reset() clears distance, latch, outcome, and warp state (B3)
+    hud.setWarpRequested(true);
+    const resetSnap = hud.reset(50_000);
+    expect(resetSnap.phase).toBe('pre-departure');
+    expect(resetSnap.distanceFlownKm).toBe(0);
+    expect(hud.isProvenCommitted()).toBe(false);
+    expect(hud.isWarpRequested()).toBe(false);
+    expect(hud.getLastOutcome()).toBeNull();
+    expect(hud.element.querySelector<HTMLElement>('[data-frontier="proven-badge"]')?.hidden).toBe(true);
+
+    input.dispose();
+    hud.dispose();
+  });
+
+  it('surfaces rejection reason without claiming CORRIDOR PROVEN when proveFrontierRoute rejects, and tracks Day 10 elapsedSec via simTimeSec (B3 & B4)', () => {
+    const { root } = installStubDom();
+    const session = new GameSession('Unqualified Craft Test');
+    const coverageBefore = getWorldCoverageFraction(session.getExploration(), 'aurelia');
+    const departedAtSec = 86_400 * 10;
+    const heavyJetSpec = {
+      blueprintId: 'xplane-0',
+      takeoffRollSeaLevelM: 1_100,
+      landingRollSeaLevelM: 950,
+      maxCrosswindMS: 6,
+    };
+
+    const hud = new FrontierFlightHud({
+      root: root as unknown as HTMLElement,
+      originId: 'desert',
+      destinationId: 'red-mesa-radar',
+      aircraftName: 'X-0 Dart',
+      aircraftBlueprintId: 'xplane-0',
+      avionicsTier: 3,
+      payloadKg: 600,
+      departedAtSec,
+      onCommitProven: (report, fogTrack) => {
+        const result = session.proveFrontierRoute(report, heavyJetSpec);
+        session.revealFrontierFogTrack(fogTrack);
+        return result;
+      },
+    });
+
+    const origin = FRONTIER_AIRFIELDS.desert;
+    const dest = FRONTIER_AIRFIELDS['red-mesa-radar'];
+    const baseSim = new SimWorld({ craftId: 'xplane-0', siteId: 'desert' }).getSnapshot();
+    const DEG_TO_RAD = Math.PI / 180;
+
+    // Day 10 sim snapshots have sim.epochSec starting near 0 while departedAtSec = 864000
+    hud.update({ ...baseSim, epochSec: 0, simTimeSec: 0, onGround: true, aglM: 0, latRad: origin.latDeg * DEG_TO_RAD, lonRad: origin.lonDeg * DEG_TO_RAD }, 0);
+    hud.update({
+      ...baseSim,
+      epochSec: 210,
+      simTimeSec: 210,
+      onGround: false,
+      aglM: 1_500,
+      surfaceSpeedMS: 110,
+      verticalSpeedMS: 0,
+      latRad: ((origin.latDeg + dest.latDeg) * 0.5) * DEG_TO_RAD,
+      lonRad: ((origin.lonDeg + dest.lonDeg) * 0.5) * DEG_TO_RAD,
+    }, 210);
+    const arrival = hud.update({
+      ...baseSim,
+      epochSec: 420,
+      simTimeSec: 420,
+      onGround: true,
+      aglM: 0,
+      surfaceSpeedMS: 20,
+      verticalSpeedMS: -1.2,
+      latRad: dest.latDeg * DEG_TO_RAD,
+      lonRad: dest.lonDeg * DEG_TO_RAD,
+    }, 210);
+
+    // Accurate elapsed duration from departedAtSec + simTimeSec (420s), not 0!
+    expect(arrival.provingReport).not.toBeNull();
+    expect(arrival.provingReport!.flightDurationSec).toBeCloseTo(420, 4);
+    expect(arrival.provingReport!.epochSec).toBeCloseTo(departedAtSec + 420, 4);
+
+    // Route was rejected -> HUD does NOT show CORRIDOR PROVEN and surfaces the rejection reason
+    expect(session.getFrontier().provenRoutes).toHaveLength(0);
+    expect(getWorldCoverageFraction(session.getExploration(), 'aurelia')).toBeGreaterThan(coverageBefore);
+    expect(hud.getLastOutcome()?.qualified).toBe(false);
+    const badge = hud.element.querySelector<HTMLElement>('[data-frontier="proven-badge"]')!;
+    const phase = hud.element.querySelector<HTMLElement>('[data-frontier="phase"]')!;
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).not.toContain('CORRIDOR PROVEN');
+    expect(badge.textContent).toContain('ARRIVED · NOT QUALIFIED');
+    expect(badge.textContent).toContain('Red Mesa Radar Peak');
+    expect(phase.textContent).toBe('ARRIVED · NOT QUALIFIED');
 
     hud.dispose();
   });

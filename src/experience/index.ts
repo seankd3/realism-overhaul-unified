@@ -55,6 +55,7 @@ export interface ExperienceOptions {
   readonly onRecover?: () => void;
   readonly onToggleMap?: () => void;
   readonly onToggleIva?: () => void;
+  readonly onToggleWarp?: () => void;
   readonly crew?: CrewPortraitProfile;
   readonly avionicsTier?: AvionicsTier;
   readonly audio?: KarmanAudioEngine;
@@ -80,7 +81,7 @@ export class ExperienceController {
     const { root, canvas, camera, route } = options;
     this.camera = new FlightCameraController(camera, canvas, route);
     if (route.scene === 'flight') {
-      this.input = new FlightInputController(window, options.onToggleMap, options.onToggleIva);
+      this.input = new FlightInputController(window, options.onToggleMap, options.onToggleIva, options.onToggleWarp);
       this.audio = options.audio ?? new KarmanAudioEngine();
     }
     this.hud = new FlightHud(

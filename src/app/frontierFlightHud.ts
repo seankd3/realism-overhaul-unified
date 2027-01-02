@@ -1,9 +1,11 @@
 import type { SimSnapshot } from '../contracts/sim.ts';
 import type { FrontierAirfieldId } from '../contracts/world.ts';
 import { projectAttitude } from '../experience/navball.ts';
+import type { ProveFrontierRouteResult } from '../program/frontierAviation.ts';
 import {
   formatFrontierLegHud,
   FrontierFlightTracker,
+  type FrontierFlightConfig,
   type FrontierFlightSample,
   type FrontierFlightSnapshot,
   type FrontierFogRevealPoint,
@@ -26,18 +28,19 @@ export interface FrontierFlightHudOptions {
   readonly onCommitProven?: (
     report: ProvingFlightReport,
     fogTrack: readonly FrontierFogRevealPoint[],
-  ) => void;
-  readonly keyTarget?: EventTarget;
+  ) => ProveFrontierRouteResult | void;
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!target || typeof (target as Element).closest !== 'function') return false;
-  return Boolean((target as Element).closest('input, textarea, select, [contenteditable]'));
+export interface FrontierProofOutcome {
+  readonly qualified: boolean;
+  readonly reason?: string;
 }
 
 export class FrontierFlightHud {
   readonly element: HTMLElement;
-  private readonly tracker: FrontierFlightTracker;
+  private readonly baseConfig: Omit<FrontierFlightConfig, 'departedAtSec'>;
+  private departedAtSec: number;
+  private tracker: FrontierFlightTracker;
   private readonly events = new AbortController();
   private readonly routeEl: HTMLElement;
   private readonly phaseEl: HTMLElement;
@@ -49,17 +52,22 @@ export class FrontierFlightHud {
   private snapshot: FrontierFlightSnapshot;
   private warpRequested = false;
   private provenCommitted = false;
+  private lastOutcome: FrontierProofOutcome | null = null;
 
   constructor(options: FrontierFlightHudOptions) {
     this.onCommitProven = options.onCommitProven;
-    this.tracker = new FrontierFlightTracker({
+    this.baseConfig = {
       originId: options.originId,
       destinationId: options.destinationId,
       aircraftName: options.aircraftName,
       aircraftBlueprintId: options.aircraftBlueprintId ?? options.aircraftName,
       avionicsTier: options.avionicsTier,
       payloadKg: options.payloadKg,
-      departedAtSec: options.departedAtSec,
+    };
+    this.departedAtSec = options.departedAtSec;
+    this.tracker = new FrontierFlightTracker({
+      ...this.baseConfig,
+      departedAtSec: this.departedAtSec,
     });
     this.snapshot = this.tracker.getSnapshot();
 
@@ -77,7 +85,7 @@ export class FrontierFlightHud {
       </div>
       <div class="km-fh-controls">
         <button type="button" class="km-fh-warp" data-frontier-action="toggle-warp" aria-pressed="false">
-          8× Cruise Warp <kbd>W</kbd>
+          8× Cruise Warp <kbd>.</kbd>
         </button>
         <span class="km-fh-warp-state" data-frontier="warp-badge"></span>
         <span class="km-fh-proven" data-frontier="proven-badge" hidden>CORRIDOR PROVEN · FOG REVEALED</span>
@@ -97,17 +105,6 @@ export class FrontierFlightHud {
       if (event.detail) this.warpBtn.blur();
       this.toggleWarpRequested();
     }, { signal });
-
-    const keyTarget = options.keyTarget ?? (typeof window !== 'undefined' ? window : undefined);
-    keyTarget?.addEventListener('keydown', rawEvent => {
-      const event = rawEvent as KeyboardEvent;
-      if (event.metaKey || event.altKey || event.ctrlKey || event.isComposing || event.repeat) return;
-      if (isEditableTarget(event.target)) return;
-      if (event.code !== 'KeyW' && event.key !== 'w' && event.key !== 'W') return;
-      const shouldCaptureKey = this.warpRequested || this.snapshot.warpEligible;
-      this.toggleWarpRequested();
-      if (shouldCaptureKey) event.preventDefault();
-    }, { signal, capture: true });
 
     this.render();
     options.root.append(this.element);
@@ -129,6 +126,10 @@ export class FrontierFlightHud {
     return this.provenCommitted;
   }
 
+  getLastOutcome(): FrontierProofOutcome | null {
+    return this.lastOutcome;
+  }
+
   setHidden(hidden: boolean): void {
     this.element.hidden = hidden;
   }
@@ -140,7 +141,22 @@ export class FrontierFlightHud {
   }
 
   toggleWarpRequested(): boolean {
+    if (this.element.hidden) return this.warpRequested;
     return this.setWarpRequested(!this.warpRequested);
+  }
+
+  reset(departedAtSec = this.departedAtSec): FrontierFlightSnapshot {
+    this.departedAtSec = Number.isFinite(departedAtSec) && departedAtSec >= 0 ? departedAtSec : this.departedAtSec;
+    this.tracker = new FrontierFlightTracker({
+      ...this.baseConfig,
+      departedAtSec: this.departedAtSec,
+    });
+    this.snapshot = this.tracker.getSnapshot();
+    this.warpRequested = false;
+    this.provenCommitted = false;
+    this.lastOutcome = null;
+    this.render();
+    return this.snapshot;
   }
 
   updateSample(sample: Omit<FrontierFlightSample, 'warpRequested'>): FrontierFlightSnapshot {
@@ -156,7 +172,10 @@ export class FrontierFlightHud {
       this.warpRequested = false;
       const report = this.tracker.getProvingReport();
       if (report) {
-        this.onCommitProven?.(report, this.tracker.getFogRevealTrack());
+        const result = this.onCommitProven?.(report, this.tracker.getFogRevealTrack());
+        this.lastOutcome = result && !result.qualified
+          ? { qualified: false, reason: result.rejectionReasons[0] ?? 'Route requirements not met' }
+          : { qualified: true };
       }
     }
     this.render();
@@ -167,6 +186,7 @@ export class FrontierFlightHud {
     const attitude = sim.quatLocalEnu && sim.quatLocalEnu.length >= 4
       ? projectAttitude(sim.quatLocalEnu)
       : { pitch: 0, roll: 0, heading: 0 };
+    const simTimeSec = Number.isFinite(sim.simTimeSec) ? Math.max(0, sim.simTimeSec) : 0;
     return this.updateSample({
       latDeg: sim.latRad * RAD_TO_DEG,
       lonDeg: sim.lonRad * RAD_TO_DEG,
@@ -177,7 +197,7 @@ export class FrontierFlightHud {
       bankDeg: attitude.roll,
       headingDeg: attitude.heading,
       onGround: sim.onGround,
-      timeSec: sim.epochSec,
+      timeSec: this.departedAtSec + simTimeSec,
       dtSec,
       fuelRemainingKg: sim.propellantKg,
     });
@@ -186,8 +206,6 @@ export class FrontierFlightHud {
   private render(): void {
     const hud = formatFrontierLegHud(this.snapshot);
     this.routeEl.textContent = hud.routeLabel;
-    this.phaseEl.textContent = hud.phaseLabel;
-    this.phaseEl.dataset.phase = this.snapshot.phase;
     this.navEl.textContent = hud.navSummary;
     const warping = this.snapshot.timeWarpFactor > 1;
     this.warpBtn.setAttribute('aria-pressed', String(this.warpRequested || warping));
@@ -195,7 +213,24 @@ export class FrontierFlightHud {
       ? '1x · AUTO-DROP'
       : hud.warpBadge;
     this.warpStateEl.dataset.warping = String(warping);
-    this.provenEl.hidden = !this.provenCommitted;
+    if (this.lastOutcome && !this.lastOutcome.qualified) {
+      this.phaseEl.textContent = 'ARRIVED · NOT QUALIFIED';
+      this.phaseEl.dataset.phase = 'arrived-unqualified';
+      this.provenEl.hidden = false;
+      this.provenEl.dataset.qualified = 'false';
+      this.provenEl.textContent = `ARRIVED · NOT QUALIFIED (${this.lastOutcome.reason}) · FOG REVEALED`;
+    } else if (this.lastOutcome?.qualified) {
+      this.phaseEl.textContent = hud.phaseLabel;
+      this.phaseEl.dataset.phase = this.snapshot.phase;
+      this.provenEl.hidden = false;
+      this.provenEl.dataset.qualified = 'true';
+      this.provenEl.textContent = 'CORRIDOR PROVEN · FOG REVEALED';
+    } else {
+      this.phaseEl.textContent = hud.phaseLabel;
+      this.phaseEl.dataset.phase = this.snapshot.phase;
+      this.provenEl.hidden = true;
+      delete this.provenEl.dataset.qualified;
+    }
   }
 
   dispose(): void {

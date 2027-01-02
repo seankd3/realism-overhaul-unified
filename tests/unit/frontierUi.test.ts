@@ -422,6 +422,16 @@ describe('Frontier Aviation Dispatch Workspace UI', () => {
     expect(svgKey.defaultPrevented).toBe(true);
     expect(workspace.getSelectedRoute().destinationId).toBe('canyon-ore');
 
+    // Swapping to an outpost origin disables Fly Route Manually with clear hub tooltip (B4)
+    const swapBtn = queryRenderedElement(main, 'data-action', 'swap-route', 'button')!;
+    dispatchClick(main, swapBtn);
+    expect(workspace.getSelectedRoute()).toEqual({ originId: 'canyon-ore', destinationId: 'cape' });
+    const disabledFly = queryRenderedElement(main, 'data-action', 'fly-route', 'button')!;
+    expect(disabledFly.hasAttribute('disabled')).toBe(true);
+    expect(disabledFly.getAttribute('title')).toContain('Swap direction to depart from a hub runway (Mojave or Cape)');
+    dispatchClick(main, disabledFly);
+    expect(onFlyRoute).not.toHaveBeenCalled();
+
     workspace.dispose();
   });
 });

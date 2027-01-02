@@ -200,6 +200,14 @@ export class FlightMapController {
     return this.maneuverUi.setNode(spec);
   }
 
+  clearManeuverNode(): void {
+    this.maneuverUi.clear();
+  }
+
+  getManeuverNode(): ManeuverNodeSpec | null {
+    return this.maneuverUi.getNode();
+  }
+
   applyManeuverPreset(preset: ManeuverPresetKind): ManeuverEvaluation | null {
     return this.maneuverUi.applyPreset(preset);
   }
@@ -214,12 +222,7 @@ export class FlightMapController {
     this.mapRoot.visible = next;
     this.overlay.dataset.active = String(next);
     this.scene.background = next ? this.mapBackground : this.previousBackground;
-    if (next) {
-      this.syncExplorationOverlay();
-    } else {
-      this.maneuverUi.clear();
-      this.orbitMap.setManeuverPreview(null);
-    }
+    if (next) this.syncExplorationOverlay();
     if (!next && this.drag) {
       if (this.canvas.hasPointerCapture?.(this.drag.pointerId)) {
         this.canvas.releasePointerCapture(this.drag.pointerId);
@@ -294,13 +297,14 @@ export class FlightMapController {
       return;
     }
 
+    this.maneuverUi.update(snapshot);
     const orbit = this.orbitMap.update(
       snapshot.posEciM,
       snapshot.velEciMS,
       EARTH_BODY.muM3S2,
       EARTH_BODY.radiusM,
+      camera,
     );
-    this.maneuverUi.update(snapshot);
     const incDeg = (orbit.inclinationRad * 180 / Math.PI).toFixed(1);
     const ecc = orbit.eccentricity.toFixed(4);
     const period = Number.isFinite(orbit.periodSec) ? `${(orbit.periodSec / 60).toFixed(1)} min` : 'OPEN';
@@ -358,6 +362,7 @@ export class FlightMapController {
   dispose(): void {
     this.events.abort();
     this.setActive(false);
+    this.maneuverUi.clear();
     this.maneuverUi.dispose();
     if (typeof window !== 'undefined' && window.__karmanManeuver) {
       delete window.__karmanManeuver;

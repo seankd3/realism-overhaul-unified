@@ -32,7 +32,12 @@ export class FlightInputController {
   private pendingGuidance?: { readonly mode: GuidanceMode; readonly target?: GuidanceTarget };
   pilotActive = false;
 
-  constructor(target: Window = window, onToggleMap?: () => void, onToggleIva?: () => void) {
+  constructor(
+    target: Window = window,
+    onToggleMap?: () => void,
+    onToggleIva?: () => void,
+    onToggleWarp?: () => void,
+  ) {
     const { signal } = this.events;
     target.addEventListener('keydown', event => {
       const { code } = event;
@@ -49,6 +54,11 @@ export class FlightInputController {
       if (code === 'KeyC' && onToggleIva) {
         event.preventDefault();
         if (!event.repeat) onToggleIva();
+        return;
+      }
+      if (code === 'Period' && onToggleWarp) {
+        event.preventDefault();
+        if (!event.repeat) onToggleWarp();
         return;
       }
       if (!bindings.has(code)) return;

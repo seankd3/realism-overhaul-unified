@@ -182,10 +182,14 @@ export function createFrontierWorkspace(options: FrontierWorkspaceOptions): Fron
       fitByAirfield[af.id] = classifyAirfieldFit(evaluateAirfieldFit(aircraftSpec, af.id), aircraftSpec);
     }
 
-    const canFly = originId !== destinationId;
-    const canProve = canFly && originFit.feasible && destFit.feasible;
-    const canDispatch = canFly && provenRoute !== null;
-    const proveDisabledReason = !canFly
+    const distinctEndpoints = originId !== destinationId;
+    const canFly = distinctEndpoints && origin.role === 'hub';
+    const canProve = distinctEndpoints && originFit.feasible && destFit.feasible;
+    const canDispatch = distinctEndpoints && provenRoute !== null;
+    const flyDisabledReason = !distinctEndpoints
+      ? 'Select distinct origin and destination airfields'
+      : 'Swap direction to depart from a hub runway (Mojave or Cape)';
+    const proveDisabledReason = !distinctEndpoints
       ? 'Select distinct origin and destination airfields'
       : 'Aircraft exceeds runway length or crosswind limit';
     const warpText = warp.eligible
@@ -273,7 +277,7 @@ export function createFrontierWorkspace(options: FrontierWorkspaceOptions): Fron
             ${destMilestone ? `<div class="km-fr-dest-milestone"><span>${escapeHtml(destMilestone.milestone.name)}</span><b>${destMilestone.deliveredKg.toLocaleString('en-US')} / ${destMilestone.milestone.requiredCargoKg.toLocaleString('en-US')} kg</b></div>` : ''}
           </div>
           <div class="km-fr-actions">
-            <button type="button" class="km-fr-btn is-primary" data-action="fly-route" ${canFly ? '' : 'disabled'}>Fly Route Manually (Prove It Once)</button>
+            <button type="button" class="km-fr-btn is-primary" data-action="fly-route"${canFly ? '' : ` disabled title="${escapeHtml(flyDisabledReason)}"`}>Fly Route Manually (Prove It Once)</button>
             ${onProveRoute ? `<button type="button" class="km-fr-btn is-secondary" data-action="prove-route"${canProve ? '' : ` disabled title="${escapeHtml(proveDisabledReason)}"`}>Log Proving Flight</button>` : ''}
             <button type="button" class="km-fr-btn is-auto" data-action="dispatch-sortie" ${canDispatch ? '' : 'disabled'}>Dispatch Automated Cargo Sortie${provenRoute ? ` (${provenRoute.maxPayloadKg.toLocaleString('en-US')} kg)` : ''}</button>
           </div>
@@ -315,7 +319,7 @@ export function createFrontierWorkspace(options: FrontierWorkspaceOptions): Fron
       render();
       return;
     }
-    if (action === 'fly-route' && originId !== destinationId) {
+    if (action === 'fly-route' && originId !== destinationId && getFrontierAirfield(originId).role === 'hub') {
       onFlyRoute(computeRouteLeg(originId, destinationId));
       return;
     }

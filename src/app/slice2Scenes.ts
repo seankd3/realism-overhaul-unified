@@ -107,9 +107,10 @@ export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
         saveSession(active);
       },
       onFlyRoute(leg) {
-        const aircraft = resolveAircraftBlueprint();
         const origin = getFrontierAirfield(leg.fromId);
-        const site = origin.role === 'hub' ? (origin.id === 'cape' ? 'cape' : 'desert') : (origin.hubId ?? 'desert');
+        if (origin.role !== 'hub') return;
+        const aircraft = resolveAircraftBlueprint();
+        const site = origin.id === 'cape' ? 'cape' : 'desert';
         navigate({
           scene: 'flight',
           site,

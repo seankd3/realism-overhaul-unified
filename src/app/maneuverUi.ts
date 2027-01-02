@@ -141,8 +141,11 @@ export class ManeuverUi {
   private readonly encounterEl: HTMLElement;
   private readonly onPreviewChange?: ManeuverUiOptions['onPreviewChange'];
   private node: ManeuverNodeSpec | null = null;
+  private burnEpochSec: number | null = null;
   private evaluation: ManeuverEvaluation | null = null;
+  private lastPreview: ManeuverPreviewData | null = null;
   private lastSnapshot: SimSnapshot | null = null;
+  private lastEvalEpochSec = Number.NaN;
 
   constructor(options: ManeuverUiOptions) {
     this.onPreviewChange = options.onPreviewChange;
@@ -198,26 +201,45 @@ export class ManeuverUi {
   }
 
   getNode(): ManeuverNodeSpec | null { return this.node ? { ...this.node } : null; }
+  getBurnEpochSec(): number | null { return this.burnEpochSec; }
   getEvaluation(): ManeuverEvaluation | null { return this.evaluation; }
   clear(): void { this.setNode(null); }
 
   setNode(spec: ManeuverNodeSpec | null): ManeuverEvaluation | null {
-    this.node = spec
-      ? {
-          leadTimeSec: Math.max(0, finite(spec.leadTimeSec, 0)),
-          progradeMS: finite(spec.progradeMS, 0),
-          normalMS: finite(spec.normalMS, 0),
-          radialMS: finite(spec.radialMS, 0),
-        }
-      : null;
+    if (!spec) {
+      this.node = null;
+      this.burnEpochSec = null;
+      this.lastEvalEpochSec = Number.NaN;
+      this.recompute();
+      return null;
+    }
+    const leadTimeSec = Math.max(0, finite(spec.leadTimeSec, 0));
+    const state = resolveManeuverState(this.lastSnapshot);
+    this.burnEpochSec = state && !state.isReference ? state.epochSec + leadTimeSec : null;
+    this.node = {
+      leadTimeSec,
+      progradeMS: finite(spec.progradeMS, 0),
+      normalMS: finite(spec.normalMS, 0),
+      radialMS: finite(spec.radialMS, 0),
+    };
     this.recompute();
     return this.evaluation;
   }
 
   adjust(field: keyof ManeuverNodeSpec, delta: number): ManeuverEvaluation | null {
     const base: ManeuverNodeSpec = this.node ?? { leadTimeSec: 120, progradeMS: 0, normalMS: 0, radialMS: 0 };
-    const nextVal = field === 'leadTimeSec' ? Math.max(0, base.leadTimeSec + delta) : base[field] + delta;
-    return this.setNode({ ...base, [field]: nextVal });
+    if (field === 'leadTimeSec') {
+      const state = resolveManeuverState(this.lastSnapshot);
+      if (state && !state.isReference) {
+        const anchor = this.burnEpochSec !== null
+          ? Math.max(state.epochSec, this.burnEpochSec)
+          : state.epochSec + base.leadTimeSec;
+        const nextEpoch = Math.max(state.epochSec, anchor + delta);
+        return this.setNode({ ...base, leadTimeSec: Math.max(0, nextEpoch - state.epochSec) });
+      }
+      return this.setNode({ ...base, leadTimeSec: Math.max(0, base.leadTimeSec + delta) });
+    }
+    return this.setNode({ ...base, [field]: base[field] + delta });
   }
 
   applyPreset(preset: ManeuverPresetKind): ManeuverEvaluation | null {
@@ -236,7 +258,28 @@ export class ManeuverUi {
   }
 
   update(snapshot: SimSnapshot | null): ManeuverPreviewData | null {
+    const prevState = resolveManeuverState(this.lastSnapshot);
     this.lastSnapshot = snapshot;
+    const state = resolveManeuverState(snapshot);
+    if (!this.node || !state) {
+      this.lastEvalEpochSec = Number.NaN;
+      return this.recompute();
+    }
+    if (!state.isReference) {
+      if (this.burnEpochSec === null) {
+        this.burnEpochSec = state.epochSec + this.node.leadTimeSec;
+      }
+      this.node = { ...this.node, leadTimeSec: Math.max(0, this.burnEpochSec - state.epochSec) };
+    }
+    const modeChanged = prevState?.isReference !== state.isReference
+      || prevState?.isSuborbital !== state.isSuborbital;
+    if (
+      !modeChanged
+      && Number.isFinite(this.lastEvalEpochSec)
+      && Math.abs(state.epochSec - this.lastEvalEpochSec) < 0.25
+    ) {
+      return this.lastPreview;
+    }
     return this.recompute();
   }
 
@@ -244,6 +287,7 @@ export class ManeuverUi {
     const state = resolveManeuverState(this.lastSnapshot);
     if (!this.node || !state) {
       this.evaluation = null;
+      this.lastPreview = null;
       this.render(state);
       this.onPreviewChange?.(null, null);
       return null;
@@ -255,11 +299,13 @@ export class ManeuverUi {
       node: this.node, vehicle: deriveManeuverVehicle(this.lastSnapshot), targetOrbit: cinder,
     });
     this.evaluation = evaluation;
+    this.lastEvalEpochSec = state.epochSec;
     const preview: ManeuverPreviewData = {
       postBurnPointsEci: evaluation.postBurnOrbit.samplePointsEci(192),
       nodePosEci: evaluation.nodePosEciM,
       encounterPointEci: evaluation.encounterCaptured ? evaluation.closestApproachPosEciM : null,
     };
+    this.lastPreview = preview;
     this.render(state);
     this.onPreviewChange?.(preview, evaluation);
     return preview;

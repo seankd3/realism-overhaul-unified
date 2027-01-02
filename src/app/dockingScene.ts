@@ -113,7 +113,7 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
         <span class="km-dock-tag">6-DOF Orbital Rendezvous &amp; Docking</span>
         <span class="km-dock-badge" data-dock="status-badge" data-state="corridor-aligned">CORRIDOR ALIGNED</span>
       </div>
-      <nav class="km-dock-nav" aria-label="Mission navigation">${navHtml}</nav>
+      <nav class="km-dock-nav" aria-label="Mission navigation">${navHtml}<button type="button" data-dock-action="mute" aria-pressed="false">Mute</button></nav>
     </header>
 
     <aside class="km-dock-card km-dock-panel" aria-label="Guidance Mode, COAS Optical Reticle and RCS Controls">
@@ -326,6 +326,12 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
     if (mode) { workspace.setMode(mode); return; }
     if (el.dataset.dockAction === 'autodock') workspace.stepAutoDock();
     else if (el.dataset.dockAction === 'reset') workspace.reset();
+    else if (el.dataset.dockAction === 'mute') {
+      const muted = el.getAttribute('aria-pressed') !== 'true';
+      audio?.setMuted(muted);
+      el.setAttribute('aria-pressed', String(muted));
+      el.textContent = muted ? 'Unmute' : 'Mute';
+    }
   }, sig);
 
   if (typeof window !== 'undefined') {
@@ -335,7 +341,9 @@ export function mountDockingScene(ctx: SceneMountContext): MountedScene {
       if (e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey || e.isComposing || !isRcsKey(e.code)) return;
       if (typeof Element !== 'undefined' && e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]')) return;
       e.preventDefault();
-      if (!heldKeys.has(e.code)) audio?.triggerRcsPuff(0.85);
+      if (!heldKeys.has(e.code) && snap.rcsPropellantKg > 0 && snap.captureState !== 'hard-docked' && snap.mode !== 'auto-dock') {
+        audio?.triggerRcsPuff(0.85);
+      }
       heldKeys.add(e.code);
     }, sig);
     window.addEventListener('keyup', e => { heldKeys.delete(e.code); }, sig);

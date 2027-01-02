@@ -109,6 +109,7 @@ export class OrbitMapScene extends Group {
   private readonly maneuverTrail: LineSegments;
   private readonly maneuverNodeMark: Mesh;
   private readonly encounterMark: Group;
+  private readonly tmpCamPos = new Vector3();
   private lastPos: Vec3Tuple = [EARTH_BODY.radiusM, 0, 0];
   private bodyRadiusM = EARTH_BODY.radiusM;
 
@@ -207,6 +208,7 @@ export class OrbitMapScene extends Group {
     velEciMS: ArrayLike<number>,
     muM3S2: number,
     bodyRadiusM: number,
+    camera?: Camera,
   ): OsculatingOrbit {
     const orbit = computeOsculatingOrbit(posEciM, velEciMS, muM3S2, bodyRadiusM);
     this.bodyRadiusM = bodyRadiusM;
@@ -254,6 +256,14 @@ export class OrbitMapScene extends Group {
         ? [...samples.slice(tailIndex), surface]
         : [surface.clone().multiplyScalar(1.02), surface];
       writeDashedSegments(this.impact, impactPoints);
+    }
+    if (camera) {
+      const camPos = camera.getWorldPosition(this.tmpCamPos);
+      const markerScale = Math.max(1, camPos.length() / 16);
+      this.maneuverNodeMark.scale.setScalar(markerScale);
+      this.maneuverNodeMark.lookAt(camPos);
+      this.encounterMark.scale.setScalar(markerScale);
+      this.encounterMark.lookAt(camPos);
     }
     return orbit;
   }

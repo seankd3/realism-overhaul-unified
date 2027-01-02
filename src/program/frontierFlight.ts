@@ -268,14 +268,15 @@ export class FrontierFlightTracker {
       const safeTouchdown = !this.hardLandingLatched
         && Number.isFinite(sample.verticalSpeedMS)
         && Math.abs(sample.verticalSpeedMS) < PROVEN_MAX_TOUCHDOWN_VS_MS;
-      if (safeTouchdown) {
+      if (!safeTouchdown) {
+        this.hardLandingLatched = true;
+        this.phase = 'hard-landing';
+      } else if (this.reachedCruise && this.distanceFlownKm >= this.leg.distanceKm * 0.95) {
         this.phase = 'arrived-proven';
-        this.reachedCruise = true;
         this.recordFogCorridorPoint(latDeg, lonDeg, true);
         this.provingReport = this.buildProvingReport();
       } else {
-        this.hardLandingLatched = true;
-        this.phase = 'hard-landing';
+        this.phase = 'departed';
       }
       return;
     }
@@ -307,17 +308,17 @@ export class FrontierFlightTracker {
   }
 
   private buildProvingReport(): ProvingFlightReport {
-    const effectiveDistanceKm = Math.max(this.distanceFlownKm, this.leg.distanceKm);
+    const distanceFlownKm = this.distanceFlownKm;
     const avgAirspeedMS = this.airspeedSamples > 0 ? this.airspeedSumMS / this.airspeedSamples : 75;
     const flightDurationSec = this.elapsedSec > 0
       ? this.elapsedSec
-      : Math.max(60, Math.round((effectiveDistanceKm * 1000) / Math.max(30, avgAirspeedMS)));
-    const fuelBurnKg = this.fuelBurnedKg > 0 ? this.fuelBurnedKg : Math.max(40, Math.round(effectiveDistanceKm * 1.8));
+      : Math.max(60, Math.round((distanceFlownKm * 1000) / Math.max(30, avgAirspeedMS)));
+    const fuelBurnKg = this.fuelBurnedKg > 0 ? this.fuelBurnedKg : Math.max(40, Math.round(distanceFlownKm * 1.8));
     return {
       aircraftBlueprintId: this.aircraftBlueprintId, originId: this.origin.id, destinationId: this.destination.id,
-      manualTakeoff: true, reachedCruise: true, manualLanding: true, landedSafely: true,
+      manualTakeoff: true, reachedCruise: this.reachedCruise, manualLanding: true, landedSafely: true,
       payloadKg: this.payloadKg, fuelBurnKg, flightDurationSec,
-      epochSec: this.departedAtSec + flightDurationSec, routeRole: this.routeRole, distanceFlownKm: effectiveDistanceKm,
+      epochSec: this.departedAtSec + flightDurationSec, routeRole: this.routeRole, distanceFlownKm,
     };
   }
 

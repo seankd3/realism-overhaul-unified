@@ -56,6 +56,12 @@
   color: #9effcf;
 }
 
+.km-fh-phase[data-phase="arrived-unqualified"] {
+  border-color: #ffc47788;
+  background: rgb(255 196 119 / 18%);
+  color: #ffd89b;
+}
+
 .km-fh-phase[data-phase="hard-landing"] {
   border-color: #ff858488;
   background: rgb(255 133 132 / 18%);
@@ -124,4 +130,10 @@
   color: #b7ffda;
   font: 700 10px/1.2 ui-monospace, monospace;
   letter-spacing: 0.05em;
+}
+
+.km-fh-proven[data-qualified="false"] {
+  border-color: #ffc47799;
+  background: rgb(112 72 22 / 75%);
+  color: #ffe2b3;
 }

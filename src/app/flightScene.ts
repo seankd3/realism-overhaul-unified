@@ -238,29 +238,24 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
         onCommitProven: (report, fogTrack) => {
           const active = getSession();
           const spec = blueprint ? deriveAircraftPerformanceSpec(blueprint) : undefined;
-          active.proveFrontierRoute(report, spec);
+          const result = active.proveFrontierRoute(report, spec);
           active.revealFrontierFogTrack(fogTrack);
           saveSession(active);
           cachedExploration = active.getExploration();
+          return result;
         },
       })
     : null;
 
   const experience = new ExperienceController({
-    root,
-    canvas,
-    camera,
-    route,
-    avionicsTier,
+    root, canvas, camera, route, avionicsTier,
     ...(isFlight ? { onRecover: recover, onToggleMap: toggleMap } : {}),
     ...(crewed ? { onToggleIva: toggleIva } : {}),
+    ...(frontierHud ? { onToggleWarp: () => { frontierHud.toggleWarpRequested(); } } : {}),
     ...(showCrew && assigned ? {
       crew: {
-        name: assigned.name,
-        callsign: assigned.callsign,
-        role: assigned.role,
-        status: assigned.status,
-        portraitSeed: assigned.portraitSeed,
+        name: assigned.name, callsign: assigned.callsign, role: assigned.role,
+        status: assigned.status, portraitSeed: assigned.portraitSeed,
       },
     } : {}),
   });
@@ -327,6 +322,8 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
           tracker?.reset();
           recordedDebrief = null;
           lastVisualStage = 1;
+          frontierHud?.reset(getSession().getProgramState().epochSec);
+          mapController?.clearManeuverNode();
         }
         const elapsed = Math.max(0, snapshot.simTimeSec - lastSimTime);
         lastSimTime = snapshot.simTimeSec;

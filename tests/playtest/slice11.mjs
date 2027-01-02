@@ -231,9 +231,10 @@ try {
     currentStep.frontier = frontierInfo;
     check(
       currentStep,
-      'Frontier Nav HUD and 8x Cruise Warp [W] button visible with active Mojave -> Red Mesa leg',
+      'Frontier Nav HUD and 8x Cruise Warp [.] button visible with active Mojave -> Red Mesa leg',
       frontierInfo.visible
         && frontierInfo.warpBtnVisible
+        && frontierInfo.warpBtnText.includes('.')
         && frontierInfo.routeText.includes('Mojave')
         && frontierInfo.routeText.includes('Red Mesa')
         && frontierInfo.navText.includes('km'),

@@ -68,8 +68,8 @@ const cameraHelp = [['Drag', 'Orbit'], ['Scroll', 'Zoom'], ['Right / double clic
 const flightHelp = [
   ['W / S', 'Pitch down / up'], ['A / D', 'Yaw left / right'], ['Q / E', 'Roll left / right'],
   ['Shift / Ctrl', 'Throttle up / down'], ['Z / X', 'Full / cutoff'], ['Space', 'Ignite / stage'],
-  ['[ / ]', 'Pitch trim down / up'], ['M', 'Toggle 3D orbital map'], ['G', 'Toggle gear'],
-  ['B', 'Hold brakes'], ['R', 'Reset flight'],
+  ['[ / ]', 'Pitch trim down / up'], ['M', 'Toggle 3D orbital map'], ['.', 'Toggle 8× cruise warp'],
+  ['G', 'Toggle gear'], ['B', 'Hold brakes'], ['R', 'Reset flight'],
 ];
 
 function flightComputerStrip(avionicsTier: AvionicsTier): string {

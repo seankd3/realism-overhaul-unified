@@ -473,6 +473,35 @@ describe('Proving flight lifecycle, GameSession integration & Exploration Fog re
     expect(shortLand.phase).not.toBe('arrived-proven');
     expect(shortLand.provingReport).toBeNull();
   });
+
+  it('rejects 1-second destination-runway hops lacking >= 95% flown distance or cruise phase', () => {
+    // Hop directly at destination without flying the corridor or reaching cruise
+    const hopTracker = new FrontierFlightTracker(makeConfig());
+    hopTracker.update(makeSample('desert', 'red-mesa-radar', 0.99, {
+      onGround: true, aglM: 0, airspeedMS: 0, verticalSpeedMS: 0, timeSec: 10_000,
+    }));
+    hopTracker.update(makeSample('desert', 'red-mesa-radar', 0.995, {
+      onGround: false, aglM: 25, airspeedMS: 45, verticalSpeedMS: 2, timeSec: 10_001,
+    }));
+    const hopLanded = hopTracker.update(makeSample('desert', 'red-mesa-radar', 1.0, {
+      onGround: true, aglM: 0, airspeedMS: 20, verticalSpeedMS: -1.0, timeSec: 10_002,
+    }));
+    expect(hopLanded.phase).not.toBe('arrived-proven');
+    expect(hopLanded.phase).toBe('departed');
+    expect(hopLanded.provingReport).toBeNull();
+
+    // Even if cruise was reached, flying < 95% of corridor distance cannot prove the route
+    const partialTracker = new FrontierFlightTracker(makeConfig());
+    partialTracker.update(makeSample('desert', 'red-mesa-radar', 0.5, {
+      onGround: false, aglM: 1500, airspeedMS: 90, verticalSpeedMS: 0, timeSec: 10_100,
+    }));
+    const partialLanded = partialTracker.update(makeSample('desert', 'red-mesa-radar', 0.99, {
+      onGround: true, aglM: 0, airspeedMS: 20, verticalSpeedMS: -1.0, timeSec: 10_500,
+    }));
+    expect(partialLanded.distanceFlownKm).toBeLessThan(partialLanded.leg.distanceKm * 0.95);
+    expect(partialLanded.phase).not.toBe('arrived-proven');
+    expect(partialLanded.provingReport).toBeNull();
+  });
 });
 
 describe('formatFrontierLegHud pure HUD formatter', () => {
