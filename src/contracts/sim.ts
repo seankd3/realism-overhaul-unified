@@ -82,6 +82,26 @@ export interface IOrbitalPropagator {
   computeOrbitalElements(state: Float64Array): OrbitalElements;
 }
 
+export type GuidanceMode = 'manual' | 'attitude-hold' | 'prograde' | 'pitch-program' | 'orbital-pvg';
+
+export type AvionicsTier = 1 | 2 | 3 | 4 | 5;
+
+/** The lowest avionics tier whose flight computer can fly each mode. */
+export const GUIDANCE_MIN_TIER: Readonly<Record<GuidanceMode, AvionicsTier>> = {
+  manual: 1, 'attitude-hold': 1, prograde: 2, 'pitch-program': 2, 'orbital-pvg': 3,
+};
+
+export function guidanceAvailable(mode: GuidanceMode, tier: AvionicsTier): boolean {
+  return tier >= GUIDANCE_MIN_TIER[mode];
+}
+
+export interface GuidanceTarget {
+  /** Circular orbit altitude above the mean radius. */
+  readonly orbitAltitudeM: number;
+  /** Launch azimuth, degrees clockwise from north. */
+  readonly headingDeg: number;
+}
+
 export interface SimCommand {
   readonly throttle: number;
   readonly pitch: number;
@@ -98,6 +118,9 @@ export interface SimCommand {
   readonly timeWarp: number;
   /** One-shot return to the selected site and initial vehicle state. */
   readonly reset: boolean;
+  /** Requested flight computer mode. Modes above the vehicle's avionics tier are refused. */
+  readonly guidanceMode?: GuidanceMode;
+  readonly guidanceTarget?: GuidanceTarget;
 }
 
 export function initialCommand(craft: CraftId): SimCommand {
@@ -164,6 +187,14 @@ export interface SimSnapshot {
   readonly perigeeAltM: number;
   readonly maxAltitudeM: number;
   readonly orbitalElements: OrbitalElements;
+  readonly guidanceMode?: GuidanceMode;
+  readonly currentStage?: number;
+  readonly totalStages?: number;
+  /** Osculating altitudes above the mean radius, from ECI r, v and mu. */
+  readonly apoapsisM?: number;
+  readonly periapsisM?: number;
+  readonly eccentricity?: number;
+  readonly inclinationDeg?: number;
 }
 
 export type FlightTelemetrySample = Pick<

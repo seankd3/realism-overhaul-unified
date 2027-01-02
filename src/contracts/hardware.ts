@@ -95,6 +95,8 @@ export interface EngineSpec {
   readonly afterburnerMultiplier?: number;
   readonly maxMach?: number;
   readonly serviceCeilingM?: number;
+  /** Nozzle deflection limit. Pitch and yaw commands tilt the thrust line within it. */
+  readonly gimbalRangeDeg?: number;
 }
 
 export interface PartBlueprint {
@@ -113,6 +115,14 @@ export interface PartBlueprint {
   readonly aeroSurface?: AeroSurfaceSpec;
   readonly engine?: EngineSpec;
   readonly engineDesign?: EngineDesign;
+  /** Stage 1 burns and separates first. Unset parts ride with the top stage. */
+  readonly stage?: number;
+}
+
+export interface StageMeta {
+  readonly name: string;
+  /** Coast after separation while ullage settles propellant and the stack clears. */
+  readonly ignitionDelaySec: number;
 }
 
 export type InitialOrientation = 'horizontal-runway' | 'vertical-pad';
@@ -129,4 +139,6 @@ export interface VesselBlueprint {
   readonly noseRadiusM: number;
   readonly gearHeightM: number;
   readonly parts: readonly PartBlueprint[];
+  /** Stage 1 first. Stages without an entry ignite immediately after separation. */
+  readonly stages?: readonly StageMeta[];
 }

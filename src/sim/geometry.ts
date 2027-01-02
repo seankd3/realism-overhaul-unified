@@ -1,5 +1,5 @@
 import { bodyProfile } from '../data/airframe.ts';
-import type { ControlAxis, VesselBlueprint } from '../contracts/hardware.ts';
+import type { ControlAxis, PartBlueprint, VesselBlueprint } from '../contracts/hardware.ts';
 import type { Vec3Tuple } from '../contracts/world.ts';
 import { bladeLayout } from '../data/craft.ts';
 import { DEG_TO_RAD } from './coords.ts';
@@ -113,10 +113,14 @@ export function compileAeroModel(craft: VesselBlueprint): CompiledAeroModel {
 
 /** Diagonal principal-axis approximation. Fuel follows its own tank's fill fraction.
  * Apply the parallel-axis theorem about the current wet center of mass. */
-export function massProperties(craft: VesselBlueprint, fill: number) {
+export function massProperties(
+  craft: VesselBlueprint,
+  fill: number | ((part: PartBlueprint) => number),
+) {
+  const partFill = typeof fill === 'function' ? fill : () => fill;
   let massKg = 0, x = 0, y = 0, z = 0;
   for (const p of craft.parts) {
-    const mass = p.dryMassKg + fill * p.propellantCapacityKg;
+    const mass = p.dryMassKg + partFill(p) * p.propellantCapacityKg;
     massKg += mass;
     x += mass * p.offsetBodyM[0];
     y += mass * p.offsetBodyM[1];
@@ -125,7 +129,7 @@ export function massProperties(craft: VesselBlueprint, fill: number) {
   const center: Vec3Tuple = [x / massKg, y / massKg, z / massKg];
   let ix = 0, iy = 0, iz = 0;
   for (const p of craft.parts) {
-    const mass = p.dryMassKg + fill * p.propellantCapacityKg;
+    const mass = p.dryMassKg + partFill(p) * p.propellantCapacityKg;
     const [px, py, pz] = p.offsetBodyM;
     const s = p.aeroSurface;
     // Mean-square displacement of a cylinder or a rectangular airfoil section.
