@@ -1,4 +1,4 @@
-"""Validate the effective engine modules in a ModuleManager cache without starting KSP."""
+"""Validate the effective Unified modules in a ModuleManager cache without starting KSP."""
 import sys
 from collections import Counter
 from pathlib import Path
@@ -28,6 +28,12 @@ def check(cache):
         counts['air samplers'] += samplers
         if samplers != int(part == 'sensorBarometer'):
             issues.append(f'{part} has {samplers} air samplers')
+        fuel_tanks = modules.count('ModuleFuelTanks')
+        fills = modules.count('ROUFill')
+        if fuel_tanks:
+            counts['RealFuels tank parts'] += 1
+        if fills != int(bool(fuel_tanks)):
+            issues.append(f'{part} has {fills} mixture previews for {fuel_tanks} tank modules')
         engines = {n for n in modules if n.startswith('ModuleEngines')}
         copies = modules.count('ROUPropellant')
         if engines:
@@ -39,13 +45,15 @@ def check(cache):
         if copies != int(bool(engines)):
             issues.append(f'{part} has {copies} readout modules and engine types {sorted(engines)}')
     print('\n'.join(f'{n} {k}' for k,n in counts.items()))
+    if not counts['RealFuels tank parts']:
+        issues.append('Expected RealFuels tanks')
     if counts['air samplers'] != 1:
         issues.append('Expected one physical barometer with a sampler')
     if not counts['engine parts'] or not counts['RealFuels engine parts']:
         issues.append('Expected an engine set with RealFuels present')
     if issues:
         raise SystemExit('\n'.join(issues))
-    print('One supply module per matched engine part. No duplicates or extra attachments.')
+    print('Engine, tank and instrument modules match their intended parts.')
 
 if __name__=='__main__':
     check(Path(sys.argv[1]).read_text(encoding='utf-8-sig'))

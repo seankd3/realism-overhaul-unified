@@ -5,8 +5,8 @@ using KSP.UI.Screens;
 using PreFlightTests;
 using UnityEngine;
 
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: KSPAssembly("ROUnified", 0, 3)]
+[assembly: AssemblyVersion("0.4.0.0")]
+[assembly: KSPAssembly("ROUnified", 0, 4)]
 
 namespace ROUnified
 {
@@ -176,6 +176,7 @@ namespace ROUnified
     {
         readonly SupplyConcern concern = new SupplyConcern();
         readonly List<ROUPropellant> open = new List<ROUPropellant>();
+        readonly List<ROUFill> tanks = new List<ROUFill>();
         EngineersReport report;
         float nextUpdate;
 
@@ -205,6 +206,12 @@ namespace ROUnified
         void Shown(UIPartActionWindow window, Part part)
         {
             if (part == null) return;
+            var tank = part.FindModuleImplementing<ROUFill>();
+            if (tank != null && !tanks.Contains(tank))
+            {
+                tanks.Add(tank);
+                tank.Open();
+            }
             var item = part.FindModuleImplementing<ROUPropellant>();
             if (item == null) return;
             item.Refresh();
@@ -213,13 +220,26 @@ namespace ROUnified
 
         void Dismissed(Part part)
         {
-            if (part != null) open.Remove(part.FindModuleImplementing<ROUPropellant>());
+            if (part == null) return;
+            open.Remove(part.FindModuleImplementing<ROUPropellant>());
+            var tank = part.FindModuleImplementing<ROUFill>();
+            if (tank != null && tanks.Remove(tank)) tank.Close();
         }
 
         void Update()
         {
-            if (open.Count == 0 || Time.unscaledTime < nextUpdate) return;
+            if ((open.Count == 0 && tanks.Count == 0) || Time.unscaledTime < nextUpdate) return;
             nextUpdate = Time.unscaledTime + .3f;
+            for (int i = tanks.Count - 1; i >= 0; --i)
+            {
+                var tank = tanks[i];
+                if (tank == null || tank.part == null || tank.part.PartActionWindow == null)
+                {
+                    if (tank != null) tank.Close();
+                    tanks.RemoveAt(i);
+                }
+                else tank.Refresh();
+            }
             for (int i = open.Count - 1; i >= 0; --i)
             {
                 var item = open[i];
@@ -236,6 +256,8 @@ namespace ROUnified
             GameEvents.onGUIEngineersReportDestroy.Remove(Unregister);
             Unregister();
             open.Clear();
+            foreach (var tank in tanks) if (tank != null) tank.Close();
+            tanks.Clear();
         }
     }
 }
