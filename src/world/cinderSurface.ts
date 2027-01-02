@@ -1,9 +1,9 @@
 import {
   AdditiveBlending, AmbientLight, BackSide, BufferGeometry, Color, DataTexture, DirectionalLight,
-  DodecahedronGeometry, Euler, Float32BufferAttribute, Group, InstancedMesh, Matrix4, Mesh,
-  MeshBasicMaterial, MeshStandardMaterial, Points, PointsMaterial, Quaternion, RepeatWrapping,
-  RGBAFormat, SphereGeometry, SRGBColorSpace, UnsignedByteType, Vector3,
-  type Material, type Texture,
+  DodecahedronGeometry, Euler, Float32BufferAttribute, Group, InstancedMesh, LinearFilter,
+  LinearMipmapLinearFilter, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Points,
+  PointsMaterial, Quaternion, RepeatWrapping, RGBAFormat, SphereGeometry, SRGBColorSpace,
+  UnsignedByteType, Vector3, type Material, type Texture,
 } from 'three/webgpu';
 import {
   CINDER_BOULDERS, CINDER_CRATERS, cinderElevationM, cinderTerrainNormal,
@@ -44,15 +44,16 @@ function createRegolithTextures(size = 256): { readonly albedo: DataTexture; rea
     }
   }
   const albedo = new DataTexture(albedoBytes, size, size, RGBAFormat, UnsignedByteType);
-  albedo.wrapS = albedo.wrapT = RepeatWrapping;
-  albedo.repeat.set(44, 44);
   albedo.colorSpace = SRGBColorSpace;
-  albedo.needsUpdate = true;
-
   const bump = new DataTexture(bumpBytes, size, size, RGBAFormat, UnsignedByteType);
-  bump.wrapS = bump.wrapT = RepeatWrapping;
-  bump.repeat.set(44, 44);
-  bump.needsUpdate = true;
+  for (const tex of [albedo, bump]) {
+    tex.wrapS = tex.wrapT = RepeatWrapping;
+    tex.repeat.set(44, 44);
+    tex.minFilter = LinearMipmapLinearFilter;
+    tex.magFilter = LinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+  }
   return { albedo, bump };
 }
 

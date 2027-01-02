@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Group, Mesh, MeshStandardMaterial, type Material } from 'three/webgpu';
+import { Box3, Group, Mesh, MeshStandardMaterial, Sphere, Vector3, type Material } from 'three/webgpu';
 import {
   KarmanAudioEngine,
   pressureGain,
@@ -7,7 +7,7 @@ import {
   type AcousticState,
 } from '../../src/experience/audio.ts';
 import { buildSpaceCenterComplex } from '../../src/facilities/spacecenter/complexBuildings.ts';
-import { FACILITY_IDS } from '../../src/facilities/spacecenter/catalog.ts';
+import { FACILITIES, FACILITY_IDS } from '../../src/facilities/spacecenter/catalog.ts';
 import { getMaterial } from '../../src/hardware/materials.ts';
 import type { MaterialId } from '../../src/contracts/hardware.ts';
 
@@ -323,5 +323,92 @@ describe('AAA 3D Space Center Architecture (complexBuildings)', () => {
         expect(Number.isFinite(pos.getZ(i))).toBe(true);
       }
     });
+  });
+
+  it('maintains physical clearances between floodlights, cryogenic spheres, pipe rack, and pad', () => {
+    const root = new Group();
+    const result = buildSpaceCenterComplex(root, 'day');
+    root.updateMatrixWorld(true);
+
+    const spheres: { readonly center: Vector3; readonly radius: number; readonly sphere: Sphere }[] = [];
+    const poles: { readonly box: Box3; readonly center: Vector3; readonly radius: number }[] = [];
+    const pipeRackBoxes: Box3[] = [];
+
+    root.traverse(node => {
+      if (!(node instanceof Mesh)) return;
+      if (node.name === 'cryogenic-sphere') {
+        const box = new Box3().setFromObject(node);
+        const center = box.getCenter(new Vector3());
+        const radius = typeof node.userData.radiusM === 'number'
+          ? node.userData.radiusM
+          : box.getSize(new Vector3()).x * 0.5;
+        spheres.push({ center, radius, sphere: new Sphere(center, radius) });
+      }
+    });
+
+    const floodlights = root.getObjectByName('floodlight-poles');
+    expect(floodlights).toBeDefined();
+    floodlights!.traverse(node => {
+      if (node instanceof Mesh && node.name === 'floodlight-pole') {
+        const box = new Box3().setFromObject(node);
+        const size = box.getSize(new Vector3());
+        poles.push({ box, center: box.getCenter(new Vector3()), radius: Math.max(size.x, size.z) * 0.5 });
+      }
+    });
+
+    const pipeRack = root.getObjectByName('propellant-tank-farm')?.getObjectByName('pipe-rack');
+    expect(pipeRack).toBeDefined();
+    pipeRack!.traverse(node => {
+      if (node instanceof Mesh) pipeRackBoxes.push(new Box3().setFromObject(node));
+    });
+
+    expect(spheres.length).toBeGreaterThanOrEqual(7);
+    expect(poles.length).toBe(5);
+    expect(pipeRackBoxes.length).toBeGreaterThanOrEqual(10);
+
+    // 1. No two cryogenic spheres collide with each other.
+    for (let i = 0; i < spheres.length; i++) {
+      for (let j = i + 1; j < spheres.length; j++) {
+        const a = spheres[i]!, b = spheres[j]!;
+        expect(a.center.distanceTo(b.center)).toBeGreaterThan(a.radius + b.radius);
+      }
+    }
+
+    // 2. Floodlight poles have > 3 m clearance from every cryogenic sphere and avoid pipe rack & pad bounds.
+    const [padX, , padZ] = FACILITIES.pad.anchor;
+    const [padW, padD] = FACILITIES.pad.footprint;
+    const padFootprintBox = new Box3(
+      new Vector3(padX - padW / 2, -1, padZ - padD / 2),
+      new Vector3(padX + padW / 2, 30, padZ + padD / 2),
+    );
+    const padSlabBox = new Box3(new Vector3(35, 0, -15.5), new Vector3(57, 1.2, 3.5));
+
+    for (const pole of poles) {
+      expect(pole.box.intersectsBox(padFootprintBox)).toBe(false);
+      for (const s of spheres) {
+        const distXZ = Math.hypot(pole.center.x - s.center.x, pole.center.z - s.center.z);
+        expect(distXZ - s.radius - pole.radius).toBeGreaterThan(3.0);
+      }
+      for (const rackBox of pipeRackBoxes) {
+        expect(pole.box.intersectsBox(rackBox)).toBe(false);
+      }
+    }
+
+    // 3. Pipe rack stanchions, pipes, and manifold terminate cleanly outside pad bounds (x <= 32 m)
+    //    with zero collision against pad slab, pad fuel spheres, or tank-farm cryogenic spheres.
+    for (const rackBox of pipeRackBoxes) {
+      expect(rackBox.max.x).toBeLessThanOrEqual(32.0 + 1e-6);
+      expect(rackBox.intersectsBox(padFootprintBox)).toBe(false);
+      expect(rackBox.intersectsBox(padSlabBox)).toBe(false);
+      for (const s of spheres) {
+        expect(rackBox.intersectsSphere(s.sphere)).toBe(false);
+      }
+    }
+
+    // Confirm pad group itself actually contains the two pad fuel spheres we checked above.
+    const padGroup = result.facilities.get('pad')!.group;
+    const padSpheres: Mesh[] = [];
+    padGroup.traverse(n => { if (n instanceof Mesh && n.name === 'cryogenic-sphere') padSpheres.push(n); });
+    expect(padSpheres).toHaveLength(2);
   });
 });

@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  Mesh, PerspectiveCamera, Points, PointsMaterial, Scene, ShaderMaterial,
+  Color, LinearFilter, LinearMipmapLinearFilter, Mesh, PerspectiveCamera, Points, PointsMaterial,
+  Scene, ShaderMaterial,
 } from 'three/webgpu';
 import { parseSceneRoute } from '../../src/contracts/scenes.ts';
 import { alienElevationM, kestrelElevationM, veridisElevationM } from '../../src/data/alienWorlds.ts';
 import { CINDER_CRATERS, cinderElevationM } from '../../src/data/lunarCraft.ts';
-import { TERRAIN_SHADING, earthTerrain } from '../../src/data/terrain.ts';
+import { HORIZON_HAZE_LINEAR, TERRAIN_SHADING, earthTerrain } from '../../src/data/terrain.ts';
 import { EARTH_BODY, LAUNCH_SITES } from '../../src/data/worlds.ts';
 import { SimWorld } from '../../src/sim/index.ts';
 import { createAlienSurfaceScene } from '../../src/world/alienSurface.ts';
@@ -63,8 +64,16 @@ describe('Wave 12-1 AAA Planet Shaders (Earth TSL + WebGL2 parity)', () => {
       expect(shader.fragmentShader).toContain('smoothstep(6000., 28000., d)');
       expect(shader.fragmentShader).toContain('glint');
       expect(shader.fragmentShader).toContain('limbBroad');
+      expect(shader.fragmentShader).toContain('clamp(dot(viewer, normal), 0., 1.)');
+      expect(shader.fragmentShader).toContain('pow(1. - ndotv, 4.)');
       expect(shader.uniforms.altitude).toBeDefined();
       expect(shader.uniforms.sunDir).toBeDefined();
+
+      const hazeColor = shader.uniforms.haze!.value as Color;
+      const [expR, expG, expB] = HORIZON_HAZE_LINEAR[route.time === 'twilight' ? 'twilight' : 'day'];
+      expect(Math.abs(hazeColor.r - expR)).toBeLessThanOrEqual(1e-4);
+      expect(Math.abs(hazeColor.g - expG)).toBeLessThanOrEqual(1e-4);
+      expect(Math.abs(hazeColor.b - expB)).toBeLessThanOrEqual(1e-4);
 
       const snap = new SimWorld({ craftId: route.craft }).getSnapshot();
       const orbitalSnap = { ...snap, altitudeM: 320_000, simTimeSec: 420 };
@@ -102,18 +111,54 @@ describe('Wave 12-1 AAA High-Resolution Smooth Reentry Plasma & Trailing Embers'
 
     expect(rig.emberParticles).toBeInstanceOf(Points);
     expect(rig.emberParticles.material).toBeInstanceOf(PointsMaterial);
+    expect(rig.emberParticles.frustumCulled).toBe(false);
     const emberPos = rig.emberParticles.geometry.getAttribute('position');
+    const emberCol = rig.emberParticles.geometry.getAttribute('color');
     expect(emberPos.count).toBeGreaterThanOrEqual(48);
 
     rig.update({ heatFluxWM2: 0, mach: 22 }, 0.016);
     expect((rig.emberParticles.material as PointsMaterial).opacity).toBe(0);
 
-    rig.update({ heatFluxWM2: 1_900_000, mach: 20 }, 0.1);
+    rig.update({ heatFluxWM2: 1_900_000, mach: 25 }, 0.1);
     const zBefore = emberPos.getZ(0);
-    rig.update({ heatFluxWM2: 1_900_000, mach: 20 }, 0.1);
+    const colBefore = [emberCol.getX(0), emberCol.getY(0), emberCol.getZ(0)] as const;
+    // Advance through multiple full ember wrap cycles (> 4 s) and verify live temperature color tracks u
+    for (let step = 0; step < 24; step++) {
+      rig.update({ heatFluxWM2: 1_900_000, mach: 25 }, 0.17);
+    }
     const zAfter = emberPos.getZ(0);
     expect(zAfter).not.toBe(zBefore);
     expect((rig.emberParticles.material as PointsMaterial).opacity).toBeGreaterThan(0.5);
+
+    const zStart = -0.1 * 1.95;
+    const machBoost = 1 + 0.035 * 25;
+    const wakeSpan = 3.4 * (4.6 + 1.8 * rig.plasmaIntensity) * machBoost;
+    let hotCount = 0;
+    let tailCount = 0;
+    for (let i = 0; i < emberPos.count; i++) {
+      const u = (emberPos.getZ(i) - zStart) / wakeSpan;
+      const r = emberCol.getX(i), g = emberCol.getY(i), b = emberCol.getZ(i);
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (u < 0.25) {
+        hotCount++;
+        expect(r).toBeGreaterThan(0.8);
+        expect(r).toBeGreaterThan(b);
+        expect(lum).toBeGreaterThan(0.35);
+      } else if (u > 0.85) {
+        tailCount++;
+        expect(b).toBeGreaterThanOrEqual(r);
+        expect(lum).toBeLessThan(0.15);
+        if (u > 0.95) expect(Math.max(r, g, b)).toBeLessThan(0.25);
+      }
+    }
+    expect(hotCount).toBeGreaterThan(0);
+    expect(tailCount).toBeGreaterThan(0);
+    const colDelta = Math.hypot(
+      emberCol.getX(0) - colBefore[0],
+      emberCol.getY(0) - colBefore[1],
+      emberCol.getZ(0) - colBefore[2],
+    );
+    expect(colDelta).toBeGreaterThan(0.05);
 
     const emberGeoSpy = vi.spyOn(rig.emberParticles.geometry, 'dispose');
     const emberMatSpy = vi.spyOn(rig.emberParticles.material as PointsMaterial, 'dispose');
@@ -192,6 +237,11 @@ describe('Wave 12-1 AAA Planetary Surface Micro-Detail (Veridis, Kestrel, Cinder
     expect(mat.bumpScale).toBeGreaterThan(0.45);
     expect(mat.map!.image.width).toBeGreaterThanOrEqual(256);
     expect(mat.bumpMap!.image.width).toBeGreaterThanOrEqual(256);
+    for (const tex of [mat.map!, mat.bumpMap!]) {
+      expect(tex.generateMipmaps).toBe(true);
+      expect(tex.minFilter).toBe(LinearMipmapLinearFilter);
+      expect(tex.magFilter).toBe(LinearFilter);
+    }
 
     const pos = cinder.terrain.geometry.getAttribute('position');
     const col = cinder.terrain.geometry.getAttribute('color');

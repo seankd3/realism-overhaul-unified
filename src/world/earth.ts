@@ -9,7 +9,7 @@ import {
 } from 'three/tsl';
 import type { SimSnapshot } from '../contracts/sim.ts';
 import type { LaunchSiteDef } from '../contracts/world.ts';
-import { earthTerrain, TERRAIN_SHADING } from '../data/terrain.ts';
+import { earthTerrain, HORIZON_HAZE_LINEAR, TERRAIN_SHADING } from '../data/terrain.ts';
 import { EARTH_BODY } from '../data/worlds.ts';
 
 const R = EARTH_BODY.radiusM;
@@ -56,15 +56,13 @@ export function siteTransform(site: LaunchSiteDef, snap: SimSnapshot) {
 // Store offsets from the launch site in units of R, never Earth-centered metres.
 // 1 - cos(a) loses the curvature near the pad, so use 2 sin²(a/2).
 function horizonGeometry(site: LaunchSiteDef) {
-  const phi = site.latDeg * RAD, lambda = site.lonDeg * RAD;
   const terrain: number[] = [];
-  function sample(east: number, north: number, up: number) {
-    const lat = Math.asin(Math.min(1, Math.max(-1, north * Math.cos(phi) + up * Math.sin(phi))));
-    const lon = lambda + Math.atan2(east, up * Math.cos(phi) - north * Math.sin(phi));
+  function sample(siteX: number, siteY: number, siteZ: number) {
+    const { lat, lon } = siteOffsetToLatLon(site, siteX, siteY, siteZ);
     const ground = earthTerrain(lat, lon);
     terrain.push(ground.elevationM - site.elevationM, ground.coastM ?? (ground.elevationM ? -1000 : 1000));
   }
-  sample(0, 0, 1);
+  sample(0, 0, 0);
   function nextRing(arc: number) {
     // Keep a regular kilometre grid across the approach and first mountain belt.
     const boundary = arc < 24000 ? (Math.floor(arc / 1000) + 1) * 1000 : Infinity;
@@ -80,8 +78,9 @@ function horizonGeometry(site: LaunchSiteDef) {
     const sag = -2 * Math.sin(angle / 2) ** 2;
     for (let i = 0; i < sectors; i++) {
       const theta = 2 * Math.PI * i / sectors;
-      points.push(radius * Math.cos(theta), sag, -radius * Math.sin(theta));
-      sample(radius * Math.cos(theta), radius * Math.sin(theta), 1 + sag);
+      const sx = radius * Math.cos(theta), sz = -radius * Math.sin(theta);
+      points.push(sx, sag, sz);
+      sample(sx, sag, sz);
       const a = start + i;
       const b = start + (i + 1) % sectors;
       if (start === 1) indices.push(0, a, b);
@@ -168,11 +167,12 @@ export class EarthSurface {
     const water = mix(deep, vec3(0.01, 0.09, 0.16), mx_noise_float(p.mul(0.000045)).mul(0.5).add(0.5).mul(0.35));
     const chop = mx_noise_float(p.mul(vec2(0.018, 0.064)).add(this.clock.mul(0.22)));
     const swell = mx_noise_float(p.mul(vec2(0.004, 0.011)).add(this.clock.mul(0.07)));
+    const ndotv = viewer.dot(normal).saturate();
     const halfVector = sun.add(viewer).normalize();
     const nDotH = normal.dot(halfVector).max(0);
     const sunGate = smoothstep(0, 0.14, sunDot);
     const glint = nDotH.pow(320).mul(chop.add(0.75).max(0)).mul(3.8).add(nDotH.pow(42).mul(0.38)).mul(sunGate);
-    const fresnel = viewer.dot(normal).max(0).oneMinus().pow(4).mul(0.22).mul(sunGate);
+    const fresnel = ndotv.oneMinus().pow(4).mul(0.22).mul(sunGate);
     const foam = smoothstep(aa.mul(3).add(28), aa.negate(), coastDepth.abs()).mul(chop.mul(0.25).add(0.55))
       .mul(fade.mul(0.85).oneMinus());
     const glintTint = twilight ? vec3(1, 0.62, 0.32) : vec3(1, 0.9, 0.72);
@@ -212,11 +212,10 @@ export class EarthSurface {
       : mix(vec3(0.54, 0.62, 0.74), vec3(0.97, 0.98, 1), cloudLit);
     const surfaceColor = mix(albedo, cloudColor, cloudAlpha);
 
-    const haze = twilight ? vec3(0.81, 0.35, 0.17) : vec3(0.58, 0.72, 0.84);
+    const haze = vec3(...HORIZON_HAZE_LINEAR[twilight ? 'twilight' : 'day']);
     const air = this.altitude.max(0).div(-16000).exp();
     const fog = distance.div(desert ? -28000 : -44000).exp().oneMinus().mul(air);
     const fogged = mix(surfaceColor, haze, fog);
-    const ndotv = viewer.dot(normal).max(0);
     const sunScatter = smoothstep(-0.15, 0.45, normal.dot(sun)).mul(0.65).add(0.35);
     const limbBroad = smoothstep(0, 0.42, ndotv).oneMinus().pow(2.2).mul(air.oneMinus());
     const limbSharp = smoothstep(0, 0.16, ndotv).oneMinus().pow(3.0).mul(air.oneMinus());

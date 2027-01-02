@@ -129,6 +129,7 @@ function sculptMesa(parent: Group, x: number, z: number, radius: number, height:
 function fuelSphere(parent: Group, pos: XYZ, r: number, shell: MaterialId, bandMat: Material, steelMat: Material) {
   const cy = pos[1] + r + 1.15;
   const sphere = new Mesh(new SphereGeometry(r, 22, 16), getMaterial(shell));
+  sphere.name = 'cryogenic-sphere'; sphere.userData.radiusM = r;
   sphere.position.set(pos[0], cy, pos[2]); sphere.castShadow = sphere.receiveShadow = true; parent.add(sphere);
   const band = new Mesh(new CylinderGeometry(r + 0.05, r + 0.05, 0.32, 22, 1, true), bandMat);
   band.position.copy(sphere.position); parent.add(band);
@@ -170,15 +171,18 @@ function buildPropellantTankFarm(root: Group, p: Palette) {
   fuelSphere(farm, [23.6, 0.26, -21], 2.55, 'paint-white', p.red, p.steel);
   fuelSphere(farm, [28.4, 0.26, -21], 2.1, 'paint-white', p.safety, p.steel);
   const rack = subGroup(farm, 'pipe-rack');
-  for (let x = 18; x <= 38; x += 4) {
+  for (let x = 18; x <= 30; x += 4) {
     cyls(rack, [[0.14, 0.16, 3.1, [x, 1.55, -13.6], p.steel, 6], [0.14, 0.16, 3.1, [x, 1.55, -14.8], p.steel, 6]]);
     box(rack, [0.22, 0.22, 1.6], [x, 3.05, -14.2], p.steel);
   }
+  boxes(rack, [[[1.2, 0.4, 2.2], [31.4, 0.2, -14.2], p.concrete], [[0.75, 0.72, 1.4], [31.4, 1.25, -14.2], p.steel]]);
   cyls(rack, [
-    [0.22, 0.22, 22, [28, 3.32, -13.9], 'paint-white', 10, [0, 0, Math.PI / 2]],
-    [0.18, 0.18, 22, [28, 3.32, -14.5], 'sofi-orange', 10, [0, 0, Math.PI / 2]],
-    [0.18, 0.18, 6.2, [18, 3.32, -17.2], 'paint-white', 8, [Math.PI / 2, 0, 0]],
-    [0.18, 0.18, 6.2, [23.6, 3.32, -17.2], 'paint-white', 8, [Math.PI / 2, 0, 0]],
+    [0.22, 0.22, 14.0, [24.5, 3.32, -13.9], 'paint-white', 10, [0, 0, Math.PI / 2]],
+    [0.18, 0.18, 14.0, [24.5, 3.32, -14.5], 'sofi-orange', 10, [0, 0, Math.PI / 2]],
+    [0.22, 0.22, 3.1, [31.4, 1.85, -13.9], 'paint-white', 10],
+    [0.18, 0.18, 3.1, [31.4, 1.85, -14.5], 'sofi-orange', 10],
+    [0.18, 0.18, 3.9, [17.8, 3.32, -16.45], 'paint-white', 8, [Math.PI / 2, 0, 0]],
+    [0.18, 0.18, 3.9, [23.6, 3.32, -16.45], 'paint-white', 8, [Math.PI / 2, 0, 0]],
   ]);
 }
 
@@ -209,13 +213,14 @@ function buildGroundAndProps(root: Group, p: Palette, time: TimeOfDay) {
   ];
   for (const [x, z, r, h, seed, stretch] of mesas) sculptMesa(root, x, z, r, h, seed, p.mesa, stretch);
 
+  const floodlights = subGroup(root, 'floodlight-poles');
   const lamps: readonly [number, number, boolean][] = [
-    [-46, 25, true], [-22, 26, false], [24, 26, true], [28, -20, false], [-32, -26, true],
+    [-46, 25, true], [-22, 26, false], [24, 26, true], [28, -27.5, false], [-32, -26, true],
   ];
   for (const [x, z, warm] of lamps) {
-    cyl(root, 0.12, 0.18, 10.5, [x, 5.25, z], p.steel, 8);
-    boxes(root, [[[1.5, 0.48, 0.5], [x, 10.6, z], 'paint-black'], [[1.15, 0.28, 0.25], [x, 10.55, z - 0.2], warm ? p.warmGlow : p.coolGlow]]);
-    if (dusk) { const light = new PointLight(warm ? 0xffae56 : 0xaad9ff, 120, 42); light.position.set(x, 10.2, z); root.add(light); }
+    cyl(floodlights, 0.12, 0.18, 10.5, [x, 5.25, z], p.steel, 8).name = 'floodlight-pole';
+    boxes(floodlights, [[[1.5, 0.48, 0.5], [x, 10.6, z], 'paint-black'], [[1.15, 0.28, 0.25], [x, 10.55, z - 0.2], warm ? p.warmGlow : p.coolGlow]]);
+    if (dusk) { const light = new PointLight(warm ? 0xffae56 : 0xaad9ff, 120, 42); light.position.set(x, 10.2, z); floodlights.add(light); }
   }
   fuelSphere(root, [-46, 0, -10], 2.5, 'paint-white', p.red, p.steel);
   fuelSphere(root, [-46, 0, -17], 2.5, 'sofi-orange', p.whiteStripe, p.steel);

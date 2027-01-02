@@ -20,10 +20,15 @@ export const TERRAIN_SHADING = {
   desertRidgeFineY: 1200,
   siteFadeStartM: 80_000,
   siteFadeEndM: 120_000,
-  siteMaskInnerM: 88_000,
   macroAmpM: 200,
   macroFreq: 18,
 } as const;
+
+/** Canonical linear-space horizon haze RGB shared by WebGPU (TSL) and WebGL2 Earth shaders. */
+export const HORIZON_HAZE_LINEAR = {
+  day: [0.58, 0.72, 0.84],
+  twilight: [0.81, 0.35, 0.17],
+} as const satisfies Record<'day' | 'twilight', readonly [number, number, number]>;
 
 /** Project a fixed surface direction onto the site's east and north axes. */
 function offset(site: LaunchSiteDef, lat: number, lon: number) {

@@ -3,7 +3,7 @@ import {
   type PerspectiveCamera,
 } from 'three';
 import type { SceneRoute, SimSnapshot, TimeOfDay } from '../contracts/index.ts';
-import { TERRAIN_SHADING } from '../data/terrain.ts';
+import { HORIZON_HAZE_LINEAR, TERRAIN_SHADING } from '../data/terrain.ts';
 import { EARTH_BODY, LAUNCH_SITES } from '../data/worlds.ts';
 import { atmosphereAt, type Atmosphere } from './atmosphere.ts';
 import type { WorldScene } from './index.ts';
@@ -120,6 +120,7 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
   const updatePlume = world.plume
     ? adaptPlumeWebGL(world.plume, route.craft === 'xplane-0' ? 'jet' : 'rocket')
     : undefined;
+  const [hazeR, hazeG, hazeB] = HORIZON_HAZE_LINEAR[dusk ? 'twilight' : 'day'];
   const uniforms = {
     farM: { value: camera.far },
     radius: { value: EARTH_BODY.radiusM + site.elevationM },
@@ -128,7 +129,7 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
     altitude: { value: 0 },
     air: { value: 1 },
     sunDir: { value: world.atmosphere.sun.position.clone().normalize() },
-    haze: { value: new Color(dusk ? 0xcf592b : 0x94b8d6) },
+    haze: { value: new Color().setRGB(hazeR, hazeG, hazeB) },
     ground: { value: new Color(desert ? 0xe2c598 : 0x678452).multiplyScalar(dusk ? 0.45 : 1) },
   };
   function shader(vertex: string, fragment: string, terrain = false) {
@@ -193,11 +194,12 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
     vec3 water = mix(deep, vec3(.01,.09,.16), fbm(uv * .000045) * .35);
     float chop = fbm(uv * vec2(.018, .064) + clock * .22);
     float swell = fbm(uv * vec2(.004, .011) + clock * .07);
+    float ndotv = clamp(dot(viewer, normal), 0., 1.);
     vec3 halfVec = normalize(sunDir + viewer);
     float nDotH = max(dot(normal, halfVec), 0.);
     float sunGate = smoothstep(.0, .14, sunDot);
     float glint = (pow(nDotH, 320.) * (chop * 1.15 + .55) * 3.8 + pow(nDotH, 42.) * .38) * sunGate;
-    float fresnel = pow(1. - max(dot(viewer, normal), 0.), 4.) * .22 * sunGate;
+    float fresnel = pow(1. - ndotv, 4.) * .22 * sunGate;
     float foam = smoothstep(aa * 3. + 28., -aa, abs(coastDepth)) * (chop * .25 + .55) * (1. - fade * .85);
     vec3 ocean = water * lit * (swell * .06 + .97)
       + ${dusk ? 'vec3(1.,.62,.32)' : 'vec3(1.,.90,.72)'} * glint
@@ -226,7 +228,6 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
     vec3 surfaceCol = mix(terrainCol, cloudCol, cloudAlpha);
     float fog = (1. - exp(-d / ${desert ? '28000.' : '44000.'})) * air;
     vec3 fogged = mix(surfaceCol, haze, fog);
-    float ndotv = max(dot(viewer, normal), 0.);
     float sunScatter = .35 + .65 * smoothstep(-.15, .45, dot(normal, sunDir));
     float limbBroad = pow(1. - smoothstep(0., .42, ndotv), 2.2) * (1. - air);
     float limbSharp = pow(1. - smoothstep(0., .16, ndotv), 3.0) * (1. - air);

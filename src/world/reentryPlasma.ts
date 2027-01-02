@@ -27,6 +27,11 @@ const TAU = Math.PI * 2;
 const ORANGE = new Color(0xff4a12);
 const WHITE = new Color(0xf4f6f9);
 const EMBER_COUNT = 72;
+const EMBER_COLOR_STOPS: readonly (readonly [number, Color])[] = [
+  [0.0, new Color(0xfff7dc)], [0.32, new Color(0xff9430)],
+  [0.62, new Color(0xd6365e)], [0.82, new Color(0x6d36d9)], [1.0, new Color(0x000000)],
+];
+const EMBER_SCRATCH = new Color();
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 
@@ -133,11 +138,6 @@ function buildRiserLinesGeometry(skirtRadiusM: number, lineLengthM: number, stra
 function buildEmberGeometry(r: number, len: number): BufferGeometry {
   const positions = new Float32Array(EMBER_COUNT * 3);
   const colors = new Float32Array(EMBER_COUNT * 3);
-  const c = new Color();
-  const emberStops: readonly (readonly [number, Color])[] = [
-    [0.0, new Color(0xfff7dc)], [0.35, new Color(0xff9430)],
-    [0.72, new Color(0xd6365e)], [1.0, new Color(0x6d36d9)],
-  ];
   for (let i = 0; i < EMBER_COUNT; i++) {
     const u = (i + 0.5) / EMBER_COUNT;
     const ang = i * 2.399963229728653;
@@ -145,8 +145,8 @@ function buildEmberGeometry(r: number, len: number): BufferGeometry {
     positions[i * 3] = Math.cos(ang) * rad;
     positions[i * 3 + 1] = Math.sin(ang) * rad;
     positions[i * 3 + 2] = -0.15 * r + u * len * 5.8;
-    sampleGradient(emberStops, u, c);
-    colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    sampleGradient(EMBER_COLOR_STOPS, u, EMBER_SCRATCH);
+    colors[i * 3] = EMBER_SCRATCH.r; colors[i * 3 + 1] = EMBER_SCRATCH.g; colors[i * 3 + 2] = EMBER_SCRATCH.b;
   }
   const geom = new BufferGeometry();
   geom.setAttribute('position', new Float32BufferAttribute(positions, 3));
@@ -245,6 +245,7 @@ export class ReentryEffectsRig extends Group {
     });
     this.emberParticles = new Points(buildEmberGeometry(r, len), this.emberMat);
     this.emberParticles.name = 'plasma-trailing-embers';
+    this.emberParticles.frustumCulled = false;
 
     this.plasmaLight = new PointLight(0xff9248, 0, r * 18, 1.6);
     this.plasmaLight.position.set(0, 0, -0.95 * r);
@@ -321,6 +322,7 @@ export class ReentryEffectsRig extends Group {
       this.plasmaLight.intensity = intensity * 14 * shimmer;
 
       const emberPos = this.emberParticles.geometry.getAttribute('position') as Float32BufferAttribute;
+      const emberCol = this.emberParticles.geometry.getAttribute('color') as Float32BufferAttribute;
       const wakeSpan = this.capsuleLengthM * (4.6 + 1.8 * intensity) * machBoost;
       for (let i = 0; i < EMBER_COUNT; i++) {
         const speed = 1.25 + 0.85 * ((i * 7) % 11) / 10;
@@ -328,8 +330,11 @@ export class ReentryEffectsRig extends Group {
         const ang = i * 2.399963229728653 + u * 1.8 + this.clockSec * (0.6 - 1.2 * (i % 2));
         const rad = this.capsuleRadiusM * (0.98 + 1.25 * Math.pow(u, 0.72) * (0.85 + 0.3 * ((i * 5) % 7) / 6));
         emberPos.setXYZ(i, Math.cos(ang) * rad, Math.sin(ang) * rad, -0.1 * this.capsuleRadiusM + u * wakeSpan);
+        sampleGradient(EMBER_COLOR_STOPS, u, EMBER_SCRATCH);
+        emberCol.setXYZ(i, EMBER_SCRATCH.r, EMBER_SCRATCH.g, EMBER_SCRATCH.b);
       }
       emberPos.needsUpdate = true;
+      emberCol.needsUpdate = true;
     } else {
       this.plasmaLight.intensity = 0;
       this.emberMat.opacity = 0;
