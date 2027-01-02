@@ -25,6 +25,7 @@ import {
   saveSession,
   saveVabCraft,
 } from './sessionHost.ts';
+import { mountSlice2Scene } from './slice2Scenes.ts';
 
 export interface SceneMountContext {
   readonly route: SceneRoute;
@@ -105,12 +106,23 @@ async function mountFlightOrGallery(ctx: SceneMountContext): Promise<MountedScen
     debrief.show(recordedDebrief);
   };
 
+  const heritage = session.getHeritage();
+  const assigned = heritage.roster.find(a => heritage.assignedCrewIds.includes(a.id)) ?? heritage.roster[0];
   const experience = new ExperienceController({
     root,
     canvas,
     camera,
     route,
     ...(isFlight ? { onRecover: recover } : {}),
+    ...(isFlight && assigned ? {
+      crew: {
+        name: assigned.name,
+        callsign: assigned.callsign,
+        role: assigned.role,
+        status: assigned.status,
+        portraitSeed: assigned.portraitSeed,
+      },
+    } : {}),
   });
 
   const flight = isFlight ? createFlight(route, experience, route.customCraftId ? blueprint : undefined) : null;
@@ -267,6 +279,8 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         initialCraft: initial.blueprint,
         certifiedEngines: session.getSnapshot().certifiedEngines,
         capabilities: session.getCapabilities(),
+        siteId: initial.mode === 'vab' ? 'cape' : 'desert',
+        getKnowledge: () => getSession().getKnowledge(),
         onSaveCraft(bp, mode) {
           saveVabCraft(getSession(), bp, mode);
         },
@@ -334,5 +348,13 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
     case 'flight':
     case 'gallery':
       return mountFlightOrGallery(ctx);
+
+    case 'spaceport':
+    case 'workbench':
+    case 'heritage': {
+      const mounted = mountSlice2Scene(ctx);
+      if (!mounted) throw new Error(`Unable to mount scene ${route.scene}`);
+      return mounted;
+    }
   }
 }

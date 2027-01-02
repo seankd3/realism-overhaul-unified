@@ -7,7 +7,10 @@ export type SceneId =
   | 'vab'
   | 'lab'
   | 'gallery'
-  | 'flight';
+  | 'flight'
+  | 'spaceport'
+  | 'workbench'
+  | 'heritage';
 
 export type VabMode = 'hangar' | 'vab';
 
@@ -31,7 +34,10 @@ function isSceneId(value: string | null): value is SceneId {
     value === 'vab' ||
     value === 'lab' ||
     value === 'gallery' ||
-    value === 'flight'
+    value === 'flight' ||
+    value === 'spaceport' ||
+    value === 'workbench' ||
+    value === 'heritage'
   );
 }
 

@@ -23,6 +23,7 @@ export interface VabUiCallbacks {
   readonly onWindTunnelChange: (patch: { mach?: number; fuelFraction?: number; showWindTunnel?: boolean }) => void;
   readonly onSaveCraft?: (blueprint: VesselBlueprint, mode: VabMode) => void;
   readonly onLaunchCraft?: (blueprint: VesselBlueprint, mode: VabMode) => void;
+  readonly onBlueprintSim?: () => void;
   readonly onNavigate?: (scene: SceneId) => void;
 }
 
@@ -120,10 +121,12 @@ export class VabUi {
       if (this.editor.getFlightIssues().length > 0) return;
       this.callbacks.onLaunchCraft?.(this.editor.getBlueprint(), this.editor.getMode());
     }, 'km-vab-launch');
+    const simBtn = mkBtn('Blueprint Sim', () => this.callbacks.onBlueprintSim?.());
+    simBtn.dataset.action = 'blueprint-sim';
 
     top.append(
       mkBtn('← Space Center', () => this.callbacks.onNavigate?.('spacecenter')),
-      this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, this.launchBtn,
+      this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, simBtn, this.launchBtn,
     );
 
     const left = el('aside', 'km-vab-left');

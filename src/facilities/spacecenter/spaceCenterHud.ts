@@ -1,6 +1,9 @@
-import type { TimeOfDay } from '../../contracts/scenes.ts';
+import { formatSceneRoute, type TimeOfDay } from '../../contracts/scenes.ts';
 import type { GameSessionSnapshot } from '../../contracts/session.ts';
-import { FACILITIES, FACILITY_IDS, type SpaceCenterFacilityId } from './catalog.ts';
+import {
+  FACILITIES, FACILITY_IDS, resolveSlice2Route,
+  type SpaceCenterFacilityId, type SpaceCenterSlice2Scene,
+} from './catalog.ts';
 import './spaceCenter.css';
 
 export interface SpaceCenterHudOptions {
@@ -9,6 +12,7 @@ export interface SpaceCenterHudOptions {
   readonly snapshot: GameSessionSnapshot;
   readonly onSelectFacility: (facilityId: SpaceCenterFacilityId) => void;
   readonly onOpenShowroom: () => void;
+  readonly onOpenSlice2?: (scene: SpaceCenterSlice2Scene) => void;
   readonly onToggleTime: () => void;
   readonly onReset: () => void;
   readonly onDockHover?: (facilityId: SpaceCenterFacilityId | null) => void;
@@ -78,6 +82,10 @@ export class SpaceCenterHud {
         ).join('')}
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
         <button type="button" data-facility="gallery">Showroom</button>
+        <span class="km-sc-dock-sep" aria-hidden="true"></span>
+        <button type="button" data-facility="spaceport">Spaceport Builder</button>
+        <button type="button" data-facility="workbench">Workbench</button>
+        <button type="button" data-facility="heritage">Heritage Hall</button>
       </nav>
     `;
 
@@ -129,6 +137,17 @@ export class SpaceCenterHud {
       () => options.onOpenShowroom(),
       { signal },
     );
+    const openSlice2 = (scene: SpaceCenterSlice2Scene) => {
+      if (options.onOpenSlice2) options.onOpenSlice2(scene);
+      else window.location.assign(formatSceneRoute(resolveSlice2Route(scene, options.time)));
+    };
+    for (const scene of ['spaceport', 'workbench', 'heritage'] as const) {
+      this.element.querySelector(`button[data-facility="${scene}"]`)!.addEventListener(
+        'click',
+        () => openSlice2(scene),
+        { signal },
+      );
+    }
 
     this.setSnapshot(options.snapshot);
     options.root.append(this.element);

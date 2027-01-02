@@ -126,6 +126,13 @@
 .km-strip > div:last-child dd, .km-strip [data-tone="normal"] { color: var(--green); }
 .km-strip [data-tone="caution"] { color: var(--amber); }
 .km-strip [data-tone="critical"] { color: var(--red); }
+.km-crew-slot {
+  position: absolute;
+  left: var(--edge);
+  bottom: calc(var(--dial) + var(--edge) + 12px);
+  pointer-events: none;
+  z-index: 3;
+}
 
 @media (max-width: 940px), (max-height: 620px) {
   .km-hud { --dial: 108px; --edge: 7px; font-size: 11px; }

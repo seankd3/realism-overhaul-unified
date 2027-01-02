@@ -40,6 +40,13 @@ export interface CustomCraftEntry {
   readonly blueprint: VesselBlueprint;
 }
 
+export interface SavedComponentEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly spec: unknown;
+  readonly design: unknown;
+}
+
 export interface GameSessionSnapshot {
   readonly agencyName: string;
   readonly calendarDate: string;

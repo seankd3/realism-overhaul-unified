@@ -2,7 +2,10 @@ import type { PerspectiveCamera, Scene } from 'three/webgpu';
 import type { VesselBlueprint } from '../../contracts/hardware.ts';
 import type { SceneId, VabMode } from '../../contracts/scenes.ts';
 import type { CertifiedEngineEntry } from '../../contracts/session.ts';
+import type { SiteId } from '../../contracts/world.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
+import { createInitialKnowledgeState, type KnowledgeState } from '../../program/simFidelity.ts';
+import { createSimulatorModal, type SimulatorWorkspaceHandle } from '../simulator/index.ts';
 import { VabEditor } from './vabEditor.ts';
 import { VabScene } from './vabScene.ts';
 import { VabUi } from './vabUi.ts';
@@ -22,6 +25,8 @@ export interface VabWorkspaceOptions {
   readonly initialCraft?: VesselBlueprint;
   readonly certifiedEngines?: readonly CertifiedEngineEntry[];
   readonly capabilities?: ProgramCapabilities;
+  readonly siteId?: SiteId;
+  readonly getKnowledge?: () => KnowledgeState;
   readonly onSaveCraft?: (blueprint: VesselBlueprint, mode: VabMode) => void;
   readonly onLaunchCraft?: (blueprint: VesselBlueprint, mode: VabMode) => void;
   readonly onNavigate?: (scene: SceneId) => void;
@@ -45,6 +50,7 @@ export function createVabWorkspace(options: VabWorkspaceOptions): VabWorkspace {
   let showWindTunnel = true;
   let lastBlueprint: VesselBlueprint | null = null;
   let lastMode: VabMode | null = null;
+  let simulator: SimulatorWorkspaceHandle | null = null;
 
   const vabScene = new VabScene({
     scene: options.scene,
@@ -82,6 +88,17 @@ export function createVabWorkspace(options: VabWorkspaceOptions): VabWorkspace {
       },
       onSaveCraft: options.onSaveCraft,
       onLaunchCraft: options.onLaunchCraft,
+      onBlueprintSim: () => {
+        simulator?.dispose();
+        const mode = editor.getMode();
+        simulator = createSimulatorModal({
+          root: options.root,
+          blueprint: editor.getBlueprint(),
+          siteId: mode === 'vab' ? 'cape' : (options.siteId ?? 'desert'),
+          knowledge: options.getKnowledge?.() ?? createInitialKnowledgeState(),
+          onClose: () => { simulator?.dispose(); simulator = null; },
+        });
+      },
       onNavigate: options.onNavigate,
     },
   );
@@ -98,6 +115,7 @@ export function createVabWorkspace(options: VabWorkspaceOptions): VabWorkspace {
     },
     dispose() {
       unsubscribe();
+      simulator?.dispose();
       vabUi.dispose();
       vabScene.dispose();
     },

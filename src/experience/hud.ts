@@ -1,5 +1,6 @@
 import { formatSceneRoute, type SceneRoute } from '../contracts/scenes.ts';
 import type { SimSnapshot } from '../contracts/sim.ts';
+import { CrewPortraitWidget, type CrewPortraitProfile } from './crewPortrait.ts';
 import { Navball } from './navball.ts';
 import './hud.css';
 
@@ -72,8 +73,15 @@ export class FlightHud {
   private readonly lever: HTMLElement | null;
   private readonly throttle: HTMLElement | null;
   private readonly mute: HTMLButtonElement | null;
+  private readonly crew?: CrewPortraitWidget;
 
-  constructor(root: HTMLElement, route: SceneRoute, onMute: (muted: boolean) => void, onRecover?: () => void) {
+  constructor(
+    root: HTMLElement,
+    route: SceneRoute,
+    onMute: (muted: boolean) => void,
+    onRecover?: () => void,
+    crew?: CrewPortraitProfile,
+  ) {
     const flight = route.scene === 'flight';
     const keys = flight ? [...flightHelp, ...cameraHelp] : cameraHelp;
     this.element.className = 'km-hud';
@@ -105,6 +113,13 @@ export class FlightHud {
     if (flight) {
       this.navball = new Navball();
       this.element.querySelector('.km-ball')!.append(this.navball.element);
+      if (crew) {
+        const slot = document.createElement('div');
+        slot.className = 'km-crew-slot';
+        this.crew = new CrewPortraitWidget({ crew, sizePx: 52 });
+        slot.append(this.crew.element);
+        this.element.append(slot);
+      }
     }
     root.append(this.element);
   }
@@ -133,9 +148,11 @@ export class FlightHud {
       this.throttle.textContent = label;
       this.lever.style.height = label;
     }
+    this.crew?.update(s);
   }
 
   dispose(): void {
+    this.crew?.dispose();
     this.element.remove();
   }
 }

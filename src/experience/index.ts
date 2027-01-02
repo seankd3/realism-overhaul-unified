@@ -3,6 +3,7 @@ import type { SceneRoute } from '../contracts/scenes.ts';
 import type { SimSnapshot } from '../contracts/sim.ts';
 import { KarmanAudioEngine } from './audio.ts';
 import { FlightCameraController } from './camera.ts';
+import type { CrewPortraitProfile } from './crewPortrait.ts';
 import { FlightHud } from './hud.ts';
 import { FlightInputController } from './input.ts';
 
@@ -12,6 +13,7 @@ export interface ExperienceOptions {
   readonly camera: PerspectiveCamera;
   readonly route: SceneRoute;
   readonly onRecover?: () => void;
+  readonly crew?: CrewPortraitProfile;
 }
 
 /** Sample commands before stepping SimCore, then update once per rendered frame. */
@@ -28,7 +30,7 @@ export class ExperienceController {
       this.input = new FlightInputController();
       this.audio = new KarmanAudioEngine();
     }
-    this.hud = new FlightHud(root, route, muted => this.audio?.setMuted(muted), options.onRecover);
+    this.hud = new FlightHud(root, route, muted => this.audio?.setMuted(muted), options.onRecover, options.crew);
   }
 
   get pilotActive() { return this.input?.pilotActive ?? false; }

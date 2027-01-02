@@ -1,6 +1,7 @@
 import {
-  BoxGeometry, CylinderGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  PlaneGeometry, PointLight, SphereGeometry, TorusGeometry, type Material,
+  BoxGeometry, BufferGeometry, CylinderGeometry, Float32BufferAttribute, Group, Mesh,
+  MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, PointLight, SphereGeometry,
+  TorusGeometry, type Material,
 } from 'three/webgpu';
 import type { MaterialId } from '../../contracts/hardware.ts';
 import type { TimeOfDay } from '../../contracts/scenes.ts';
@@ -66,7 +67,7 @@ function createPalette(time: TimeOfDay, owned: Set<Material>): Palette {
     desert: std(0xd2b384, 0.96, 0.0),
     scrub: std(0x7c8051, 0.92, 0.0),
     ocean: std(dusk ? 0x183449 : 0x1c5978, 0.24, 0.14),
-    mesa: std(0xb98d64, 0.95, 0.0),
+    mesa: Object.assign(std(0xffffff, 0.94, 0.0), { vertexColors: true }),
     steel: std(0x5d6a72, 0.52, 0.62),
     safety: std(0xf2a93b, 0.55, 0.12),
     red: std(0xc7452e, 0.56, 0.14),
@@ -93,6 +94,40 @@ function cyl(parent: Group, rTop: number, rBot: number, h: number, pos: XYZ, mat
   m.castShadow = m.receiveShadow = true;
   parent.add(m);
   return m;
+}
+
+function sculptMesa(parent: Group, x: number, z: number, radius: number, height: number, seed: number, mat: Material, stretch = 1) {
+  const segs = 28, rings = 11, pos: number[] = [], col: number[] = [], idx: number[] = [];
+  const strata: readonly [number, number, number][] = [
+    [0.78, 0.52, 0.32], [0.62, 0.38, 0.24], [0.86, 0.64, 0.4], [0.55, 0.32, 0.2], [0.74, 0.48, 0.3],
+  ];
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings, y = t * height - 0.35;
+    const cliff = t < 0.16 ? 1.22 - t * 1.1 : t > 0.88 ? 0.58 + (1 - t) * 1.4 : 0.8 + 0.07 * Math.sin(t * 22 + seed);
+    const band = strata[Math.min(strata.length - 1, Math.floor(t * strata.length))]!;
+    for (let j = 0; j <= segs; j++) {
+      const a = j / segs * Math.PI * 2;
+      const wobble = 1 + 0.08 * Math.sin(a * 3 + seed) + 0.05 * Math.sin(a * 7 - seed * 1.4) + 0.03 * Math.sin(a * 13 + t * 5);
+      const r = radius * cliff * wobble * (0.97 + 0.03 * ((Math.floor(t * 9) & 1) === 0 ? 1 : 0));
+      pos.push(Math.cos(a) * r, y + 0.28 * Math.sin(a * 2.2 + seed) * (1 - t), Math.sin(a) * r * stretch);
+      col.push(band[0] * (0.92 + 0.08 * Math.sin(a * 4 + seed)), band[1], band[2] * (0.9 + 0.1 * t));
+    }
+  }
+  const cap = pos.length / 3;
+  pos.push(0, height - 0.2, 0); col.push(0.84, 0.66, 0.44);
+  for (let i = 0; i < rings; i++) for (let j = 0; j < segs; j++) {
+    const a = i * (segs + 1) + j, b = a + segs + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  const rim = rings * (segs + 1);
+  for (let j = 0; j < segs; j++) idx.push(rim + j, cap, rim + j + 1);
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new Float32BufferAttribute(col, 3));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const mesh = new Mesh(geo, mat);
+  mesh.position.set(x, 0, z); mesh.rotation.y = seed * 0.37;
+  mesh.castShadow = mesh.receiveShadow = true; parent.add(mesh);
 }
 
 function fuelSphere(parent: Group, pos: XYZ, r: number, shell: MaterialId, bandMat: Material, steelMat: Material) {
@@ -144,16 +179,23 @@ function buildGroundAndProps(root: Group, p: Palette, time: TimeOfDay) {
   box(root, [94, 0.16, 62], [-10, 0, 3], p.apron);
   box(root, [14, 0.18, 28], [-18, 0.01, -30], p.apron);
   box(root, [30, 0.22, 9], [28, 0.04, -6], p.concrete);
+  for (let x = -52; x <= 32; x += 8) box(root, [0.08, 0.03, 60], [x, 0.09, 3], p.asphalt);
+  for (let z = -24; z <= 30; z += 8) box(root, [92, 0.03, 0.08], [-10, 0.09, z], p.asphalt);
   box(root, [0.35, 0.04, 30], [-18, 0.11, -29], p.safety);
   box(root, [56, 0.04, 0.35], [-6, 0.11, 3], p.safety);
   box(root, [0.35, 0.04, 18], [10, 0.11, 7], p.safety);
   box(root, [32, 0.04, 0.35], [27, 0.16, -6], p.safety);
+  box(root, [48, 0.05, 0.28], [8, 0.14, -18], p.whiteStripe);
+  for (let x = -8; x <= 36; x += 7) box(root, [3.4, 0.04, 0.28], [x, 0.15, -18], p.safety);
+  box(root, [18, 1.15, 2.4], [46, 0.42, 8.4], p.desert, [0, 0.18, 0]);
+  box(root, [16, 1.05, 2.2], [46, 0.38, -20.2], p.desert, [0, -0.12, 0]);
+  box(root, [2.4, 1.2, 14], [34.5, 0.44, -6], p.desert);
 
-  const mesas: readonly [number, number, number, number, number][] = [
-    [-190, -145, 76, 26, 42], [-110, -185, 92, 32, 48], [15, -195, 84, 22, 44],
-    [-215, -35, 58, 24, 66], [-195, 95, 68, 19, 54],
+  const mesas: readonly [number, number, number, number, number, number][] = [
+    [-190, -145, 48, 28, 0.4, 1.18], [-110, -185, 56, 34, 1.7, 0.86], [15, -195, 50, 24, 2.8, 1.32],
+    [-215, -35, 40, 26, 3.6, 1.45], [-195, 95, 44, 21, 4.9, 0.78], [-40, -210, 62, 18, 5.5, 1.55],
   ];
-  for (const [x, z, rTop, h, rBot] of mesas) cyl(root, rTop * 0.55, rBot, h, [x, h / 2 - 0.5, z], p.mesa, 9);
+  for (const [x, z, r, h, seed, stretch] of mesas) sculptMesa(root, x, z, r, h, seed, p.mesa, stretch);
 
   for (let x = -50; x <= 34; x += 6) cyl(root, 0.07, 0.07, 2.2, [x, 1.1, 32.5], p.steel, 6);
   box(root, [85, 0.08, 0.08], [-8, 2.15, 32.5], p.steel);
@@ -226,6 +268,9 @@ function buildVab(group: Group, p: Palette) {
     group.add(rib);
   }
   box(group, [18.8, 8.2, 0.4], [0, 4.4, 8.2], 'paint-black');
+  box(group, [19.2, 0.22, 0.5], [0, 8.55, 8.35], p.steel);
+  box(group, [0.28, 8.1, 0.28], [-9.3, 4.3, 8.4], p.steel);
+  box(group, [0.28, 8.1, 0.28], [9.3, 4.3, 8.4], p.steel);
   box(group, [18.4, 1.35, 0.65], [0, 9.2, 9.5], p.red);
   box(group, [18.4, 0.35, 0.72], [0, 8.3, 9.55], p.safety);
   for (const sx of [-1, 1]) {
@@ -282,6 +327,7 @@ function buildRunway(group: Group, p: Palette): Group {
 
 function buildCoastalPad(group: Group, p: Palette, owned: Set<Material>): { beacon: MeshBasicMaterial; puffs: Mesh[] } {
   box(group, [22, 1.2, 19], [0, 0.6, 0], p.concrete);
+  box(group, [8.4, 0.55, 2.6], [0, 0.42, 7.6], 'tps-ablative');
   box(group, [12, 0.3, 3.2], [0, 1.12, 0], 'tps-ablative');
   for (const sz of [-1, 1]) box(group, [18, 0.06, 0.28], [0, 1.23, sz * 2.1], p.safety);
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {

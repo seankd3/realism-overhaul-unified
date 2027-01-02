@@ -3,6 +3,7 @@ import type { EngineDesign, JetDesign, RocketDesign } from '../../src/contracts/
 import type { CustomCraftEntry } from '../../src/contracts/session.ts';
 import type { FlightTelemetrySample } from '../../src/contracts/sim.ts';
 import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
+import { parseSceneRoute } from '../../src/contracts/scenes.ts';
 import { resolveAppRoute, resolveFlightBlueprint, saveVabCraft } from '../../src/app/sessionHost.ts';
 import { FlightRecordTracker } from '../../src/experience/debrief.ts';
 import { VabEditor } from '../../src/facilities/vab/vabEditor.ts';
@@ -434,5 +435,95 @@ describe('GameSession headless Slice 1 store', () => {
     expect(flightSnap.thrustN).toBeGreaterThan(150_000);
     expect(flightSnap.propellantKg).toBeLessThan(startSnap.propellantKg);
     expect(flightSnap.altitudeM).toBeGreaterThan(startSnap.altitudeM + 20);
+  });
+});
+
+describe('GameSession Slice 2 persistence and live systems', () => {
+  it('parses Slice 2 scene routes while leaving the empty Slice 0 route unchanged', () => {
+    expect(parseSceneRoute('')).toEqual({
+      scene: 'flight', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false,
+    });
+    expect(parseSceneRoute('?scene=spaceport').scene).toBe('spaceport');
+    expect(parseSceneRoute('?scene=workbench').scene).toBe('workbench');
+    expect(parseSceneRoute('?scene=heritage').scene).toBe('heritage');
+    expect(resolveAppRoute('?scene=spaceport&fresh=1')).toMatchObject({ scene: 'spaceport', fresh: true });
+  });
+
+  it('boots starter Cape spaceport, knowledge, heritage, and saved-component stores', () => {
+    const session = new GameSession();
+    const spaceport = session.getSpaceport();
+    expect(spaceport.siteId).toBe('cape');
+    expect(spaceport.facilities.some((f) => f.id === 'pad-1')).toBe(true);
+    expect(spaceport.facilities.some((f) => f.id === 'farm-1')).toBe(true);
+    expect(session.getKnowledge().totalSamplesRecorded).toBe(0);
+    expect(session.getKnowledge().regimes['earth-upper-atmo'].uncertaintyPct).toBeGreaterThan(30);
+    expect(session.getHeritage().assignedCrewIds).toEqual(['vance']);
+    expect(session.getHeritage().roster).toHaveLength(4);
+    expect(session.getSavedComponents()).toEqual([]);
+  });
+
+  it('records flight knowledge and assigned-crew heritage from captured telemetry, then round-trips JSON', () => {
+    const session = new GameSession('Slice 2 Flight Lab');
+    session.assignCrew(['cole', 'zhou']);
+    expect(session.getHeritage().assignedCrewIds).toEqual(['cole', 'zhou']);
+
+    const beforeUpper = session.getKnowledge().regimes['transonic-aero'].uncertaintyPct;
+    const debrief = session.recordFlightDebrief({
+      craftName: 'X-0 Dart',
+      siteId: 'desert',
+      durationSec: 420,
+      peakAltitudeM: 14_500,
+      peakMach: 1.5,
+      peakDynamicPressurePa: 22_000,
+      peakGLoad: 4.1,
+      telemetrySamples: [makeAirborneSample({
+        altitudeM: 14_500, maxAltitudeM: 14_500, mach: 1.5, dynamicPressurePa: 22_000,
+      })],
+    });
+    expect(debrief.milestonesHit).toEqual(['Sound Barrier Mach 1']);
+    expect(session.getKnowledge().totalSamplesRecorded).toBeGreaterThan(0);
+    expect(session.getKnowledge().regimes['transonic-aero'].uncertaintyPct).toBeLessThan(beforeUpper);
+    expect(session.getHeritage().roster.find((a) => a.id === 'cole')?.flights).toBe(1);
+    expect(session.getHeritage().roster.find((a) => a.id === 'zhou')?.flights).toBe(1);
+    expect(session.getHeritage().roster.find((a) => a.id === 'vance')?.flights).toBe(0);
+    expect(session.getHeritage().patches.length).toBeGreaterThan(0);
+
+    const moved = {
+      ...session.getSpaceport(),
+      cargoKg: 12,
+    };
+    session.updateSpaceport(moved, -25_000);
+    session.saveWorkbenchComponent({
+      id: 'capsule-mk1',
+      name: 'Mercury Pack',
+      spec: { kind: 'capsule', diameterM: 1.9 },
+      design: { id: 'capsule-mk1', name: 'Mercury Pack' },
+    });
+    session.retireActiveCraft({ plaqueNote: 'Lakebed demonstrator, preserved.' });
+    expect(session.getHeritage().retiredCraft).toHaveLength(1);
+
+    const restored = GameSession.fromJSON(session.toJSON());
+    expect(restored.getSpaceport().cargoKg).toBe(12);
+    expect(restored.getSnapshot().funds).toBe(session.getSnapshot().funds);
+    expect(restored.getKnowledge()).toEqual(session.getKnowledge());
+    expect(restored.getHeritage()).toEqual(session.getHeritage());
+    expect(restored.getSavedComponents()).toEqual(session.getSavedComponents());
+    expect(restored.getHeritage().assignedCrewIds).toEqual(['cole', 'zhou']);
+  });
+
+  it('migrates older v1 snapshots that lack Slice 2 fields onto starter Slice 2 state', () => {
+    const session = new GameSession();
+    const parsed = JSON.parse(session.toJSON()) as Record<string, unknown>;
+    delete parsed.spaceport;
+    delete parsed.knowledge;
+    delete parsed.heritage;
+    delete parsed.savedComponents;
+    const migrated = GameSession.fromJSON(JSON.stringify(parsed));
+    expect(migrated.getSnapshot().calendarDate).toBe(session.getSnapshot().calendarDate);
+    expect(migrated.getSpaceport().siteId).toBe('cape');
+    expect(migrated.getSpaceport().facilities.length).toBeGreaterThan(0);
+    expect(migrated.getKnowledge().totalSamplesRecorded).toBe(0);
+    expect(migrated.getHeritage().assignedCrewIds).toEqual(['vance']);
+    expect(migrated.getSavedComponents()).toEqual([]);
   });
 });
