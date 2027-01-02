@@ -5,9 +5,9 @@ import {
 import {
   computePadIntegrationDays, computePadRepairQuote, FLAME_TRENCH_SPECS, STRONGBACK_SPECS, WATER_DELUGE_SPECS,
   type FlameTrenchTier, type LaunchPadGseState, type PadNetworkState, type PadOperationalStatus,
-  type PadUpgradeKind, type PadUpgradeTierMap, type StrongbackTier, type WaterDelugeTier,
+  type PadSurfaceType, type PadUpgradeKind, type PadUpgradeTierMap, type StrongbackTier, type WaterDelugeTier,
 } from '../../program/padInfrastructure.ts';
-import { RETRIEVAL_ASSET_SPECS } from '../../program/sessionWave11.ts';
+import { RETRIEVAL_ASSET_SPECS, summarizeFleetPadReadiness } from '../../program/sessionWave11.ts';
 
 export interface FleetPadCommandPort {
   getFleet(): FleetContinuityState;
@@ -48,38 +48,62 @@ function fmtFunds(amount: number): string {
   return `${sign}$${Math.round(abs)}`;
 }
 
-function pickDefaultPad(vehicle: FleetVehicleRecord, pads: PadNetworkState): LaunchPadGseState | undefined {
-  const preferredId = vehicle.vehicleClass === 'aircraft' ? 'desert-runway-1' : 'cape-pad-1';
-  if (pads.pads[preferredId]) return pads.pads[preferredId];
-  return Object.values(pads.pads).find(p => (vehicle.vehicleClass === 'aircraft' ? p.surfaceType === 'runway' : p.surfaceType === 'launch-pad'))
-    ?? Object.values(pads.pads)[0];
-}
-
 function isPadOccupied(fleet: FleetContinuityState, padId: string): boolean {
   return fleet.vehicles.some(
     v => (v.status === 'on-pad' && v.locationId === padId) || (v.status === 'rolling-out' && v.targetLocationId === padId),
   );
 }
 
+function pickDefaultPad(
+  vehicle: FleetVehicleRecord, fleet: FleetContinuityState, pads: PadNetworkState,
+): LaunchPadGseState | undefined {
+  const surfaceType: PadSurfaceType = vehicle.vehicleClass === 'aircraft' ? 'runway' : 'launch-pad';
+  const homeSite = vehicle.homeHangarId.startsWith('mojave') ? 'desert' : 'cape';
+  const preferredId = surfaceType === 'runway' ? `${homeSite}-runway-1` : `${homeSite}-pad-1`;
+  const matching = Object.values(pads.pads).filter(p => p.surfaceType === surfaceType);
+  const ordered = [
+    ...matching.filter(p => p.padId === preferredId),
+    ...matching.filter(p => p.padId !== preferredId && p.siteId === homeSite),
+    ...matching.filter(p => p.padId !== preferredId && p.siteId !== homeSite),
+  ];
+  const isOperational = (p: LaunchPadGseState) => p.status !== 'damaged' && p.status !== 'repairing';
+  return ordered.find(p => p.status === 'ready' && !isPadOccupied(fleet, p.padId))
+    ?? ordered.find(p => isOperational(p) && !isPadOccupied(fleet, p.padId))
+    ?? ordered[0]
+    ?? Object.values(pads.pads)[0];
+}
+
 function renderVehicleCard(vehicle: FleetVehicleRecord, fleet: FleetContinuityState, pads: PadNetworkState, funds: number): string {
   const wearPct = Math.round(vehicle.cumulativeWear * 100);
   const scorchPct = Math.round(vehicle.scorchLevel * 100);
-  const targetPad = pickDefaultPad(vehicle, pads);
+  const targetPad = pickDefaultPad(vehicle, fleet, pads);
   let actionsHtml = '';
 
   if (vehicle.status === 'hangar-ready') {
     const padId = targetPad?.padId ?? 'cape-pad-1';
     const rolloutDays = targetPad ? computePadIntegrationDays(targetPad) : 10;
-    const padBlocked = !targetPad || targetPad.status === 'damaged' || targetPad.status === 'repairing' || isPadOccupied(fleet, padId);
-    const padTitle = padBlocked && targetPad ? `Pad unavailable (${targetPad.status})` : `Roll out to ${padId} (${rolloutDays}d)`;
+    const padDamaged = Boolean(targetPad && (targetPad.status === 'damaged' || targetPad.status === 'repairing'));
+    const padOccupied = Boolean(targetPad && isPadOccupied(fleet, targetPad.padId));
+    const padBlocked = !targetPad || padDamaged || padOccupied;
+    const padTitle = !targetPad
+      ? 'No matching pad available'
+      : padDamaged
+        ? `Pad damaged/repairing (${targetPad.status})`
+        : padOccupied
+          ? `Pad occupied (${targetPad.padId})`
+          : `Roll out to ${padId} (${rolloutDays}d)`;
     actionsHtml = `<div class="km-her-actions km-her-fleet-actions">
       <button type="button" class="km-her-btn" data-fleet-action="rollout" data-serial-id="${esc(vehicle.serialId)}" data-pad-id="${esc(padId)}" ${padBlocked ? 'disabled' : ''} title="${esc(padTitle)}">
-        Roll Out to ${esc(targetPad?.facilityId ?? padId)} (${rolloutDays}d)
+        Roll Out to ${esc(targetPad?.padId ?? padId)} (${rolloutDays}d)
       </button>
       <button type="button" class="km-her-btn is-secondary" data-fleet-action="retire" data-serial-id="${esc(vehicle.serialId)}">Retire to Hall</button>
     </div>`;
   } else if (vehicle.status === 'awaiting-retrieval') {
-    const assets: readonly RetrievalAssetKind[] = vehicle.vehicleClass === 'aircraft' ? ['crane-rig', 'carrier-aircraft'] : ['recovery-ship', 'crane-rig'];
+    const assets: readonly RetrievalAssetKind[] = vehicle.vehicleClass === 'aircraft'
+      ? ['crane-rig', 'carrier-aircraft']
+      : vehicle.vehicleClass === 'orbiter'
+        ? ['recovery-ship', 'crane-rig', 'carrier-aircraft']
+        : ['recovery-ship', 'crane-rig'];
     const btns = assets.map(kind => {
       const spec = RETRIEVAL_ASSET_SPECS[kind];
       const proven = fleet.provenRetrievalModes[kind] ?? 0;
@@ -191,16 +215,15 @@ export function renderFleetAndPadsWing(port: FleetPadCommandPort, notice: string
   const pads = port.getPads();
   const funds = port.getFunds();
   const padList = Object.values(pads.pads);
-  const readyCount = fleet.vehicles.filter(v => v.status === 'hangar-ready' || v.status === 'on-pad').length;
-  const minIntegrity = padList.length > 0 ? Math.round(Math.min(...padList.map(p => p.integrity)) * 100) : 100;
+  const readiness = summarizeFleetPadReadiness(fleet, pads);
 
   return `<div class="km-her-fleet-wrap">
     <section class="km-her-panel km-her-ops-bar" aria-label="Fleet and pad operations controls">
       <div class="km-her-ops-metrics">
         <span>Program Funds: <strong class="is-green" data-fleet-field="funds">${fmtFunds(funds)}</strong></span>
         <span>Date: <strong data-fleet-field="date">${esc(port.getCalendarDate())}</strong></span>
-        <span>Fleet Ready: <strong class="is-amber">${readyCount}/${fleet.vehicles.length}</strong></span>
-        <span>Min Pad Integrity: <strong class="${minIntegrity < 50 ? 'is-memorial' : 'is-green'}">${minIntegrity}%</strong></span>
+        <span>Fleet Ready: <strong class="is-amber">${readiness.readyVehicles}/${readiness.activeVehicles}</strong></span>
+        <span>Min Pad Integrity: <strong class="${readiness.minPadIntegrityPct < 50 ? 'is-memorial' : 'is-green'}">${readiness.minPadIntegrityPct}%</strong></span>
       </div>
       <div class="km-her-actions">
         <button type="button" class="km-her-btn" data-fleet-action="advance-days" data-days="3">Advance +3d</button>

@@ -88,7 +88,9 @@ describe('1. Initial Pad GSE Network & Spaceport Alignment', () => {
     expect(synced.pads['cape-pad-1']!.waterDeluge).toBe('basic-spray');
     expect(synced.pads['cape-pad-2']).toBeDefined();
     expect(synced.pads['cape-pad-2']!.facilityClass).toBe('heavy');
+    expect(synced.pads['cape-pad-2']!.name).toBe('Cape Canaveral Launch Complex Pad 2');
     expect(synced.pads['cape-runway-1']).toBeDefined();
+    expect(synced.pads['cape-runway-1']!.name).toBe('Cape Canaveral Coastal Runway 1');
   });
 });
 
@@ -385,6 +387,66 @@ describe('4. GSE Upgrades, Repairs & Calendar Progression', () => {
 
     expect(() => advancePadNetworkDays(initial, -1)).toThrow(RangeError);
     expect(() => advancePadNetworkDays(initial, Number.NaN)).toThrow(RangeError);
+  });
+
+  it('composes pad work orders monotonically across startPadRepair, nominal launches, fresh blasts, and fractional ticks (B1/N3)', () => {
+    // 1. startPadRepair preserves a longer active upgrade's daysRemaining via Math.max
+    let state = createInitialPadNetworkState();
+    state = applyPadLaunchImpact(state, 'cape-pad-1', { outcome: 'nominal-liftoff', liftoffThrustMN: 1.0 }).state;
+    const upgraded = upgradePadGse(state, 'cape-pad-1', 'flameTrench', 'water-cooled-deflector', 2_000_000);
+    expect(upgraded.ok).toBe(true);
+    expect(upgraded.pad!.daysRemaining).toBe(FLAME_TRENCH_SPECS['water-cooled-deflector'].upgradeDays);
+    const wornQuote = computePadRepairQuote(upgraded.pad!);
+    expect(wornQuote.needed).toBe(true);
+    expect(wornQuote.repairDays).toBeLessThan(upgraded.pad!.daysRemaining);
+
+    const repairOverUpgrade = startPadRepair(upgraded.state, 'cape-pad-1', 2_000_000);
+    expect(repairOverUpgrade.ok).toBe(true);
+    expect(repairOverUpgrade.pad!.status).toBe('repairing');
+    expect(repairOverUpgrade.pad!.daysRemaining).toBe(upgraded.pad!.daysRemaining);
+
+    // 2. Nominal liftoff while repairing (even at low integrity < 0.5) preserves 'repairing' & monotonic daysRemaining
+    const blasted = applyPadLaunchImpact(createInitialPadNetworkState(), 'cape-pad-1', {
+      outcome: 'explosion', liftoffThrustMN: 2.0, propellantMassKg: 40_000, altM: 0,
+    });
+    const startedRepair = startPadRepair(blasted.state, 'cape-pad-1', 2_000_000);
+    expect(startedRepair.ok).toBe(true);
+    const repairPad = startedRepair.pad!;
+    expect(repairPad.integrity).toBeLessThan(DAMAGED_INTEGRITY_THRESHOLD);
+
+    const nominalDuringRepair = evaluatePadLaunchImpact(repairPad, {
+      outcome: 'nominal-liftoff', liftoffThrustMN: 1.2,
+    });
+    expect(nominalDuringRepair.blastDamageInflicted).toBe(0);
+    expect(nominalDuringRepair.statusAfter).toBe('repairing');
+    expect(nominalDuringRepair.pad.daysRemaining).toBe(Math.max(repairPad.daysRemaining, nominalDuringRepair.turnaroundDays));
+
+    // When turnaround exceeds remaining repair days, daysRemaining grows monotonically
+    const almostDoneRepair = advancePadNetworkDays(startedRepair.state, repairPad.daysRemaining - 1).pads['cape-pad-1']!;
+    expect(almostDoneRepair.daysRemaining).toBe(1);
+    const nominalNearEnd = evaluatePadLaunchImpact(almostDoneRepair, {
+      outcome: 'nominal-liftoff', liftoffThrustMN: 1.8,
+    });
+    expect(nominalNearEnd.statusAfter).toBe('repairing');
+    expect(nominalNearEnd.pad.daysRemaining).toBe(nominalNearEnd.turnaroundDays);
+    expect(nominalNearEnd.pad.daysRemaining).toBeGreaterThan(1);
+
+    // 3. Fresh blast while repairing destroys ongoing repair work -> 'damaged' with daysRemaining = 0
+    const blastDuringRepair = evaluatePadLaunchImpact(repairPad, {
+      outcome: 'explosion', liftoffThrustMN: 1.8, propellantMassKg: 20_000, altM: 10,
+    });
+    expect(blastDuringRepair.blastDamageInflicted).toBeGreaterThan(0);
+    expect(blastDuringRepair.statusAfter).toBe('damaged');
+    expect(blastDuringRepair.pad.daysRemaining).toBe(0);
+
+    // 4. Fractional day advances never leave 1e-16 floating-point residuals (STEP_EPS)
+    let fracState = applyPadLaunchImpact(createInitialPadNetworkState(), 'cape-pad-1', {
+      outcome: 'hold-down-scrub', liftoffThrustMN: 1.2,
+    }).state;
+    expect(fracState.pads['cape-pad-1']!.daysRemaining).toBe(1);
+    for (let i = 0; i < 10; i += 1) fracState = advancePadNetworkDays(fracState, 0.1);
+    expect(fracState.pads['cape-pad-1']!.status).toBe('ready');
+    expect(fracState.pads['cape-pad-1']!.daysRemaining).toBe(0);
   });
 });
 

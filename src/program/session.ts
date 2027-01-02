@@ -164,38 +164,24 @@ export class GameSession {
 
   unlockFactoryTooling(toolingId: FactoryToolingId): FactoryUpgradeResult {
     const out = applyFactoryToolingUnlock(this.factory, this.programState, toolingId);
-    this.factory = out.factory; this.programState = out.programState;
-    return structuredClone(out.result);
+    this.factory = out.factory; this.programState = out.programState; return structuredClone(out.result);
   }
   upgradeTestStandInstrumentation(targetLevel: TestStandInstrumentLevel): FactoryUpgradeResult {
     const out = applyTestStandInstrumentationUpgrade(this.factory, this.programState, targetLevel);
-    this.factory = out.factory; this.programState = out.programState;
-    return structuredClone(out.result);
+    this.factory = out.factory; this.programState = out.programState; return structuredClone(out.result);
   }
-  deliverFactoryMaterials(delivery: MaterialRecipe): FactoryState {
-    this.factory = deliverMaterials(this.factory, delivery); return this.getFactory();
-  }
-  assignFactoryProductionLine(input: AssignProductionLineInput): FactoryState {
-    this.factory = assignProductionLine(this.factory, input); return this.getFactory();
-  }
-  setFactoryProductionLinePaused(lineId: string, paused: boolean): FactoryState {
-    this.factory = setProductionLinePaused(this.factory, lineId, paused); return this.getFactory();
-  }
-  removeFactoryProductionLine(lineId: string): FactoryState {
-    this.factory = removeProductionLine(this.factory, lineId); return this.getFactory();
-  }
+  deliverFactoryMaterials(delivery: MaterialRecipe): FactoryState { this.factory = deliverMaterials(this.factory, delivery); return this.getFactory(); }
+  assignFactoryProductionLine(input: AssignProductionLineInput): FactoryState { this.factory = assignProductionLine(this.factory, input); return this.getFactory(); }
+  setFactoryProductionLinePaused(lineId: string, paused: boolean): FactoryState { this.factory = setProductionLinePaused(this.factory, lineId, paused); return this.getFactory(); }
+  removeFactoryProductionLine(lineId: string): FactoryState { this.factory = removeProductionLine(this.factory, lineId); return this.getFactory(); }
   advanceFactoryDays(days: number): AdvanceFactoryResult { return structuredClone(this.advanceDays(days)); }
 
   upgradeControlCenter(targetLevel: ControlCenterLevel): ControlCenterUpgradeResult {
     const out = applyControlCenterUpgrade(this.wave8, this.programState, targetLevel);
     this.wave8 = out.wave8; this.programState = out.programState; return out.result;
   }
-  revealExplorationByFlight(worldId: ExplorationWorldId, latDeg: number, lonDeg: number, radiusKm: number): ExplorationFogState {
-    this.wave8 = applyRevealExplorationByFlight(this.wave8, worldId, latDeg, lonDeg, radiusKm); return this.getExploration();
-  }
-  recordSatelliteScan(worldId: ExplorationWorldId, inclinationDeg: number, swathWidthKm: number, role: SatelliteRole): ExplorationFogState {
-    this.wave8 = applySatelliteScanWithFrontier(this.wave8, this.frontier, worldId, inclinationDeg, swathWidthKm, role); return this.getExploration();
-  }
+  revealExplorationByFlight(worldId: ExplorationWorldId, latDeg: number, lonDeg: number, radiusKm: number): ExplorationFogState { this.wave8 = applyRevealExplorationByFlight(this.wave8, worldId, latDeg, lonDeg, radiusKm); return this.getExploration(); }
+  recordSatelliteScan(worldId: ExplorationWorldId, inclinationDeg: number, swathWidthKm: number, role: SatelliteRole): ExplorationFogState { this.wave8 = applySatelliteScanWithFrontier(this.wave8, this.frontier, worldId, inclinationDeg, swathWidthKm, role); return this.getExploration(); }
   recordProvenLaunch(familyId: string): number { const out = applyRecordProvenLaunch(this.wave8, familyId); this.wave8 = out.wave8; return out.count; }
   recordManualDocking(): number { const out = applyRecordManualDocking(this.wave8); this.wave8 = out.wave8; return out.count; }
 
@@ -332,20 +318,19 @@ export class GameSession {
 
   recordFlightDebrief(input: FlightDebriefInput): FlightDebriefSummary {
     const before = this.programState;
-    const evalOut = evaluateDebriefProgramState(
-      before, this.achievedMilestones, this.activeContractId, this.completedContractIds, input,
-    );
+    const evalOut = evaluateDebriefProgramState(before, this.achievedMilestones, this.activeContractId, this.completedContractIds, input);
     this.activeContractId = evalOut.contractOutcome.activeContractId;
     this.completedContractIds = evalOut.contractOutcome.completedContractIds;
     this.programState = evalOut.programState;
-    this.advanceDays(Math.max(2, Math.ceil(Math.max(0, input.durationSec) / DAY_SEC)));
+    const safeDurationSec = Number.isFinite(input.durationSec) ? Math.max(0, input.durationSec) : 0;
+    this.advanceDays(Math.max(2, Math.ceil(safeDurationSec / DAY_SEC)));
     this.flightCount += 1;
     const slice2 = applySlice2FlightUpdates(
       this.knowledge, this.heritage, input, evalOut.milestonesHit, formatDate(this.programState.epochSec),
     );
     this.knowledge = slice2.knowledge; this.heritage = slice2.heritage;
     this.wave8 = applyDebriefWave8Updates(this.wave8, input);
-    const wave11Debrief = applyDebriefWave11Updates(this.fleet, this.pads, input, this.programState.epochSec);
+    const wave11Debrief = applyDebriefWave11Updates(this.fleet, this.pads, input, this.programState.epochSec, this.savedCraft);
     this.fleet = wave11Debrief.fleet; this.pads = wave11Debrief.pads;
     this.lastDebrief = {
       id: `flight-${this.flightCount}`, craftName: input.craftName, siteId: input.siteId,

@@ -10,7 +10,7 @@ export const RETRIEVAL_ASSET_KINDS = ['recovery-ship', 'crane-rig', 'carrier-air
 export type RetrievalAssetKind = (typeof RETRIEVAL_ASSET_KINDS)[number];
 export type FleetTouchdownOutcome = 'nominal' | 'damaged' | 'destroyed';
 export type KnownFleetLocationId =
-  | 'cape-hangar' | 'mojave-hangar' | 'cape-pad-1' | 'mojave-runway-1'
+  | 'cape-hangar' | 'mojave-hangar' | 'cape-pad-1' | 'desert-runway-1' | 'cape-runway-1'
   | 'ocean-barge' | 'ocean-splashdown' | 'mojave-divert'
   | 'orbit-aurelia' | 'cinder-surface' | 'heritage-hall';
 export type FleetLocationId = KnownFleetLocationId | (string & {});

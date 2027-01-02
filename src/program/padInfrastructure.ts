@@ -81,6 +81,17 @@ const round4 = (v: number): number => Number(v.toFixed(4));
 const nonEmptyStr = (v: unknown, fb: string): string => (typeof v === 'string' && v.trim() ? v.trim() : fb);
 const pickKey = <T extends string>(v: unknown, table: Readonly<Record<T, unknown>>, fb: T): T =>
   (typeof v === 'string' && Object.hasOwn(table, v) ? v as T : fb);
+const STEP_EPS = 1e-9;
+const titleCaseWords = (s: string): string =>
+  s.split(/[-_\s]+/).filter(Boolean).map(w => w[0]!.toUpperCase() + w.slice(1)).join(' ');
+
+function formatPadDisplayName(siteId: string, facilityId: string): string {
+  if (`${siteId}-${facilityId}` === 'cape-runway-1') return 'Cape Canaveral Coastal Runway 1';
+  const siteLabel = Object.hasOwn(LAUNCH_SITES, siteId)
+    ? LAUNCH_SITES[siteId as keyof typeof LAUNCH_SITES].name
+    : titleCaseWords(siteId);
+  return `${siteLabel} ${titleCaseWords(facilityId)}`;
+}
 
 /** Derive rated thrust capacity (MN) directly from flame trench and water deluge GSE. */
 export function computePadMaxRatedThrustMN(flameTrench: FlameTrenchTier, waterDeluge: WaterDelugeTier): number {
@@ -153,7 +164,7 @@ export function syncPadNetworkWithSpaceport(state: PadNetworkState, site: Spacep
     if (f.type !== 'launch-pad' && f.type !== 'runway') continue;
     const padId = `${site.siteId}-${f.id}`;
     if (Object.hasOwn(pads, padId)) continue;
-    pads[padId] = makePadState(padId, site.siteId, f.id, f.type, f.class, `${site.siteId} ${f.id}`);
+    pads[padId] = makePadState(padId, site.siteId, f.id, f.type, f.class, formatPadDisplayName(site.siteId, f.id));
     changed = true;
   }
   return changed ? { ...state, pads } : state;
@@ -207,15 +218,20 @@ export function evaluatePadLaunchImpact(pad: LaunchPadGseState, input: PadLaunch
   const rawAfter = clamp(integrityBefore - wearInflicted - blastDamageInflicted, 0, 1);
   const integrityAfter = rawAfter < 0.005 ? 0 : round4(rawAfter);
   if (input.outcome !== 'hold-down-scrub') {
-    const damagedNow = pad.status === 'damaged' || blastDamageInflicted > 0 || integrityAfter < DAMAGED_INTEGRITY_THRESHOLD;
-    statusAfter = damagedNow ? 'damaged' : 'refurbishing';
-    if (damagedNow) turnaroundDays = 0;
+    if (pad.status === 'repairing') {
+      statusAfter = blastDamageInflicted > 0 ? 'damaged' : 'repairing';
+      if (blastDamageInflicted > 0) turnaroundDays = 0;
+    } else {
+      const damagedNow = pad.status === 'damaged' || blastDamageInflicted > 0 || integrityAfter < DAMAGED_INTEGRITY_THRESHOLD;
+      statusAfter = damagedNow ? 'damaged' : 'refurbishing';
+      if (damagedNow) turnaroundDays = 0;
+    }
   }
 
   const nextPad: LaunchPadGseState = {
     ...pad, maxRatedThrustMN, integrity: integrityAfter, status: statusAfter, cumulativeLaunches,
-    daysRemaining: statusAfter === 'refurbishing' ? Math.max(pad.daysRemaining, turnaroundDays)
-      : statusAfter === 'repairing' ? pad.daysRemaining : 0,
+    daysRemaining: statusAfter === 'refurbishing' || statusAfter === 'repairing'
+      ? Math.max(pad.daysRemaining, turnaroundDays) : 0,
   };
   return {
     pad: nextPad, outcome: input.outcome, liftoffThrustMN: thrustMN, maxRatedThrustMN,
@@ -290,7 +306,7 @@ export function startPadRepair(state: PadNetworkState, padId: string, availableF
   if (!Number.isFinite(availableFunds) || availableFunds < quote.costFunds) {
     return fail(pad, quote, `Insufficient funds: repair requires $${quote.costFunds.toLocaleString()}.`);
   }
-  const nextPad: LaunchPadGseState = { ...pad, status: 'repairing', daysRemaining: quote.repairDays };
+  const nextPad: LaunchPadGseState = { ...pad, status: 'repairing', daysRemaining: Math.max(pad.daysRemaining, quote.repairDays) };
   return {
     ok: true, state: { ...state, pads: { ...state.pads, [padId]: nextPad } }, pad: nextPad, quote,
     costFunds: quote.costFunds, remainingFunds: availableFunds - quote.costFunds,
@@ -305,7 +321,8 @@ export function advancePadNetworkDays(state: PadNetworkState, days: number): Pad
   const pads: Record<string, LaunchPadGseState> = {};
   for (const [padId, pad] of Object.entries(state.pads)) {
     if (pad.status !== 'refurbishing' && pad.status !== 'repairing') { pads[padId] = pad; continue; }
-    const remaining = Math.max(0, pad.daysRemaining - days);
+    const rawRemaining = pad.daysRemaining - days;
+    const remaining = rawRemaining <= STEP_EPS ? 0 : rawRemaining;
     pads[padId] = remaining <= 0
       ? { ...pad, status: 'ready', daysRemaining: 0, integrity: pad.status === 'repairing' ? 1.0 : pad.integrity }
       : { ...pad, daysRemaining: remaining };

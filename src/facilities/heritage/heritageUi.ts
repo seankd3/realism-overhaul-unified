@@ -12,6 +12,7 @@ import {
   renderFleetAndPadsWing,
   type FleetPadCommandPort,
 } from './fleetPadPanel.ts';
+import { summarizeFleetPadReadiness } from '../../program/sessionWave11.ts';
 import './heritage.css';
 
 export type HeritageWingId = 'corps' | 'fleet' | 'patches' | 'gallery';
@@ -202,9 +203,7 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
       .filter(a => state.assignedCrewIds.includes(a.id))
       .map(a => a.callsign);
     const fleetSnapshot = fleetOps?.getFleet();
-    const fleetReadyCount = fleetSnapshot
-      ? fleetSnapshot.vehicles.filter(v => v.status === 'hangar-ready' || v.status === 'on-pad').length
-      : 0;
+    const fleetReadiness = fleetOps && fleetSnapshot ? summarizeFleetPadReadiness(fleetSnapshot, fleetOps.getPads()) : null;
 
     let wingBody = '';
     if (activeWing === 'corps') {
@@ -244,7 +243,7 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
         </div>
         <div class="km-her-kpis">
           <div class="km-her-kpi"><span>Active Corps</span><strong class="is-green">${activeCount}</strong></div>
-          ${fleetSnapshot ? `<div class="km-her-kpi"><span>Fleet Ready</span><strong class="is-green">${fleetReadyCount}/${fleetSnapshot.vehicles.length}</strong></div>` : ''}
+          ${fleetReadiness ? `<div class="km-her-kpi"><span>Fleet Ready</span><strong class="is-green">${fleetReadiness.readyVehicles}/${fleetReadiness.activeVehicles}</strong></div>` : ''}
           <div class="km-her-kpi"><span>Mission Patches</span><strong class="is-amber">${state.patches.length}</strong></div>
           <div class="km-her-kpi"><span>Retired Craft</span><strong>${state.retiredCraft.length}</strong></div>
           ${memorialCrew.length > 0 ? `<div class="km-her-kpi"><span>Memorialized</span><strong class="is-memorial">${memorialCrew.length}</strong></div>` : ''}

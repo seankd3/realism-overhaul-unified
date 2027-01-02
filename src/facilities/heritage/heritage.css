@@ -208,6 +208,9 @@
 .km-her-fleet-card, .km-her-pad-card {
   padding: 15px; display: flex; flex-direction: column; gap: 11px; border-top: 2px solid var(--brass);
 }
+.km-her-pad-card .km-her-stats { grid-template-columns: minmax(0, 1fr) auto auto minmax(max-content, 1.35fr); gap: 8px 12px; }
+.km-her-fleet-card .km-her-stats { grid-template-columns: auto auto minmax(max-content, 1fr) auto; gap: 8px 12px; }
+.km-her-pad-card .km-her-stats dd, .km-her-fleet-card .km-her-stats dd { white-space: nowrap; }
 .km-her-fleet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .km-her-fleet-head h3 { font-size: 15.5px; color: var(--ink); margin-top: 3px; }
 .km-her-serial-pill {
@@ -251,6 +254,6 @@
 
 @media (max-width: 760px) {
   .km-her-shell { padding: 12px 12px 28px; }
-  .km-her-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .km-her-stats, .km-her-pad-card .km-her-stats, .km-her-fleet-card .km-her-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .km-her-pad-grid, .km-her-fleet-grid { grid-template-columns: 1fr; }
 }

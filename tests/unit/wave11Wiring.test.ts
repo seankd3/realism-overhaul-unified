@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatSceneRoute, parseSceneRoute } from '../../src/contracts/scenes.ts';
-import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
+import { ORBITER_1, SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
 import { createHeritageWorkspace, type FleetPadCommandPort } from '../../src/facilities/heritage/index.ts';
 import { SpaceCenterHud } from '../../src/facilities/spacecenter/spaceCenterHud.ts';
-import { getFleetVehicle } from '../../src/program/fleetContinuity.ts';
+import { getFleetVehicle, registerManufacturedVehicle, beginVehicleRollout, markVehicleLaunched, recordVehicleTouchdown } from '../../src/program/fleetContinuity.ts';
 import { computePadIntegrationDays, computePadRepairQuote } from '../../src/program/padInfrastructure.ts';
 import { GameSession } from '../../src/program/session.ts';
-import { RETRIEVAL_ASSET_SPECS } from '../../src/program/sessionWave11.ts';
+import { applyDebriefWave11Updates, RETRIEVAL_ASSET_SPECS } from '../../src/program/sessionWave11.ts';
 
 class StubElement extends EventTarget {
   className = '';
@@ -306,5 +306,166 @@ describe('Wave 11 wiring: GameSession Fleet Continuity, Pad GSE & Unified Calend
     expect(herEl.innerHTML).toContain('2.8 MN');
 
     ws.dispose();
+  });
+
+  it('pairs multi-pad debriefs to the exact on-pad vehicle location and falls back to ready cape-pad-2 in UI (B2/N2/N3)', () => {
+    const session = new GameSession();
+    // Build a second Cape launch pad (cape-pad-2) and complete construction
+    session.buildSpaceportFacility({ id: 'pad-2', type: 'launch-pad', class: 'heavy', xM: 1200, zM: 300, farmId: 'farm-1' }, 0);
+    session.waitDays(60);
+    expect(session.getPads().pads['cape-pad-2']).toBeDefined();
+
+    // Roll out B-101 to cape-pad-2 and wait until on-pad
+    const rolloutB = session.rolloutFleetVehicle('B-101', 'cape-pad-2');
+    expect(rolloutB.ok).toBe(true);
+    session.waitDays(rolloutB.rolloutDays);
+    expect(getFleetVehicle(session.getFleet(), 'B-101')?.status).toBe('on-pad');
+    expect(getFleetVehicle(session.getFleet(), 'B-101')?.locationId).toBe('cape-pad-2');
+
+    // Launch B-101 -> wear applies strictly to cape-pad-2, leaving cape-pad-1 untouched
+    session.recordFlightDebrief({
+      craftName: 'Orbital Booster', craftId: 'orbital-booster-1', siteId: 'cape',
+      durationSec: 400, peakAltitudeM: 180_000, peakMach: 6.5, peakDynamicPressurePa: 32_000, peakGLoad: 4.5,
+      outcome: 'recovered',
+    });
+    expect(session.getPads().pads['cape-pad-2']!.cumulativeLaunches).toBe(1);
+    expect(session.getPads().pads['cape-pad-2']!.integrity).toBeLessThan(1);
+    expect(session.getPads().pads['cape-pad-1']!.cumulativeLaunches).toBe(0);
+    expect(session.getPads().pads['cape-pad-1']!.integrity).toBe(1);
+    expect(getFleetVehicle(session.getFleet(), 'B-101')?.flightLog[0]?.launchSiteId).toBe('cape-pad-2');
+
+    // UI fallback: occupy cape-pad-1 with B-101 after retrieval -> SR-001 rollout button targets ready cape-pad-2
+    session.dispatchFleetRetrieval('B-101', 'recovery-ship', false);
+    session.waitDays(30);
+    expect(session.rolloutFleetVehicle('B-101', 'cape-pad-1').ok).toBe(true);
+    session.waitDays(10);
+
+    const root = installStubDom();
+    const port: FleetPadCommandPort = {
+      getFleet: () => session.getFleet(),
+      getPads: () => session.getPads(),
+      getFunds: () => session.getSnapshot().funds,
+      getCalendarDate: () => session.getSnapshot().calendarDate,
+      rolloutVehicle: (s, p) => session.rolloutFleetVehicle(s, p),
+      dispatchRetrieval: (s, a, auto) => session.dispatchFleetRetrieval(s, a, auto),
+      retireVehicle: s => session.retireFleetVehicle(s),
+      upgradePadGse: (p, k, t) => session.upgradePadGse(p, k, t),
+      repairPad: p => session.repairPad(p),
+      advanceDays: d => { session.waitDays(d); },
+    };
+    const ws = createHeritageWorkspace({
+      root: root as unknown as HTMLElement,
+      heritageState: session.getHeritage(),
+      fleetOps: port,
+      onAssignCrew: vi.fn(),
+      onNavigate: vi.fn(),
+    });
+    ws.setActiveWing('fleet');
+    const herEl = root.children[0]!;
+    expect(herEl.innerHTML).toContain('data-fleet-action="rollout" data-serial-id="SR-001" data-pad-id="cape-pad-2"');
+
+    // Retire X-001 -> Fleet Ready denominator uses activeVehicles (2), not total vehicles (3)
+    expect(session.retireFleetVehicle('X-001').ok).toBe(true);
+    ws.refresh();
+    expect(herEl.innerHTML).toContain('Fleet Ready</span><strong class="is-green">2/2</strong>');
+    expect(herEl.innerHTML).toContain('Fleet Ready: <strong class="is-amber">2/2</strong>');
+
+    // Orbiter awaiting retrieval offers carrier-aircraft retrieval option (N2)
+    let orbFleet = registerManufacturedVehicle(session.getFleet(), { vehicleClass: 'orbiter', blueprintId: 'orbiter-1', name: 'OV Test' }).state;
+    orbFleet = beginVehicleRollout(orbFleet, 'OV-101', 'cape-pad-2', 0);
+    orbFleet = markVehicleLaunched(orbFleet, 'OV-101', 100, 'OV Maiden');
+    orbFleet = recordVehicleTouchdown(orbFleet, 'OV-101', {
+      locationId: 'mojave-divert', outcome: 'nominal', wearDelta: 0.2, scorchDelta: 0.2, epochSec: 900,
+    });
+    const orbPort: FleetPadCommandPort = { ...port, getFleet: () => orbFleet };
+    ws.dispose();
+    const wsOrb = createHeritageWorkspace({
+      root: root as unknown as HTMLElement,
+      heritageState: session.getHeritage(),
+      fleetOps: orbPort,
+      onAssignCrew: vi.fn(),
+      onNavigate: vi.fn(),
+    });
+    wsOrb.setActiveWing('fleet');
+    expect(root.children[0]!.innerHTML).toContain('data-serial-id="OV-101" data-asset="carrier-aircraft"');
+    wsOrb.dispose();
+
+    // Disabled tooltip distinguishes 'Pad occupied' vs 'Pad damaged/repairing'
+    const singlePadSession = new GameSession();
+    singlePadSession.rolloutFleetVehicle('B-101', 'cape-pad-1');
+    const occPort: FleetPadCommandPort = {
+      ...port,
+      getFleet: () => singlePadSession.getFleet(),
+      getPads: () => singlePadSession.getPads(),
+    };
+    const wsOcc = createHeritageWorkspace({
+      root: root as unknown as HTMLElement,
+      heritageState: singlePadSession.getHeritage(),
+      fleetOps: occPort,
+      onAssignCrew: vi.fn(),
+      onNavigate: vi.fn(),
+    });
+    wsOcc.setActiveWing('fleet');
+    expect(root.children[0]!.innerHTML).toContain('title="Pad occupied (cape-pad-1)"');
+    wsOcc.dispose();
+
+    const dmgSession = new GameSession();
+    dmgSession.recordFlightDebrief({
+      craftName: 'Orbital Booster', craftId: 'orbital-booster-1', siteId: 'cape',
+      durationSec: 10, peakAltitudeM: 20, peakMach: 0.1, peakDynamicPressurePa: 500, peakGLoad: 2,
+      outcome: 'lost',
+    });
+    const dmgPort: FleetPadCommandPort = {
+      ...port, getFleet: () => dmgSession.getFleet(), getPads: () => dmgSession.getPads(),
+    };
+    const wsDmg = createHeritageWorkspace({
+      root: root as unknown as HTMLElement,
+      heritageState: dmgSession.getHeritage(),
+      fleetOps: dmgPort,
+      onAssignCrew: vi.fn(),
+      onNavigate: vi.fn(),
+    });
+    wsDmg.setActiveWing('fleet');
+    expect(root.children[0]!.innerHTML).toContain('title="Pad damaged/repairing (damaged)"');
+    wsDmg.dispose();
+  });
+
+  it('uses AGL altitude for Mojave runway blast damage and sanitizes non-finite debrief values (B3)', () => {
+    const session = new GameSession();
+    // Mojave elevation is 702 m MSL -> 760 m MSL is 58 m AGL (< 150 m blast limit)
+    session.recordFlightDebrief({
+      craftName: XPLANE_0.name, craftId: 'xplane-0', siteId: 'desert',
+      durationSec: 18, peakAltitudeM: 760, peakMach: 0.28, peakDynamicPressurePa: 5_000, peakGLoad: 3.2,
+      outcome: 'lost', anomalyCause: 'Takeoff pitch-up crash',
+    });
+    const desertRunway = session.getPads().pads['desert-runway-1']!;
+    expect(desertRunway.status).toBe('damaged');
+    expect(desertRunway.integrity).toBeLessThan(1);
+
+    // Non-finite debrief values (NaN / Infinity) must never throw RangeError
+    expect(() => session.recordFlightDebrief({
+      craftName: SOUNDING_0.name, craftId: 'sounding-0', siteId: 'cape',
+      durationSec: Number.NaN, peakAltitudeM: Number.POSITIVE_INFINITY,
+      peakMach: Number.NaN, peakDynamicPressurePa: Number.POSITIVE_INFINITY, peakGLoad: Number.NaN,
+      launched: true, outcome: 'recovered',
+    })).not.toThrow();
+    expect(session.getPads().pads['cape-pad-1']!.cumulativeLaunches).toBe(1);
+    expect(getFleetVehicle(session.getFleet(), 'SR-001')?.flightCount).toBe(1);
+  });
+
+  it('derives real ~0.78 MN liftoff thrust for stock ORBITER_1 without falsely overloading starter 2.0 MN pad (N4)', () => {
+    const session = new GameSession();
+    const out = applyDebriefWave11Updates(session.getFleet(), session.getPads(), {
+      craftName: ORBITER_1.name, craftId: 'orbiter-1', siteId: 'cape',
+      durationSec: 540, peakAltitudeM: 210_000, peakMach: 24, peakDynamicPressurePa: 34_000, peakGLoad: 4.1,
+      achievedOrbit: { periapsisAltM: 185_000, apoapsisAltM: 210_000, inclinationRad: 0.5 },
+      outcome: 'recovered',
+    }, 10_000, session.getSnapshot().savedCraft);
+
+    expect(out.padImpact).not.toBeNull();
+    expect(out.padImpact!.liftoffThrustMN).toBeCloseTo(0.78, 2);
+    expect(out.padImpact!.overloaded).toBe(false);
+    expect(out.padImpact!.statusAfter).toBe('refurbishing');
+    expect(out.pads.pads['cape-pad-1']!.integrity).toBeGreaterThan(0.95);
   });
 });
