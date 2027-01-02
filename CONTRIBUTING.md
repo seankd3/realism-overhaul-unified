@@ -1,67 +1,35 @@
-# Building Unified
+# Contributing to Kármán
 
-Start with an isolated copy of KSP Retooled and a new game. The current development target is 1.13.0.11134 on Unity 6000.7.0b11, Direct3D 11. A new design can replace a part identifier or workflow. A player must be able to save, quit and resume within the same build.
+We are building **Kármán** in public and warmly welcome contributors who love aerospace engineering, orbital mechanics, flight simulation, graphics programming, procedural art, sound design, and clean game UI.
 
-## Work together on one flight
+## Start Here
 
-For the first flight, recover a recorder that reached 30 km above Earth sea level. See [Missions](docs/Missions.md) for the exact proposed test. A feature earns a place in the game by contributing to a playable journey. A passing data check is useful well before a feature is playable. Report those results separately.
+Before opening an issue or pull request, read our authoritative design canon:
+1. [VISION.md](VISION.md) — Core thesis, 4 Unifying Engines, scope guardrails, and locked tech stack
+2. [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md) — Our Anti-"Temu KSP" standard for tactile craftsmanship, atmosphere, and warmth
+3. [SYSTEMS.md](SYSTEMS.md) — Deep first-principles design of all 16 systems
+4. [PARTS_AND_ART.md](PARTS_AND_ART.md) — Cohesive part set, Component Workbench, and WebGPU PBR Art Bible
+5. [ROADMAP_AND_PIPELINE.md](ROADMAP_AND_PIPELINE.md) — Incremental playable Slices 0-5 and module boundaries
 
-| Workstream | First deliverable | Prove it with |
-|---|---|---|
-| Runtime and distribution | One Retooled profile with a repeatable fresh install | Two cold starts, dependency inventory and a successful new save |
-| Parts and materials | One fairing with fixed and recolorable patterns | Change livery, compare cost and mass, reload and separate |
-| Vehicle engineering | One engine configuration and tank fill workflow | Empty, locked and incompatible feed cases, then undo and redo |
-| Program and research | Recovery objective, new guidance research and a second build quote | No duplicate award on reload, simulation or repeated recovery |
-| Flight and recovery | One staged warning, one recovery report and return to the editor | An intentional failure followed by a corrected flight |
-| Planet data | Matched elevation, land cover and coast for the Cape | Ground, low air and orbital captures at the same coordinates |
-| Rendering and effects | One owner each for light, clouds, water, terrain, exhaust and entry | Moving ascent and a separate matched-camera quality comparison |
-| Interfaces and learning | Stock part menus, report, staging and KSPedia | New player can locate a feed fault, fix it and launch without rearranging windows |
-| Performance and verification | Reproducible mission fixtures, timings and review | A repeatable baseline, a failed case and independent reproduction of the fix |
+## Where You Can Jump In
 
-Begin independent work in separate branches with explicit file ownership. Keep a single integrator for shared plugin lifecycle, data formats and releases. A change to an engine or part contract includes the affected editor, mission and save checks. Serialize game launches on each graphics device. Keep the previous measurement when a new run fails.
+- **Physics & Astrodynamics (`src/sim/`):** 64-bit N-body integrators (J2 oblateness, symplectic/high-order propagators), FAR-grade voxel aerodynamics, rocket/jet propulsion thermodynamics, cryogenic boiloff, reentry heating, and Flight Computer guidance (PVG, rendezvous, propulsive landing).
+- **WebGPU Graphics & Worlds (`src/world/`):** WGSL/TSL compute shaders for streamed real-scale planetary terrain (NASA/USGS/ESA data pipelines), Rayleigh/Mie atmospheric scattering, volumetric clouds, ocean reflections, and pressure-adaptive Mach-diamond exhaust plumes.
+- **Procedural Aerospace Art (`src/hardware/`):** Parametric Three.js geometry kernels for detailed tanks, wings, fairings, procedural rocket/jet engines, Component Workbench pods/IVA, robotics/winches, and calibrated PBR weathering shaders.
+- **Aerospace UI & Audio (`src/facilities/`, `src/experience/`):** Crisp mid-century-to-modern Mission Control interfaces (Test Stand telemetry, VAB Preflight Engineer, Visual Wind Tunnel, N-Body Mission Planner, Spaceport Builder) and physically driven Web Audio synthesis.
+- **Playtesting & Calibration:** Trying playable Slices, stress-testing aerodynamics and orbital mechanics, and filing clear reproductions.
 
-## Checks
+## Engineering Standards
 
-Run `./tests/run.sh` with Mono, then `./tests/check.sh` with Python 3.10 or newer. These checks work without game files. The plugin build uses Mono’s .NET Framework 4.7.2 references and the installed game assemblies.
+- **Respect module boundaries:** All cross-module types live in `src/contracts/`. Keep `src/sim/` and `src/program/` strictly headless (zero Three.js or DOM imports).
+- **Keep files crisp and focused:** Aim for `< 400` lines per file and prefer declarative data tables in `src/data/` over hardcoded special cases.
+- **Simplicity and elegance first:** Solve root causes structurally rather than stacking band-aid guards.
+- **Verify every change:**
+  - `npm run check` (strict TypeScript + Vitest headless physics/logic suite)
+  - `npm run playtest` (Playwright WebGPU visual and behavioral verification via direct `?scene=` URLs)
+- **Honor the Soul Charter:** No plastic untextured placeholders or sterile slider walls in shipped slices.
 
-```sh
-./package.sh "/path/to/KSP Retooled"
-```
+## Opening Issues & PRs
 
-Extract the ZIP at the root of a disposable Retooled instance with ModuleManager, Realism Overhaul and RealFuels already working. The plugin provides editor integration. It does not install its dependencies. After a complete startup, verify the effective configuration.
-
-```sh
-python3 tests/check-install.py "$KSP"
-python3 tests/check-patches.py "$KSP/GameData/ModuleManager.ConfigCache"
-./tests/audit.sh build/retooled/GameData/ROUnified/Plugins/ROUnified.dll "$KSP/GameData/ModuleManager.ConfigCache" changes.csv
-```
-
-The install check uses monodis. The catalog audit expects a supported English RO catalog. The game harness fixtures in tests target a throwaway sandbox named `rou-sandbox`. They edit resources and flow locks. Never use them on a player save.
-
-For the reference RP-1 and RSS analyses, use a local post-patch cache. Supply your own game and data. Keep generated comparison files outside the source tree until reviewed.
-
-```sh
-python3 tests/catalog-audit.py "$RSS/GameData/ModuleManager.ConfigCache" /tmp/rou-review
-python3 tests/finish-audit.py "$RSS/GameData/ModuleManager.ConfigCache" /tmp/rou-review/fairings.csv
-python3 tools/audit-worlds.py "$RSS/GameData" /tmp/rou-review/world-maps.csv
-```
-
-## A reviewable change
-
-Describe what changes for the player and what should stay the same. Include the tested game version, profile, scene, steps and observed results. Report unsupported combinations and separate synthetic checks from live flights. For art changes include the same viewpoint, sun angle and exposure before and after. For timing runs report machine, graphics settings, game time and frame distribution.
-
-Keep game assemblies, saved games, full logs, proprietary assets, private paths and third-party downloads out of commits. Link upstream projects and record origin, author, permissions and attribution before any redistribution. This project currently ships original plugin source, configuration, tests and design data.
-
-### Retooled sandbox scenario
-
-The combined graphics and editor scenario expects Firmament 0.10.2, ClickThroughBlocker and Toolbar Controller 0.1.9.15 alongside the RO profile. These are test conditions. The standalone catalog checks do not require them. Use a private working directory with the test installation under `instances/retooled` and an empty `run/retooled` directory. `python3 tests/make-ro-fixture.py` creates two three-part fixtures from the local Kerbal X example. It writes only the two named test craft in that instance. Use the KSP harness to enter a new standard sandbox named `rou-sandbox`. Complete the stock welcome tutorial. Leave the mod dialogs alone.
-
-Run `tests/vab.csx`, `tests/check.csx` and `tests/pressurant.csx` in that order. The first records the space center visit. The next examines an LR-89 with synthetic tank states, then the last loads a WAC-Corporal to exercise nitrogen. These fixtures test editor feedback, not vehicle fit, actual plumbing or flight. Run the checks on the resulting logs and captures.
-
-```sh
-python3 tests/verify-editor.py run/retooled instances/retooled/KSP.log
-python3 tests/verify-verniers.py run/retooled instances/retooled/KSP.log
-python3 tests/verify-pressurant.py run/retooled
-```
-
-The vernier test specifically expects an installation with the broken RO links and the original retired stock DDS present. A profile with an upstream fix needs a separate noninterference test.
+- **Design proposals & big ideas:** Open a GitHub Discussion or Issue referencing which section of `VISION.md` or `SYSTEMS.md` it affects.
+- **Implementation PRs:** Tie your PR to an active Slice in `docs/slices/`, keep diffs focused on one module or contract, and include both headless test output and screenshots for visual/UI changes.

@@ -1,41 +1,40 @@
-# Realism Overhaul Unified
+# Kármán
 
-A community expansion for Kerbal Space Program Retooled. Build a launch vehicle from one coherent parts catalog, fly it with familiar Kerbal controls and learn from the engineering decisions that shaped the mission.
+**Build the engine. Build the ship. Build the spaceport. Cross the line.**
 
-Realism Overhaul and RP-1 are the starting point for the simulation and the career. Unified is an independent project in early development. It has no affiliation with the game publisher or official status with those teams.
+**Kármán** is a standalone, studio-grade aerospace engineering and space program simulation built from first principles. It unites the tactile snap-together joy and warmth of Kerbal Space Program with real Solar System scale, true N-body orbital mechanics, FAR-grade aerodynamics, procedural engine and spacecraft engineering, a living buildable spaceport, and prove-it-once automated fleet operations.
 
-## Design commitments
+## Core Pillars
 
-- **Start fresh.** Target Retooled on Unity 6 and new campaigns. Retire obsolete part identities and conflicting controls. Previous saves, craft, patches and classic KSP are outside the support target.
-- **Keep the rocket in view.** Use the stock part list, right-click menus, staging stack, Engineer’s Report, flight instruments and facilities. Give each operation a single home.
-- **Build a collection with a common art direction.** Choose parts by function, compare meaningful variants and carry a finish through a stage. Preserve differences in construction, age and materials.
-- **Keep the simulation honest.** The engine, tank and career systems remain authoritative. A player should be able to trace a warning back to the affected hardware.
-- **Ship complete missions.** Prove a design in a running game from the first part placed to the recovery report.
+- **The Test Stand:** Procedurally engineer, static-fire, mature, and certify your own rocket, jet, ramjet, and scramjet engine families in a playable concrete flame trench with volumetric plumes and live telemetry.
+- **The Component Workbench:** Step inside a Stormworks-inspired micro-engineering lab to design and qualify your own reusable crew capsules, cockpits (including custom IVA panels), probe buses, avionics bays, and landers, while keeping VAB/Hangar building fast and tactile.
+- **Living Buildable Spaceports & Off-World Bases:** Grow your coastal launch complex, desert flight-test range, ground propellant tank farms, crawlerways, and DSN arrays over decades, then use the exact same engine to assemble lunar and Martian bases with cranes, winches, umbilical hoses, and ISRU refineries.
+- **Two-Axis Progression:** Advance **Engineering & Materials Science** through real hardware testing, X-plane and rocket flights, and failure investigation (unlocking alloys, cycles, manufacturing, and flight software that upgrade *all* hardware across the board). Use **Scientific Discovery** to drive prestige, funding, planetary intel, landing maps, and ISRU.
+- **Honest Physics & Huge Worlds Made Fun:** True N-body orbital mechanics (J2 Sun-Synchronous Orbits, L1/L2 Lagrange halos), FAR-grade voxel aerodynamics for X-planes and spaceplanes, sealed 3D commercial customer payloads, and **Prove-It-Once Automated Fleets** so your flight-tested cargo planes, helicopters, tankers, and ferries work across real-scale worlds under their actual engineering limits.
 
-The first milestone is a sounding rocket designed, built, flown and recovered in a new game. Development builds are for isolated installations only. Game files and third-party content are supplied separately.
+## Tech Stack
 
-## Development build 0.2
+- **Language & Shell:** TypeScript + Vite + HTML/CSS/SVG UI
+- **3D Engine & Shaders:** Three.js WebGPU (`WebGPURenderer` + WGSL/TSL compute shaders for streamed planetary terrain, Rayleigh/Mie atmosphere, volumetric clouds, and Mach-diamond exhaust plumes)
+- **Simulation Core:** Deterministic `Float64Array` Web Worker simulation + `@dimforge/rapier3d` (Rust WASM), with targeted Rust-WASM solvers where profiled
+- **Verification & Distribution:** Vitest (headless physics CI) + Playwright (automated visual playtests via direct `?scene=` jump URLs), packaged as a native desktop app via Tauri/Electron
 
-The native plugin works inside KSP. Search for an engine by configuration, open its stock right-click menu and compare **Tank feed** with **Pressure and settling**. The first checks connected resources. The second comes from RealFuels. **Engine setup** opens the configuration table on request. **Engine details** folds secondary readings away. The Engineer’s Report identifies empty and disconnected feeds.
+## Build With Us (Building in Public)
 
-A feed check covers the connected craft in the editor. It cannot guarantee ignition, predict sharing after staging, subtract residuals or certify a restart. Pressurants with positive density are checked for availability separately from the main mixture. Intake and alternate supply modes require manual checks. Mixture differences over 2% are advisory.
+**Kármán** is being built openly from day one, and we warmly welcome collaborators! Whether you are excited by 64-bit N-body astrodynamics, FAR-grade aerodynamics, WebGPU planetary and plume shaders, procedural aerospace craftsmanship, Mission Control UI/UX, sound design, or playtesting, there is a clean, self-contained place to jump in.
 
-On standard presets new games default to manual engine setup and skip two redundant mod introductions where supported. Set `quietNewGames = false` in `GameData/ROUnified/Propellant.cfg` before startup to opt out. Custom presets retain their preferences.
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for how our 6-module architecture, Slice workflow, and verification gates work.
+- Start with [VISION.md](VISION.md) and [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md) to align on the big picture and quality bar.
+- Open an Issue or Discussion if you want to collaborate on a subsystem, propose a design improvement, or test early playable Slices.
 
-The catalog pass distinguishes mounting, chamber count, separation and crew capacity on known English records. It also preserves author credit in quieter part descriptions. Three RO engines can use a missing diffuse map from the player's own stock installation. The plugin adds no texture files.
+## Authoritative Design Canon
 
-## Follow the expansion
+Read these documents in order before contributing:
 
-| Player goal | Design and verification |
-|---|---|
-| Fly a complete mission | [Four flights from the Cape to the Moon](docs/Missions.md) and [planned acceptance cases](missions/acceptance.csv) |
-| Build a vehicle with consistent hardware | [Catalog and materials](docs/Parts.md), [family and finish mappings](catalog/README.md) and [reference title audit](evidence/retooled-0.2/career.csv) |
-| Visit real worlds | [Planet art direction](docs/Worlds.md), [body coverage](worlds/coverage.csv) and [measured texture sizes](evidence/world-maps.csv) |
-| Fly without a wall of windows | [Stock controls and interaction design](docs/Player-experience.md) |
-| Help build Unified | [Roadmap](docs/Expansion.md), [integration map](docs/Integration.md) and [build and test instructions](CONTRIBUTING.md) |
-
-The family mappings, four missions and world rendering plan are design targets. The current build does not include an RSS installation, replacement career, new planetary artwork or a complete vehicle paint system.
-
-[First flight engineering tests](docs/First-flights.md) connect the mixture preview and warning logic to synthetic recovery and orbital scenarios. The same guide covers the offline fairing picker, material capture, planetary tile cache and eclipse model.
-
-[Retooled 0.2.0 test results](evidence/retooled-0.2/README.md) include the observed engine, part and texture checks, and what remains untested.
+1. [VISION.md](VISION.md) — North Star constitution, the 4 Unifying Engines, scope guardrails, and architectural laws
+2. [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md) — The Anti-"Temu KSP" standard for tactile craftsmanship, warmth, audio, lighting, and crew identity
+3. [SYSTEMS.md](SYSTEMS.md) — First-principles specification of all 16 aerospace and space-program systems
+4. [PARTS_AND_ART.md](PARTS_AND_ART.md) — Cohesive part set, procedural aerospace detail grammar, Component Workbench, and PBR Art Bible
+5. [ROADMAP_AND_PIPELINE.md](ROADMAP_AND_PIPELINE.md) — Incremental playable Slices 0-5, frozen module contracts, and the Design-vs-Execution pipeline
+6. [AGENTS.md](AGENTS.md) — Binding instructions for all autonomous agents
+7. [docs/slices/SLICE-0.md](docs/slices/SLICE-0.md) — Executable specification for Slice 0 (The Clean Spine)

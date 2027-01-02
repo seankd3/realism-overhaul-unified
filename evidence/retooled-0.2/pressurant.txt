@@ -1,4 +1,0 @@
-Propellants = ANFA22, IRFNA-III, Nitrogen
-missing = No Nitrogen feed
-empty = Nitrogen empty
-available = Connected
