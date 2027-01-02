@@ -178,14 +178,15 @@ try {
   if (!process.env.KARMAN_URL) server = await serveDist();
   base = process.env.KARMAN_URL || server.url;
   const { chromium } = await import('playwright');
+  const headed = process.env.KARMAN_HEADED === '1';
   browser = await chromium.launch({
-    headless: true, executablePath: process.env.CHROME_PATH || undefined,
+    headless: !headed, executablePath: process.env.CHROME_PATH || undefined,
     channel: process.env.CHROME_PATH ? undefined : 'chromium',
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
     args: [
-      '--use-gl=angle', '--use-angle=vulkan',
-      '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE',
-      '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--no-sandbox',
+      ...(headed ? [] : ['--use-gl=angle', '--use-angle=vulkan']),
+      '--enable-features=Vulkan', '--enable-unsafe-webgpu',
+      '--ignore-gpu-blocklist', '--no-sandbox',
     ],
   });
   report.chromium = browser.version();
