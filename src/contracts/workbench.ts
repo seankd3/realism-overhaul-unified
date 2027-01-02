@@ -67,6 +67,15 @@ export interface WorkbenchRailBase {
   readonly computers: number;
 }
 
+export interface WorkbenchSystemsConfig {
+  readonly powerSource: 'battery-only' | 'solar' | 'fuel-cell' | 'rtg';
+  readonly radiatorAreaM2: number;
+  readonly radioClass: 'vhf-omni' | 'sband-medium' | 'xband-dish' | 'deep-space-ka';
+  readonly abortSystem: 'none' | 'ejection-seat' | 'launch-escape-tower';
+  readonly eclssRedundancy: 'single' | 'redundant';
+  readonly qualificationHours: number;
+}
+
 /** Saved workbench design. Spec rail quantities are derived from `railBase` + `slots`. */
 export interface WorkbenchDesign {
   readonly id: string;
@@ -77,4 +86,5 @@ export interface WorkbenchDesign {
   readonly slots: readonly WorkbenchSlotPlacement[];
   readonly buses: WorkbenchBuses;
   readonly rules: readonly WorkbenchSafetyRule[];
+  readonly systems?: Partial<WorkbenchSystemsConfig>;
 }

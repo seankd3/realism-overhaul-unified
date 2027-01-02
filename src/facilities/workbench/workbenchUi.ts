@@ -7,8 +7,8 @@ import {
   type HullViewMode, type InternalModuleKind, type RailId, type SafetyRuleCategory,
   type WorkbenchBuses, type WorkbenchDesign, type WorkbenchDesignEvaluation, type WorkbenchTemplateId,
 } from './workbenchModel.ts';
-import type { LaunchEscapeResult, SpacecraftSystemsDesign } from '../../program/spacecraftSystems.ts';
-import { renderWorkbenchSystemsTab } from './workbenchSystemsPanel.ts';
+import { QUALIFICATION_PROVEN_HOURS, type LaunchEscapeResult, type SpacecraftSystemsDesign } from '../../program/spacecraftSystems.ts';
+import { renderWorkbenchSystemsTab, updateWorkbenchSystemsReadout } from './workbenchSystemsPanel.ts';
 import './workbench.css';
 
 export type WorkbenchTabId = 'hull' | 'buses' | 'rules' | 'systems';
@@ -21,7 +21,6 @@ export interface WorkbenchUiState {
   readonly activeRail: RailId;
   readonly capabilities: ProgramCapabilities;
   readonly savedComponents?: readonly SavedComponentEntry[];
-  readonly systemsOverrides?: Partial<SpacecraftSystemsDesign>;
   readonly lastAbortResult?: LaunchEscapeResult | null;
 }
 
@@ -84,6 +83,7 @@ export class WorkbenchUi {
   private readonly strip: HTMLElement;
   private readonly saveToast: HTMLSpanElement;
   private activeTab: WorkbenchTabId = 'hull';
+  private sysReadout: HTMLDivElement | null = null;
   private lastState: WorkbenchUiState | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly savedSel: HTMLSelectElement;
@@ -158,32 +158,34 @@ export class WorkbenchUi {
     this.lastState = state;
     if (document.activeElement !== this.nameInput) this.nameInput.value = state.design.name;
     const saved = state.savedComponents ?? [];
-    this.savedSel.replaceChildren();
-    const placeholder = document.createElement('option');
-    placeholder.value = ''; placeholder.textContent = saved.length ? 'Load Saved…' : 'No Saved Components';
-    this.savedSel.append(placeholder);
-    for (const entry of saved) {
-      const opt = document.createElement('option');
-      opt.value = entry.id; opt.textContent = entry.name;
-      this.savedSel.append(opt);
-    }
+    this.savedSel.replaceChildren(
+      Object.assign(document.createElement('option'), { value: '', textContent: saved.length ? 'Load Saved…' : 'No Saved Components' }),
+      ...saved.map(entry => Object.assign(document.createElement('option'), { value: entry.id, textContent: entry.name })),
+    );
     for (const [m, b] of this.viewBtns) b.classList.toggle('is-active', m === state.viewMode);
     for (const [t, b] of this.tabBtns) b.classList.toggle('is-active', t === this.activeTab);
 
     this.renderStrip(state);
-    const editingRange = typeof HTMLInputElement !== 'undefined'
-      && document.activeElement instanceof HTMLInputElement
-      && document.activeElement.type === 'range' && this.deckBody.contains(document.activeElement);
-    if (editingRange) return;
+    const active = document.activeElement as HTMLElement | null;
+    const editingRange = Boolean(active && active.tagName?.toLowerCase() === 'input'
+      && (active as HTMLInputElement).type === 'range' && this.deckBody.contains(active));
+    const sysState = {
+      design: state.design, evaluation: state.evaluation,
+      capabilities: state.capabilities, lastAbortResult: state.lastAbortResult ?? null,
+    };
+    if (editingRange) {
+      if (this.activeTab === 'systems' && this.sysReadout) updateWorkbenchSystemsReadout(this.sysReadout, sysState);
+      return;
+    }
 
     this.deckBody.replaceChildren();
+    this.sysReadout = null;
     if (this.activeTab === 'hull') this.renderHullTab(state);
     else if (this.activeTab === 'buses') this.renderBusesTab(state);
     else if (this.activeTab === 'rules') this.renderRulesTab(state);
-    else renderWorkbenchSystemsTab(this.deckBody, {
-      design: state.design, evaluation: state.evaluation, capabilities: state.capabilities,
-      overrides: state.systemsOverrides ?? {}, lastAbortResult: state.lastAbortResult ?? null,
-    }, { onUpdateSystems: p => this.cb.onUpdateSystems?.(p), onTestPadAbort: () => this.cb.onTestPadAbort?.() });
+    else this.sysReadout = renderWorkbenchSystemsTab(this.deckBody, sysState, {
+      onUpdateSystems: p => this.cb.onUpdateSystems?.(p), onTestPadAbort: () => this.cb.onTestPadAbort?.(),
+    });
   }
 
   private renderStrip(state: WorkbenchUiState): void {
@@ -193,6 +195,11 @@ export class WorkbenchUi {
     const endSub = comp.endurance
       ? `${comp.endurance.bottleneck} · Shelter ${ev.stormShelterCoveragePct}%`
       : `uncrewed power · ${Math.round(comp.powerW)} W`;
+    const qualHrs = design.systems?.qualificationHours;
+    const qualLabel = qualHrs !== undefined
+      ? (qualHrs >= QUALIFICATION_PROVEN_HOURS ? `QUALIFIED (${qualHrs}H)` : `PROTOTYPE (${qualHrs}H)`)
+      : ev.qualification.toUpperCase();
+    const qualCls = !comp.valid ? 'is-bad' : qualHrs !== undefined && qualHrs < QUALIFICATION_PROVEN_HOURS ? '' : 'is-good';
     const metrics: readonly [string, string, string, string][] = [
       ['Dry / Wet Mass', `${Math.round(comp.dryMassKg)} / ${Math.round(comp.wetMassKg)} kg`,
         `Max ${design.spec.maxWetMassKg} kg · +${ev.bus.massKg} kg bus`, comp.wetMassKg > design.spec.maxWetMassKg ? 'is-bad' : ''],
@@ -201,9 +208,9 @@ export class WorkbenchUi {
       ['Endurance & Limit', endText, endSub, comp.issues.includes('no-crew-endurance') ? 'is-bad' : ''],
       ['Offset CoM & L/D', `ΔR ${(ev.lateralComOffsetM * 100).toFixed(1)} cm · L/D ${ev.reentryLiftToDrag.toFixed(2)}`,
         `${ev.reentryMode} · α ${ev.trimAlphaDeg.toFixed(1)}°`, ev.reentryLiftToDrag >= 0.15 ? 'is-lift' : ''],
-      ['Qualification', ev.qualification.toUpperCase(),
+      ['Qualification', qualLabel,
         comp.valid ? `$${Math.round(comp.unitCost / 1000)}k · ${comp.leadTimeDays}d lead` : comp.issues.join(', '),
-        comp.valid ? 'is-good' : 'is-bad'],
+        qualCls],
     ];
     this.strip.replaceChildren(...metrics.map(([k, v, sub, cls]) => {
       const box = el('div', `km-wb-metric ${cls}`.trim());

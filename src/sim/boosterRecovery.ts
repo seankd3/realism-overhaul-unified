@@ -232,14 +232,26 @@ export class BoosterRecoverySim {
       }
 
       const zSensed = z + this.cfg.altBiasM;
-      const uNom = clamp(Math.max(0.82, this.engine.minThrottle + 0.08), this.engine.minThrottle, 0.94);
+      const minT = this.engine.minThrottle;
+      const uNom = Math.max(0.82, minT + 0.5 * (1 - minT));
       const evalInput = (u: number) => ({
         throttle: u, ambientPressurePa: atmo.pressurePa, airDensityKgM3: atmo.densityKgM3,
         altitudeM: Math.max(0, z), mach, propellantAvailableKg: this.propKg,
       });
       if (!this.burn.done.landing && this.burn.kind === 'none' && vz < -12 && z < 12_000 && this.burn.restarts >= 1 && this.propKg > 0) {
-        const aNet = evaluateEngine(this.engine, evalInput(uNom)).thrustN / mass - g;
-        const zIgn = aNet > 0.5 ? (speed * speed) / (2 * aNet) + (this.capabilities.canHover ? 24 : 10) : 3_000;
+        const engNom = evaluateEngine(this.engine, evalInput(uNom));
+        const azAeroUp = Math.max(0, azAero);
+        const aRough = Math.max(2, engNom.thrustN / mass + 0.5 * azAeroUp - g);
+        const dmEst = Math.min(this.propKg, engNom.massFlowKgS * (speed / aRough));
+        const mEff = Math.max(this.cfg.dryMassKg, mass - dmEst / 3);
+        const thrustMid = Math.max(0, engNom.thrustN - 0.5 * Math.max(0, EARTH_BODY.seaLevelPressurePa - atmo.pressurePa) * this.engine.exitAreaM2);
+        const aThrustNet = thrustMid / mEff - g;
+        const zStop = aThrustNet > 0.5
+          ? (azAeroUp > 0.05
+            ? ((speed * speed) / (2 * azAeroUp)) * Math.log(1 + azAeroUp / aThrustNet)
+            : (speed * speed) / (2 * aThrustNet))
+          : 3_000;
+        const zIgn = zStop + (this.capabilities.canHover ? 24 : 0);
         if (zSensed <= zIgn) this.ignite('landing');
       }
 
@@ -250,8 +262,8 @@ export class BoosterRecoverySim {
           scale = 2.5; uCmd = 0.9;
           const invS = 1 / Math.max(1, speed); dx = -vx * invS; dy = -vy * invS; dz = -vz * invS;
         } else {
-          const vDown = Math.max(0, -vz), zFlare = this.capabilities.canHover ? 2.5 : 1.0;
-          const hEff = Math.max(0.3, zSensed - zFlare), tGo = clamp(Math.max(0.3, zSensed) / Math.max(1.5, vDown), 0.15, 25);
+          const vDown = Math.max(0, -vz), zFlare = this.capabilities.canHover ? 2.5 : 0.3;
+          const hEff = Math.max(0.25, zSensed - zFlare), tGo = clamp(Math.max(0.3, zSensed) / Math.max(1.5, vDown), 0.15, 25);
           const vCap = clamp((zSensed - 40) * 0.12, 0, 35);
           const vxTgt = vCap > 0 ? clamp((this.cfg.aimX - x) / Math.max(4, tGo), -vCap, vCap) : 0;
           const vyTgt = vCap > 0 ? clamp(-y / Math.max(4, tGo), -vCap, vCap) : 0;
@@ -261,11 +273,12 @@ export class BoosterRecoverySim {
           const aVertReq = this.capabilities.canHover && (vDown <= 3.5 || zSensed <= zFlare + 2)
             ? (vDown - clamp(1.1 + 0.18 * Math.max(0, zSensed), 1.1, 3.5)) / 0.4
             : Math.max(0, vDown * vDown - 0.81) / (2 * hEff);
-          if (!this.capabilities.canHover && vDown <= 1.0) { this.cutoff(); this.burn.done.landing = true; scale = 0; }
-          else {
-            const tzReq = Math.max(0, mass * (g + aVertReq) - Math.max(0, azAero * mass));
+          if (!this.capabilities.canHover && (vz > 0.1 || (vDown <= 0.4 && zSensed <= 6))) {
+            this.cutoff(); this.burn.done.landing = true; scale = 0;
+          } else {
+            const tzReq = Math.max(0, mass * (g + aVertReq - 0.5 * Math.max(0, azAero)));
             const txReq = mass * axReq, tyReq = mass * ayReq, tTot = Math.hypot(txReq, tyReq, tzReq);
-            uCmd = clamp((tTot + Math.max(0, atmo.pressurePa) * this.engine.exitAreaM2) / this.engine.maxThrustVacN, this.engine.minThrottle, 1.0);
+            uCmd = clamp((tTot + Math.max(0, atmo.pressurePa) * this.engine.exitAreaM2) / this.engine.maxThrustVacN, minT, 1.0);
             const invT = tTot > 1 ? 1 / tTot : 0; dx = txReq * invT; dy = tyReq * invT; dz = tTot > 1 ? tzReq * invT : 1;
           }
         }

@@ -310,6 +310,9 @@ describe('100 Hz Kestrel Canyon Flight Simulation (Jet Flameout vs Rocket Hop)',
     expect(landed.northM).toBeGreaterThan(80);
     expect(landed.aglM).toBe(0);
     expect(landed.altitudeM).toBeCloseTo(kestrelElevationM(landed.eastM, landed.northM), 9);
+    expect(landed.throttle).toBe(0);
+    expect(landed.thrustN).toBe(0);
+    expect(landed.afterburnerActive).toBe(false);
     expect(landed.touchdownVerticalSpeedMS).not.toBeNull();
     expect(landed.touchdownHorizontalSpeedMS).not.toBeNull();
     expect(Math.abs(landed.touchdownVerticalSpeedMS!)).toBeLessThan(2.0);
@@ -350,5 +353,42 @@ describe('100 Hz Kestrel Canyon Flight Simulation (Jet Flameout vs Rocket Hop)',
     expect(expectedGround).not.toBe(KESTREL_CANYON_FLOOR_M);
     expect(landed.altitudeM).toBeCloseTo(expectedGround, 9);
     expect(Math.abs(landed.touchdownVerticalSpeedMS!)).toBeLessThan(2.0);
+  });
+
+  it('clamps Veridis ocean contact floor to 0 m and catches rising Kestrel canyon slope contact', () => {
+    const oceanEast = 0;
+    const oceanNorth = 1_200;
+    expect(veridisElevationM(oceanEast, oceanNorth)).toBeLessThan(0);
+    const veridisOceanSim = new AlienFlightSim({
+      worldId: 'veridis',
+      blueprint: XPLANE_0,
+      initialEastM: oceanEast,
+      initialNorthM: oceanNorth,
+    });
+    const startOcean = veridisOceanSim.getSnapshot();
+    expect(startOcean.groundElevationM).toBe(0);
+    expect(startOcean.altitudeM).toBe(0);
+
+    // Fly low into Kestrel's rising northern canyon wall: contacts terrain cleanly even with vz >= 0
+    const slopeSim = new AlienFlightSim({
+      worldId: 'kestrel',
+      blueprint: CINDER_LANDER_1,
+      initialEastM: 0,
+      initialNorthM: 1_900,
+      propellantFraction: 0.35,
+    });
+    slopeSim.step({ throttle: 1, tiltNorthRad: 0.25 }, 1.2);
+    let contacted = false;
+    for (let i = 0; i < 600; i++) {
+      const snap = slopeSim.step({ throttle: 0.45, tiltNorthRad: 0.45 }, 0.05);
+      if (snap.phase === 'landed') {
+        contacted = true;
+        expect(snap.altitudeM).toBeCloseTo(snap.groundElevationM, 6);
+        expect(snap.throttle).toBe(0);
+        expect(snap.thrustN).toBe(0);
+        break;
+      }
+    }
+    expect(contacted).toBe(true);
   });
 });

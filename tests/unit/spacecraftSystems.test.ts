@@ -424,6 +424,17 @@ describe('Deep Spacecraft Systems Engineering Engine (VISION.md Ruling 22)', () 
       expect(padAbort.survived).toBe(true);
       expect(padAbort.outcome).toBe('crew-survived');
 
+      const lightCapsuleAbort = evaluateLaunchEscape({
+        abortSystem: 'launch-escape-tower',
+        capsuleMassKg: 900,
+        boosterAccelG: 0,
+        dynamicPressureKpa: 0,
+        altitudeM: 0,
+      });
+      expect(lightCapsuleAbort.gLoadSafe).toBe(true);
+      expect(lightCapsuleAbort.survived).toBe(true);
+      expect(lightCapsuleAbort.outcome).toBe('crew-survived');
+
       const maxQAbort = evaluateLaunchEscape({
         abortSystem: 'launch-escape-tower',
         capsuleMassKg: 4500,

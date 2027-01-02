@@ -2,7 +2,7 @@
  * Deep Spacecraft Systems Engineering Engine (VISION.md Ruling 22).
  * Headless 5-subsystem solver, zero-RNG reliability, timeline simulator, and launch escape.
  */
-import type { WorkbenchBuses, WorkbenchComponentSpec } from '../contracts/workbench.ts';
+import type { WorkbenchBuses, WorkbenchComponentSpec, WorkbenchSystemsConfig } from '../contracts/workbench.ts';
 import type { ProgramCapabilities } from '../data/tech.ts';
 import { evaluateWorkbenchComponent } from './workbench.ts';
 
@@ -154,28 +154,30 @@ function externalSolarHeatW(radiatorAreaM2: number, solarFluxWM2: number, albedo
 /** Derives a SpacecraftSystemsDesign from WorkbenchComponentSpec without duplicating mass or CoM math. */
 export function deriveSpacecraftSystemsFromWorkbench(
   spec: WorkbenchComponentSpec, caps: ProgramCapabilities,
-  options?: { readonly buses?: WorkbenchBuses; readonly overrides?: Partial<SpacecraftSystemsDesign> },
+  options?: { readonly buses?: WorkbenchBuses; readonly systems?: Partial<WorkbenchSystemsConfig>; readonly overrides?: Partial<SpacecraftSystemsDesign> },
 ): { readonly design: SpacecraftSystemsDesign; readonly workbench: WorkbenchEvaluation } {
-  const workbench = evaluateWorkbenchComponent(spec, caps), buses = options?.buses;
+  const workbench = evaluateWorkbenchComponent(spec, caps), buses = options?.buses, sys = options?.systems;
   const batteryKwh = round2((spec.batteryKg * caps.batteryWhKg) / 1000);
   const hasFuelCell = spec.fuelCellReactantsKg > 0, hasSolar = !hasFuelCell && caps.solarWattsKg > 0 && spec.kind === 'probe-bus';
-  const powerSource: PowerSourceKind = hasFuelCell ? 'fuel-cell' : hasSolar ? 'solar' : 'battery-only';
+  const powerSource: PowerSourceKind = sys?.powerSource ?? (hasFuelCell ? 'fuel-cell' : hasSolar ? 'solar' : 'battery-only');
   const eclssMode: EclssMode = spec.seats === 0 ? 'none' : spec.eclss === 'regenerative' ? 'regenerative-closed' : 'lioh-open';
-  const qualHours = workbench.qualification === 'crew-rated' ? 36 : workbench.qualification === 'orbital-tested' ? 24 : workbench.qualification === 'drop-tested' ? 8 : 0;
+  const defaultQual = workbench.qualification === 'crew-rated' ? 36 : workbench.qualification === 'orbital-tested' ? 24 : workbench.qualification === 'drop-tested' ? 8 : 0;
+  const defaultRad = round2(Math.max(2.2, (workbench.powerW + spec.seats * 180 + (powerSource === 'fuel-cell' ? 450 : 0)) / 210));
   const base: SpacecraftSystemsDesign = {
     crewCount: spec.seats, powerSource, batteryKwh,
-    solarWatts: hasSolar ? Math.round(spec.instrumentKg * 12 + 300) : 0,
-    fuelCellWatts: hasFuelCell ? Math.round(Math.max(650, (workbench.powerW + 180) * 1.8)) : 0, rtgWatts: 0,
+    solarWatts: powerSource === 'solar' ? (hasSolar ? Math.round(spec.instrumentKg * 12 + 300) : 1_800) : 0,
+    fuelCellWatts: powerSource === 'fuel-cell' ? Math.round(Math.max(hasFuelCell ? 650 : 1_200, (workbench.powerW + 180) * 1.8)) : 0,
+    rtgWatts: powerSource === 'rtg' ? 650 : 0,
     busRedundancy: (buses?.powerRedundant ?? spec.computers >= 2) ? 'dual-bus' : 'single-string',
-    radiatorAreaM2: round2(Math.max(2.2, (workbench.powerW + spec.seats * 180 + (hasFuelCell ? 450 : 0)) / 210)),
+    radiatorAreaM2: sys?.radiatorAreaM2 !== undefined ? round2(nonNeg(sys.radiatorAreaM2)) : defaultRad,
     coolantLoops: (buses?.coolantLoop ?? spec.seats > 0) ? 2 : 1,
-    eclssMode, eclssRedundancy: spec.seats > 0 && spec.computers >= 2 ? 'redundant' : 'single',
+    eclssMode, eclssRedundancy: sys?.eclssRedundancy ?? (spec.seats > 0 && spec.computers >= 2 ? 'redundant' : 'single'),
     o2Kg: spec.oxygenKg, waterKg: spec.waterKg, liOHKg: spec.liOHKg,
     waterWallShieldingFraction: clamp(spec.radiationShieldKg > 0 ? spec.waterKg / Math.max(40, spec.waterKg + 30) : 0, 0, 1),
-    radioClass: spec.kind === 'probe-bus' ? 'xband-dish' : spec.kind === 'lander-core' ? 'sband-medium' : 'vhf-omni',
+    radioClass: sys?.radioClass ?? (spec.kind === 'probe-bus' ? 'xband-dish' : spec.kind === 'lander-core' ? 'sband-medium' : 'vhf-omni'),
     instruments: { imu: true, starTracker: spec.computers >= 2, radarAltimeter: spec.kind === 'lander-core', dockingRadar: spec.kind === 'capsule' },
-    abortSystem: spec.kind === 'capsule' ? 'launch-escape-tower' : spec.kind === 'cockpit' ? 'ejection-seat' : 'none',
-    qualificationHours: qualHours,
+    abortSystem: sys?.abortSystem ?? (spec.kind === 'capsule' ? 'launch-escape-tower' : spec.kind === 'cockpit' ? 'ejection-seat' : 'none'),
+    qualificationHours: sys?.qualificationHours !== undefined ? nonNeg(sys.qualificationHours) : defaultQual,
   };
   return { design: { ...base, ...options?.overrides }, workbench };
 }
@@ -369,7 +371,7 @@ export function evaluateLaunchEscape(input: LaunchEscapeInput) {
   }
   const isSeat = input.abortSystem === 'ejection-seat';
   const burnSec = Math.max(0.1, nonNeg(input.burnDurationSec ?? (isSeat ? 0.45 : 3.0)));
-  const thrustN = nonNeg(input.escapeThrustN ?? (isSeat ? massKg * 14 * G0 : clamp(massKg * 11.5 * G0, 180_000, 900_000)));
+  const thrustN = nonNeg(input.escapeThrustN ?? (isSeat ? massKg * 14 * G0 : clamp(massKg * 11.5 * G0, 40_000, 900_000)));
   const grossAccelMS2 = Math.max(0, (thrustN - qKpa * 1000 * (isSeat ? 0.65 : 1.8)) / massKg);
   const peakPullAwayG = round2(grossAccelMS2 / G0);
   const netRelMS2 = Math.max(0, grossAccelMS2 - boosterAccelG * G0);

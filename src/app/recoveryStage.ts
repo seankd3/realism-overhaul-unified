@@ -373,12 +373,6 @@ export function createRecoveryStage(): RecoveryStage {
     dispose() {
       for (const l of lights) l.dispose();
       lights.length = 0;
-      root.traverse(node => {
-        if (node instanceof LineSegments) {
-          node.geometry.dispose();
-          for (const mat of [node.material].flat()) mat.dispose();
-        }
-      });
       disposeOwnedTree(root);
       root.removeFromParent();
       root.clear();

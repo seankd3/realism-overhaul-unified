@@ -1,6 +1,6 @@
 import type {
   WorkbenchBuses, WorkbenchDesign, WorkbenchModuleKind, WorkbenchRailBase, WorkbenchRailId,
-  WorkbenchSafetyCategory, WorkbenchSafetyRule, WorkbenchSlotPlacement, WorkbenchTemplateId,
+  WorkbenchSafetyCategory, WorkbenchSafetyRule, WorkbenchSlotPlacement, WorkbenchSystemsConfig, WorkbenchTemplateId,
 } from '../../contracts/workbench.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
 import { RAW_WORKBENCH_TEMPLATES, SAFETY_RULE_PRESETS } from './workbenchTemplates.ts';
@@ -14,7 +14,7 @@ export type InternalModuleKind = WorkbenchModuleKind;
 export type RailId = WorkbenchRailId;
 export type HullViewMode = 'cutaway' | 'xray' | 'closed';
 export type SafetyRuleCategory = WorkbenchSafetyCategory;
-export type { WorkbenchBuses, WorkbenchDesign, WorkbenchTemplateId };
+export type { WorkbenchBuses, WorkbenchDesign, WorkbenchSystemsConfig, WorkbenchTemplateId };
 export type InternalSlotPlacement = WorkbenchSlotPlacement;
 export type SafetyRuleCard = WorkbenchSafetyRule;
 
@@ -169,6 +169,7 @@ export function createWorkbenchDesign(templateId: WorkbenchTemplateId = 'mercury
     slots: tpl.slots.map(s => ({ ...s, offsetM: [s.offsetM[0], s.offsetM[1], s.offsetM[2]] as const })),
     buses: { ...tpl.buses },
     rules: tpl.rules.map(r => ({ ...r })),
+    ...(tpl.systems ? { systems: { ...tpl.systems } } : {}),
   });
 }
 
@@ -179,6 +180,7 @@ export function cloneWorkbenchDesign(design: WorkbenchDesign): WorkbenchDesign {
     railBase: { ...(design.railBase ?? deriveRailBase(design.spec, design.slots)) },
     slots: design.slots.map(s => ({ ...s, offsetM: [s.offsetM[0], s.offsetM[1], s.offsetM[2]] as const })),
     buses: { ...design.buses }, rules: design.rules.map(r => ({ ...r })),
+    ...(design.systems ? { systems: { ...design.systems } } : {}),
   });
 }
 

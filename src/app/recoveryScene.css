@@ -117,8 +117,12 @@
 .km-rec-modes {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
-  margin-bottom: 8px;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.km-rec-modes button {
+  padding: 7px 10px;
 }
 
 .km-rec-hw-grid {

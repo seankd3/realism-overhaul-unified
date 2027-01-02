@@ -77,6 +77,14 @@ class StubElement extends EventTarget {
     return this.children.some(c => c.contains(node));
   }
 
+  focus(): void {
+    (globalThis.document as unknown as { activeElement: unknown }).activeElement = this;
+  }
+
+  allText(): string {
+    return [this.textContent, ...this.children.map(c => c.allText())].filter(Boolean).join(' ');
+  }
+
   remove(): void {
     if (!this.parent) return;
     const idx = this.parent.children.indexOf(this);
@@ -329,6 +337,119 @@ describe('Wave 9 live wiring: Flyable Alien Worlds, Workbench Systems/ECLSS/LES 
     for (const spy of sharedMatSpies) expect(spy).not.toHaveBeenCalled();
   });
 
+  it('routes shared Tab 4 controls to WorkbenchDesign single source of truth, persists Tab 4 settings across save/reload, and updates live readouts while dragging Radiator Area slider', () => {
+    const { root, canvas } = installStubDocument();
+    const scene = new Scene();
+    const camera = new PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const session = new GameSession('Systems Persistence Agency');
+
+    const ws = createWorkbenchWorkspace({
+      scene,
+      camera,
+      root: root as unknown as HTMLElement,
+      canvas: canvas as unknown as HTMLElement,
+      capabilities: BASE_CAPABILITIES,
+      onSaveComponent: d => { session.saveComponent({ id: d.id, name: d.name, design: d }); },
+    });
+
+    ws.setActiveTab('systems');
+    const host = root.children[0]!;
+
+    // Toggle Dual-Bus, Coolant Loops, and ECLSS Mode via Tab 4 controls -> mutates design.buses & design.spec.eclss directly
+    const busBtn = host.findByData('wbSysCtrl', 'bus-redundancy')!;
+    const loopsBtn = host.findByData('wbSysCtrl', 'coolant-loops')!;
+    const eclssSel = host.findByData('wbSysCtrl', 'eclss-mode')!;
+    expect(ws.getDesign().buses.powerRedundant).toBe(true);
+    expect(ws.getDesign().buses.coolantLoop).toBe(true);
+    expect(ws.getDesign().spec.eclss).toBe('expendable');
+
+    busBtn.dispatchEvent(new Event('click'));
+    expect(ws.getDesign().buses.powerRedundant).toBe(false);
+    host.findByData('wbSysCtrl', 'coolant-loops')!.dispatchEvent(new Event('click'));
+    expect(ws.getDesign().buses.coolantLoop).toBe(false);
+    const eclssCtrl = host.findByData('wbSysCtrl', 'eclss-mode')!;
+    eclssCtrl.value = 'regenerative-closed';
+    eclssCtrl.dispatchEvent(new Event('change'));
+    expect(ws.getDesign().spec.eclss).toBe('regenerative');
+    expect(loopsBtn).toBeDefined();
+    expect(eclssSel).toBeDefined();
+
+    // Re-enable Dual-Bus & 2 Coolant Loops and configure all persisted Tab 4 settings
+    ws.updateSystems({
+      powerSource: 'solar',
+      busRedundancy: 'dual-bus',
+      radiatorAreaM2: 4.5,
+      coolantLoops: 2,
+      eclssMode: 'regenerative-closed',
+      eclssRedundancy: 'redundant',
+      radioClass: 'xband-dish',
+      abortSystem: 'launch-escape-tower',
+      qualificationHours: 24,
+    });
+    expect(ws.getDesign().buses.powerRedundant).toBe(true);
+    expect(ws.getDesign().buses.coolantLoop).toBe(true);
+    expect(ws.getDesign().spec.eclss).toBe('regenerative');
+
+    // Bottom qualification strip stays in sync with Tab 4 Ground Qualification (no contradiction)
+    const strip = host.children.find(c => c.className === 'km-wb-strip')!;
+    expect(strip.allText()).toContain('QUALIFIED (24H)');
+
+    // B3: Focus Radiator Area slider, drag to 0.2 m², verify live Thermal Bus & Reliability DOM update while slider keeps focus
+    const radSlider = host.findByData('wbSysCtrl', 'radiator-area')!;
+    radSlider.focus();
+    expect(document.activeElement).toBe(radSlider);
+    radSlider.value = '0.2';
+    radSlider.dispatchEvent(new Event('input'));
+
+    expect(document.activeElement).toBe(radSlider);
+    expect(host.contains(radSlider)).toBe(true);
+    const thermalText = host.findByData('wbSys', 'thermal')?.allText() ?? '';
+    const relText = host.findByData('wbSys', 'reliability')?.allText() ?? '';
+    expect(thermalText).toContain('OVERHEAT');
+    expect(relText).not.toContain('PROVEN SAFE');
+    expect(relText).toContain('ACTIONABLE RISK');
+
+    // Restore 4.5 m² radiator, save to GameSession, serialize/deserialize, and reload into a fresh workspace
+    (document as unknown as { activeElement: unknown }).activeElement = null;
+    ws.updateSystems({ radiatorAreaM2: 4.5 });
+    const savedEntry = session.saveComponent({ id: ws.getDesign().id, name: ws.getDesign().name, design: ws.getDesign() });
+    const reloadedSession = GameSession.fromJSON(session.toJSON());
+    const reloaded = reloadedSession.getSavedComponents().find(c => c.id === savedEntry.id)!;
+    expect(reloaded).toBeDefined();
+    expect(reloaded.design.systems).toEqual({
+      powerSource: 'solar',
+      radiatorAreaM2: 4.5,
+      radioClass: 'xband-dish',
+      abortSystem: 'launch-escape-tower',
+      eclssRedundancy: 'redundant',
+      qualificationHours: 24,
+    });
+    expect(reloaded.design.buses.powerRedundant).toBe(true);
+    expect(reloaded.design.buses.coolantLoop).toBe(true);
+    expect(reloaded.design.spec.eclss).toBe('regenerative');
+
+    const root2 = new StubElement('div');
+    const ws2 = createWorkbenchWorkspace({
+      scene: new Scene(),
+      camera: new PerspectiveCamera(45, 16 / 9, 0.1, 200),
+      root: root2 as unknown as HTMLElement,
+      canvas: canvas as unknown as HTMLElement,
+      capabilities: BASE_CAPABILITIES,
+      initialDesign: reloaded.design,
+    });
+    const eval2 = ws2.getSystemsEvaluation();
+    expect(eval2.design.powerSource).toBe('solar');
+    expect(eval2.design.radiatorAreaM2).toBe(4.5);
+    expect(eval2.design.radioClass).toBe('xband-dish');
+    expect(eval2.design.abortSystem).toBe('launch-escape-tower');
+    expect(eval2.design.eclssRedundancy).toBe('redundant');
+    expect(eval2.design.qualificationHours).toBe(24);
+    expect(eval2.evaluation.reliabilityVerdict.provenSafe).toBe(true);
+
+    ws.dispose();
+    ws2.dispose();
+  });
+
   it('mounts ?scene=recovery with BoosterRecoverySim, Ruling 21 toggles, barge/RTLS/chute recovery, exact grounding, and clean disposal', () => {
     const { root, canvas } = installStubDocument();
     const scene = new Scene();
@@ -366,10 +487,20 @@ describe('Wave 9 live wiring: Flyable Alien Worlds, Workbench Systems/ECLSS/LES 
     expect(bargeRefurb.turnaroundDays).toBeGreaterThan(0);
     expect(bargeRefurb.qualifiesForAutoRecovery).toBe(true);
 
-    // Ruling 21 emergent hardware toggles: Fixed 80% -> Hoverslam, 0 restarts -> impact-destroyed
+    // Ruling 21 emergent hardware toggles: Fixed 80% & 95% Hoverslam stick upright touchdowns, 0 restarts -> impact-destroyed
     const fixedCaps = ws.setHardware({ engineMinThrottle: 0.8 });
     expect(fixedCaps.canHover).toBe(false);
     expect(fixedCaps.requiresHoverslam).toBe(true);
+    const fixed80Land = ws.stepToTouchdown();
+    expect(fixed80Land.outcome).toBe('recovered-barge');
+    expect(fixed80Land.recoveredUpright).toBe(true);
+    expect(fixed80Land.touchdownSpeedMS).toBeLessThan(4.5);
+
+    ws.setHardware({ engineMinThrottle: 0.95 });
+    const fixed95Land = ws.stepToTouchdown();
+    expect(fixed95Land.outcome).toBe('recovered-barge');
+    expect(fixed95Land.recoveredUpright).toBe(true);
+    expect(fixed95Land.touchdownSpeedMS).toBeLessThan(4.5);
 
     const noRestartCaps = ws.setHardware({ engineRestarts: 0 });
     expect(noRestartCaps.canRestart).toBe(false);

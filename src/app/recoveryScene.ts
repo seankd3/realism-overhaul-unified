@@ -119,8 +119,8 @@ export function mountRecoveryScene(ctx: SceneMountContext): MountedScene {
       <h2>Recovery Mode &amp; Hardware</h2>
 
       <div class="km-rec-modes" role="group" aria-label="Recovery Mode">
-        <button type="button" data-rec-mode="chute-splashdown" aria-pressed="false">Chute Splashdown</button>
-        <button type="button" data-rec-mode="barge-propulsive" aria-pressed="true">Barge Propulsive</button>
+        <button type="button" data-rec-mode="chute-splashdown" aria-pressed="false">Chute</button>
+        <button type="button" data-rec-mode="barge-propulsive" aria-pressed="true">Barge</button>
         <button type="button" data-rec-mode="rtls-pad" aria-pressed="false">RTLS Pad</button>
       </div>
 

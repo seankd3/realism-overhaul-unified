@@ -175,6 +175,44 @@ describe('BoosterRecoverySim (64-bit 100 Hz descent, entry burn & hoverslam)', (
     expect(final.missDistanceM).toBeLessThanOrEqual(BARGE_DECK_RADIUS_M);
   });
 
+  it('sticks upright soft hoverslam touchdowns (< 4.5 m/s) across high minThrottle (0.80, 0.95, 1.0) while failing cleanly without restarts or fuel', () => {
+    for (const minThrottle of [0.80, 0.95, 1.0]) {
+      const sim = new BoosterRecoverySim({
+        mode: 'barge-propulsive',
+        hardware: {
+          engineMinThrottle: minThrottle,
+          engineRestarts: 3,
+          hasGridFins: true,
+          hasRadarAltimeter: true,
+          gpsSatCount: 4,
+        },
+        landingPropellantKg: 16_000,
+      });
+      expect(sim.capabilities.canHover).toBe(false);
+      expect(sim.capabilities.requiresHoverslam).toBe(true);
+
+      const landed = sim.runUntilComplete();
+      expect(landed.outcome).toBe('recovered-barge');
+      expect(landed.recoveredUpright).toBe(true);
+      expect(landed.touchdownSpeedMS).toBeLessThan(4.5);
+      expect(landed.missDistanceM).toBeLessThanOrEqual(BARGE_DECK_RADIUS_M);
+    }
+
+    const noRestartHighT = new BoosterRecoverySim({
+      mode: 'barge-propulsive',
+      hardware: { engineMinThrottle: 0.80, engineRestarts: 0, hasGridFins: true, hasRadarAltimeter: true, gpsSatCount: 4 },
+      landingPropellantKg: 16_000,
+    }).runUntilComplete();
+    expect(noRestartHighT.outcome).toBe('impact-destroyed');
+
+    const noFuelHighT = new BoosterRecoverySim({
+      mode: 'barge-propulsive',
+      hardware: { engineMinThrottle: 0.95, engineRestarts: 3, hasGridFins: true, hasRadarAltimeter: true, gpsSatCount: 4 },
+      landingPropellantKg: 0,
+    }).runUntilComplete();
+    expect(noFuelHighT.outcome).toBe('impact-destroyed');
+  });
+
   it('cuts peak entry heat flux and dynamic pressure when supersonic entry burn executes', () => {
     const withEntryBurn = new BoosterRecoverySim({
       mode: 'barge-propulsive',

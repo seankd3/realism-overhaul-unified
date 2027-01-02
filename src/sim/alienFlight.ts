@@ -238,8 +238,13 @@ export class AlienFlightSim {
     this.reset();
   }
 
+  private surfaceFloorAt(e: number, n: number): number {
+    const elev = this.env.elevationAt(e, n);
+    return this.env.worldId === 'veridis' ? Math.max(0, elev) : elev;
+  }
+
   reset(): void {
-    const groundM = this.env.elevationAt(this.startEastM, this.startNorthM);
+    const groundM = this.surfaceFloorAt(this.startEastM, this.startNorthM);
     this.pos.set([this.startEastM, this.startNorthM, groundM]); this.vel.set([0, 0, 0]);
     this.s = {
       simTimeSec: 0, phase: 'ground', onGround: true, pitchRad: this.isHorizontal ? 0 : Math.PI / 2, headingRad: this.startHeadingRad, bankRad: 0,
@@ -313,13 +318,14 @@ export class AlienFlightSim {
 
     const ax = fx / mass, ay = fy / mass, az = fz / mass;
     const nvx = vx + ax * dt, nvy = vy + ay * dt, nvz = s.onGround ? 0 : vz + az * dt;
-    const ne = e + (vx + nvx) * 0.5 * dt, nn = n + (vy + nvy) * 0.5 * dt, ng = this.env.elevationAt(ne, nn);
+    const ne = e + (vx + nvx) * 0.5 * dt, nn = n + (vy + nvy) * 0.5 * dt, ng = this.surfaceFloorAt(ne, nn);
     let nAlt = s.onGround ? ng : alt + (vz + nvz) * 0.5 * dt;
     s.gLoad = Math.hypot(ax, ay, az + g) / STANDARD_GRAVITY_MS2;
     this.vel.set([nvx, nvy, nvz]);
-    if (!s.onGround && nAlt <= ng && nvz <= 0) {
+    if (!s.onGround && nAlt <= ng) {
       s.touchdownVerticalSpeedMS = nvz; s.touchdownHorizontalSpeedMS = Math.hypot(nvx, nvy);
-      nAlt = ng; this.vel[2] = 0; if (!this.isHorizontal) { this.vel[0] = 0; this.vel[1] = 0; }
+      nAlt = ng; this.vel[2] = 0;
+      if (!this.isHorizontal) { this.vel[0] = 0; this.vel[1] = 0; s.throttle = 0; s.thrustN = 0; s.afterburnerActive = false; }
       s.onGround = true; s.phase = 'landed';
     } else if (s.onGround && this.isHorizontal && vH > 0.5) s.headingRad = Math.atan2(nvx, nvy);
     this.pos.set([ne, nn, nAlt]); s.simTimeSec += dt;
@@ -328,7 +334,13 @@ export class AlienFlightSim {
   }
 
   step(control: AlienFlightControl, dtSec = FIXED_DT_SEC): AlienFlightSnapshot {
-    if (dtSec > 0) for (let i = 0, n = Math.max(1, Math.round(dtSec / FIXED_DT_SEC)), dt = dtSec / n; i < n; i++) this.stepFixed(control, dt);
+    if (dtSec > 0) {
+      const wasAirborne = !this.s.onGround;
+      for (let i = 0, n = Math.max(1, Math.round(dtSec / FIXED_DT_SEC)), dt = dtSec / n; i < n; i++) {
+        this.stepFixed(control, dt);
+        if (wasAirborne && !this.isHorizontal && this.s.phase === 'landed') break;
+      }
+    }
     return this.getSnapshot();
   }
 
@@ -338,7 +350,7 @@ export class AlienFlightSim {
     const bench = computeBenchmarks(this.env, this.blueprint, this.stage, this.aero, this.pos[2]!, this.stage.burnoutMassKg + this.s.propellantKg, this.env.terrainAt(this.pos[0]!, this.pos[1]!).frictionCoeff);
     const vRot = Number.isFinite(bench.liftoffSpeedMS) ? bench.liftoffSpeedMS * 0.86 : 60;
     for (let i = 0, n = Math.ceil((opts.maxTimeSec ?? 45) / FIXED_DT_SEC); i < n; i++) {
-      const agl = Math.max(0, this.pos[2]! - this.env.elevationAt(this.pos[0]!, this.pos[1]!));
+      const agl = Math.max(0, this.pos[2]! - this.surfaceFloorAt(this.pos[0]!, this.pos[1]!));
       if (!this.s.onGround && agl >= targetAgl) break;
       const pitchTargetRad = this.s.onGround ? (Math.hypot(this.vel[0]!, this.vel[1]!) >= vRot ? climbPitch : 0) : climbPitch;
       this.stepFixed({ throttle: thr, pitchTargetRad, bankTargetRad: !this.s.onGround && agl > 60 ? bankRad : 0 }, FIXED_DT_SEC);
@@ -352,7 +364,7 @@ export class AlienFlightSim {
     const tE = opts.targetEastM ?? 350, tN = opts.targetNorthM ?? 80, apex = opts.apexAglM ?? 110, minThr = this.stage.engines[0]?.minThrottle ?? 0.1;
     let reachedApex = false, descending = false;
     for (let i = 0, n = Math.ceil((opts.maxTimeSec ?? 120) / FIXED_DT_SEC); i < n && this.s.phase !== 'landed'; i++) {
-      const e = this.pos[0]!, no = this.pos[1]!, alt = this.pos[2]!, agl = Math.max(0, alt - this.env.elevationAt(e, no));
+      const e = this.pos[0]!, no = this.pos[1]!, alt = this.pos[2]!, agl = Math.max(0, alt - this.surfaceFloorAt(e, no));
       const dx = tE - e, dy = tN - no, dist = Math.hypot(dx, dy);
       if (agl >= apex * 0.9) reachedApex = true;
       if (reachedApex && dist < 45) descending = true;
@@ -372,7 +384,7 @@ export class AlienFlightSim {
   }
 
   getSnapshot(): AlienFlightSnapshot {
-    const eastM = this.pos[0]!, northM = this.pos[1]!, altitudeM = this.pos[2]!, groundElevationM = this.env.elevationAt(eastM, northM);
+    const eastM = this.pos[0]!, northM = this.pos[1]!, altitudeM = this.pos[2]!, groundElevationM = this.surfaceFloorAt(eastM, northM);
     const horizontalSpeedMS = Math.hypot(this.vel[0]!, this.vel[1]!), verticalSpeedMS = this.vel[2]!;
     return {
       ...this.s, worldId: this.env.worldId, craftId: this.blueprint.customId ?? this.blueprint.id,

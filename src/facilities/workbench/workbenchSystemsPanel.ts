@@ -13,13 +13,19 @@ import {
   type SpacecraftSystemsDesign,
   type SpacecraftSystemsEvaluation,
 } from '../../program/spacecraftSystems.ts';
-import type { WorkbenchDesign, WorkbenchDesignEvaluation } from './workbenchModel.ts';
+import {
+  deriveRailBase,
+  sanitizeWorkbenchSpec,
+  syncSpecFromSlots,
+  type WorkbenchDesign,
+  type WorkbenchDesignEvaluation,
+  type WorkbenchSystemsConfig,
+} from './workbenchModel.ts';
 
 export interface WorkbenchSystemsPanelState {
   readonly design: WorkbenchDesign;
   readonly evaluation: WorkbenchDesignEvaluation;
   readonly capabilities: ProgramCapabilities;
-  readonly overrides: Partial<SpacecraftSystemsDesign>;
   readonly lastAbortResult: LaunchEscapeResult | null;
 }
 
@@ -37,8 +43,11 @@ const POWER_OPTIONS: readonly [PowerSourceKind, string][] = [
   ['solar', 'Power: Solar Array'], ['fuel-cell', 'Power: Fuel Cell'],
   ['rtg', 'Power: RTG Isotope'], ['battery-only', 'Power: Battery Only'],
 ];
-const ECLSS_OPTIONS: readonly [EclssMode, string][] = [
-  ['lioh-open', 'ECLSS: LiOH Open'], ['regenerative-closed', 'ECLSS: Regen Closed'], ['none', 'ECLSS: Uncrewed'],
+const CREWED_ECLSS_OPTIONS: readonly [EclssMode, string][] = [
+  ['lioh-open', 'ECLSS: LiOH Open'], ['regenerative-closed', 'ECLSS: Regen Closed'],
+];
+const UNCREWED_ECLSS_OPTIONS: readonly [EclssMode, string][] = [
+  ['none', 'ECLSS: Uncrewed'],
 ];
 const RADIO_OPTIONS: readonly [RadioClass, string][] = (
   ['vhf-omni', 'sband-medium', 'xband-dish', 'deep-space-ka'] as const
@@ -72,37 +81,58 @@ function makeSelect(
   return sel;
 }
 
-/** Single-source-of-truth derivation & evaluation backed by spacecraftSystems.ts. */
+/** Single-source-of-truth derivation & evaluation backed directly by WorkbenchDesign + spacecraftSystems.ts. */
 export function computeWorkbenchSystems(
   design: WorkbenchDesign,
   capabilities: ProgramCapabilities,
-  overrides: Partial<SpacecraftSystemsDesign> = {},
 ): ComputedWorkbenchSystems {
   const { design: sysDesign, workbench } = deriveSpacecraftSystemsFromWorkbench(
     design.spec,
     capabilities,
-    { buses: design.buses, overrides },
+    { buses: design.buses, ...(design.systems ? { systems: design.systems } : {}) },
   );
   const evaluation = evaluateSpacecraftSystems(sysDesign, {}, workbench);
   return { design: sysDesign, evaluation };
 }
 
-/** Applies sensible default generator capacity when the player switches power sources. */
-export function normalizeSystemsPatch(
-  current: SpacecraftSystemsDesign,
+/** Routes shared Tab 4 controls to WorkbenchDesign.buses/spec and persists new fields on WorkbenchDesign.systems. */
+export function applyWorkbenchSystemsPatch(
+  design: WorkbenchDesign,
   patch: Partial<SpacecraftSystemsDesign>,
-): Partial<SpacecraftSystemsDesign> {
-  const next: Partial<SpacecraftSystemsDesign> = { ...patch };
-  if (patch.powerSource === 'solar' && current.solarWatts <= 0 && patch.solarWatts === undefined) {
-    return { ...next, solarWatts: 1_800, batteryKwh: Math.max(current.batteryKwh, 2.4) };
+): WorkbenchDesign {
+  const buses = {
+    ...design.buses,
+    ...(patch.busRedundancy !== undefined ? { powerRedundant: patch.busRedundancy === 'dual-bus' } : {}),
+    ...(patch.coolantLoops !== undefined ? { coolantLoop: patch.coolantLoops >= 2 } : {}),
+  };
+
+  let spec = design.spec;
+  let specChanged = false;
+  if (patch.eclssMode === 'lioh-open' && spec.eclss !== 'expendable') {
+    spec = sanitizeWorkbenchSpec({ ...spec, eclss: 'expendable' });
+    specChanged = true;
+  } else if (patch.eclssMode === 'regenerative-closed' && spec.eclss !== 'regenerative') {
+    spec = sanitizeWorkbenchSpec({ ...spec, eclss: 'regenerative' });
+    specChanged = true;
   }
-  if (patch.powerSource === 'fuel-cell' && current.fuelCellWatts <= 0 && patch.fuelCellWatts === undefined) {
-    return { ...next, fuelCellWatts: 1_200 };
-  }
-  if (patch.powerSource === 'rtg' && current.rtgWatts <= 0 && patch.rtgWatts === undefined) {
-    return { ...next, rtgWatts: 650 };
-  }
-  return next;
+
+  const nextSystems: Partial<WorkbenchSystemsConfig> = {
+    ...design.systems,
+    ...(patch.powerSource !== undefined ? { powerSource: patch.powerSource } : {}),
+    ...(patch.radiatorAreaM2 !== undefined ? { radiatorAreaM2: patch.radiatorAreaM2 } : {}),
+    ...(patch.radioClass !== undefined ? { radioClass: patch.radioClass } : {}),
+    ...(patch.abortSystem !== undefined ? { abortSystem: patch.abortSystem } : {}),
+    ...(patch.eclssRedundancy !== undefined ? { eclssRedundancy: patch.eclssRedundancy } : {}),
+    ...(patch.qualificationHours !== undefined ? { qualificationHours: patch.qualificationHours } : {}),
+  };
+
+  const updated: WorkbenchDesign = {
+    ...design,
+    spec,
+    buses,
+    ...(Object.keys(nextSystems).length > 0 ? { systems: nextSystems } : {}),
+  };
+  return specChanged ? syncSpecFromSlots({ ...updated, railBase: deriveRailBase(spec, design.slots) }) : updated;
 }
 
 /** Evaluates pad launch escape dynamics directly from current capsule wet mass & abort hardware. */
@@ -110,37 +140,23 @@ export function runWorkbenchPadAbortTest(
   abortSystem: AbortSystemKind,
   capsuleMassKg: number,
 ): LaunchEscapeResult {
-  const sizedLesThrustN = abortSystem === 'launch-escape-tower'
-    ? Math.min(900_000, Math.max(40_000, Math.round(capsuleMassKg * 11.5 * 9.80665)))
-    : undefined;
   return evaluateLaunchEscape({
     abortSystem,
     capsuleMassKg,
     boosterAccelG: 0,
     dynamicPressureKpa: 0,
     altitudeM: 0,
-    ...(sizedLesThrustN !== undefined ? { escapeThrustN: sizedLesThrustN } : {}),
   });
 }
 
-/** Renders Tab 4 ("4. Systems & ECLSS") inside the Workbench deck. */
-export function renderWorkbenchSystemsTab(
-  container: HTMLElement,
+/** Updates only the live Tab 4 reliability + 4-metric readout card in place without touching controls. */
+export function updateWorkbenchSystemsReadout(
+  readoutHost: HTMLElement,
   state: WorkbenchSystemsPanelState,
-  cb: WorkbenchSystemsPanelCallbacks,
 ): void {
-  const { design: sys, evaluation: ev } = computeWorkbenchSystems(
-    state.design,
-    state.capabilities,
-    state.overrides,
-  );
+  const { evaluation: ev } = computeWorkbenchSystems(state.design, state.capabilities);
   const { power, thermal, eclss, comms, reliabilityVerdict: rel } = ev;
 
-  const update = (patch: Partial<SpacecraftSystemsDesign>) => {
-    cb.onUpdateSystems(normalizeSystemsPatch(sys, patch));
-  };
-
-  // 1. Fair Zero-RNG Reliability Card + Live 4-Metric Systems Readout
   const summaryCard = el('section', 'km-wb-card');
   const head = el('h3', '', 'Deep Spacecraft Systems · Zero-RNG');
   head.append(el('span', `km-wb-badge ${rel.provenSafe ? 'is-good' : ''}`,
@@ -181,37 +197,61 @@ export function renderWorkbenchSystemsTab(
     statGrid.append(cell);
   }
   summaryCard.append(statGrid);
-  container.append(summaryCard);
+  readoutHost.replaceChildren(summaryCard);
+}
 
-  // 2. Power, Radiators, ECLSS, Radio & Qualification Controls
+/** Renders Tab 4 ("4. Systems & ECLSS") with separated live readout and interactive controls containers. */
+export function renderWorkbenchSystemsTab(
+  container: HTMLElement,
+  state: WorkbenchSystemsPanelState,
+  cb: WorkbenchSystemsPanelCallbacks,
+): HTMLDivElement {
+  const { design: sys } = computeWorkbenchSystems(state.design, state.capabilities);
+
+  // 1. Live Readout Container (updated in place while dragging range sliders)
+  const readoutHost = el('div', 'km-wb-sys-readout');
+  readoutHost.dataset.wbSysReadout = 'live';
+  updateWorkbenchSystemsReadout(readoutHost, state);
+
+  // 2. Interactive Controls Container (never torn down while dragging a focused slider)
+  const controlsHost = el('div', 'km-wb-sys-controls');
+  controlsHost.dataset.wbSysControls = 'live';
+
   const ctrlCard = el('section', 'km-wb-card');
   ctrlCard.append(el('h3', '', 'Power · Thermal · ECLSS · Comms'));
 
   const rowPower = el('div', 'km-wb-grid2');
-  const powerSel = makeSelect(POWER_OPTIONS, sys.powerSource, v => update({ powerSource: v as PowerSourceKind }), 'Power Source');
+  const powerSel = makeSelect(POWER_OPTIONS, sys.powerSource, v => cb.onUpdateSystems({ powerSource: v as PowerSourceKind }), 'Power Source');
   powerSel.dataset.wbSysCtrl = 'power-source';
   const busBtn = el('button', `km-wb-toggle ${sys.busRedundancy === 'dual-bus' ? 'is-on' : 'is-off'}`,
     sys.busRedundancy === 'dual-bus' ? 'Dual-Bus' : 'Single-String');
   busBtn.type = 'button'; busBtn.dataset.wbSysCtrl = 'bus-redundancy';
-  busBtn.addEventListener('click', () => update({ busRedundancy: sys.busRedundancy === 'dual-bus' ? 'single-string' : 'dual-bus' }));
+  busBtn.addEventListener('click', () => cb.onUpdateSystems({ busRedundancy: sys.busRedundancy === 'dual-bus' ? 'single-string' : 'dual-bus' }));
   rowPower.append(powerSel, busBtn);
 
   const rowEclss = el('div', 'km-wb-grid2');
-  const eclssSel = makeSelect(ECLSS_OPTIONS, sys.eclssMode, v => update({ eclssMode: v as EclssMode }), 'ECLSS Mode');
+  const crewed = state.design.spec.seats > 0;
+  const eclssSel = makeSelect(
+    crewed ? CREWED_ECLSS_OPTIONS : UNCREWED_ECLSS_OPTIONS,
+    sys.eclssMode,
+    v => cb.onUpdateSystems({ eclssMode: v as EclssMode }),
+    'ECLSS Mode',
+  );
+  eclssSel.disabled = !crewed;
   eclssSel.dataset.wbSysCtrl = 'eclss-mode';
   const eclssRedBtn = el('button', `km-wb-toggle ${sys.eclssRedundancy === 'redundant' ? 'is-on' : 'is-off'}`,
     sys.eclssRedundancy === 'redundant' ? 'ECLSS Redundant' : 'ECLSS Single');
   eclssRedBtn.type = 'button'; eclssRedBtn.dataset.wbSysCtrl = 'eclss-redundancy';
-  eclssRedBtn.addEventListener('click', () => update({ eclssRedundancy: sys.eclssRedundancy === 'redundant' ? 'single' : 'redundant' }));
+  eclssRedBtn.addEventListener('click', () => cb.onUpdateSystems({ eclssRedundancy: sys.eclssRedundancy === 'redundant' ? 'single' : 'redundant' }));
   rowEclss.append(eclssSel, eclssRedBtn);
 
   const rowComms = el('div', 'km-wb-grid2');
-  const radioSel = makeSelect(RADIO_OPTIONS, sys.radioClass, v => update({ radioClass: v as RadioClass }), 'Radio Class');
+  const radioSel = makeSelect(RADIO_OPTIONS, sys.radioClass, v => cb.onUpdateSystems({ radioClass: v as RadioClass }), 'Radio Class');
   radioSel.dataset.wbSysCtrl = 'radio-class';
   const loopsBtn = el('button', `km-wb-toggle ${sys.coolantLoops === 2 ? 'is-on' : 'is-off'}`,
     sys.coolantLoops === 2 ? '2 Coolant Loops' : '1 Coolant Loop');
   loopsBtn.type = 'button'; loopsBtn.dataset.wbSysCtrl = 'coolant-loops';
-  loopsBtn.addEventListener('click', () => update({ coolantLoops: sys.coolantLoops === 2 ? 1 : 2 }));
+  loopsBtn.addEventListener('click', () => cb.onUpdateSystems({ coolantLoops: sys.coolantLoops === 2 ? 1 : 2 }));
   rowComms.append(radioSel, loopsBtn);
 
   const radField = el('div', 'km-wb-field');
@@ -219,12 +259,12 @@ export function renderWorkbenchSystemsTab(
   const radVal = el('b', '', `${sys.radiatorAreaM2.toFixed(1)} m²`);
   radLabel.append(el('span', '', 'Radiator Area'), radVal);
   const radInp = el('input');
-  Object.assign(radInp, { type: 'range', min: '0.5', max: '10.0', step: '0.5', value: String(sys.radiatorAreaM2) });
+  Object.assign(radInp, { type: 'range', min: '0.2', max: '10.0', step: '0.1', value: String(sys.radiatorAreaM2) });
   radInp.dataset.wbSysCtrl = 'radiator-area';
   radInp.addEventListener('input', () => {
     const area = Number(radInp.value);
     radVal.textContent = `${area.toFixed(1)} m²`;
-    update({ radiatorAreaM2: area });
+    cb.onUpdateSystems({ radiatorAreaM2: area });
   });
   radField.append(radLabel, radInp);
 
@@ -234,16 +274,16 @@ export function renderWorkbenchSystemsTab(
   qualBtn.type = 'button';
   qualBtn.dataset.wbSysCtrl = 'qualification';
   qualBtn.addEventListener('click', () =>
-    update({ qualificationHours: isQual ? 0 : QUALIFICATION_PROVEN_HOURS }));
+    cb.onUpdateSystems({ qualificationHours: isQual ? 0 : QUALIFICATION_PROVEN_HOURS }));
 
   ctrlCard.append(rowPower, radField, rowEclss, rowComms, qualBtn);
-  container.append(ctrlCard);
+  controlsHost.append(ctrlCard);
 
   // 3. Launch Escape System (LES) Pad Abort Card
   const lesCard = el('section', 'km-wb-card');
   lesCard.append(el('h3', '', 'Launch Escape System (LES)'));
   const rowLes = el('div', 'km-wb-grid2');
-  const abortSel = makeSelect(ABORT_OPTIONS, sys.abortSystem, v => update({ abortSystem: v as AbortSystemKind }), 'Abort System');
+  const abortSel = makeSelect(ABORT_OPTIONS, sys.abortSystem, v => cb.onUpdateSystems({ abortSystem: v as AbortSystemKind }), 'Abort System');
   abortSel.dataset.wbSysCtrl = 'abort-system';
   const testBtn = el('button', 'km-wb-les-btn', 'Test Pad LES Abort');
   testBtn.type = 'button'; testBtn.dataset.wbSysAction = 'test-les';
@@ -258,5 +298,8 @@ export function renderWorkbenchSystemsTab(
     ? `${res.survived ? 'CREW SURVIVED' : res.outcome.toUpperCase()} · Pull-Away ${res.peakPullAwayG.toFixed(1)} g · 2s Clear ${Math.round(res.separationClearance2sM)} m`
     : `Capsule ${Math.round(state.evaluation.totalWetMassKg)} kg · Click Test Pad LES Abort to check separation.`;
   lesCard.append(lesOut);
-  container.append(lesCard);
+  controlsHost.append(lesCard);
+
+  container.append(readoutHost, controlsHost);
+  return readoutHost;
 }

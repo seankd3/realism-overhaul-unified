@@ -83,10 +83,14 @@ export function mountAlienScene(ctx: SceneMountContext): MountedScene {
   const plumeProxy = { thrustN: 0, ispS: 0, simTimeSec: 0 };
   const events = new AbortController();
   const sig = { signal: events.signal };
+  const surfaceFloorY = (e: number, n: number) => {
+    const elev = alienElevationM(worldId, e, n);
+    return worldId === 'veridis' ? Math.max(0, elev) : elev;
+  };
   const orbit = createStageOrbitCamera(canvas, camera, {
     initial: CAMERA_PRESETS[worldId],
     minElevation: -0.05, maxElevation: 1.15, minDistance: 10, maxDistance: 120,
-    minYAt: (x, z) => alienElevationM(worldId, x, -z) + 1.5,
+    minYAt: (x, z) => surfaceFloorY(x, -z) + 1.5,
   });
 
   const hud = document.createElement('section');
@@ -171,21 +175,18 @@ export function mountAlienScene(ctx: SceneMountContext): MountedScene {
       craftFrame.quaternion.copy(tiltQuat).multiply(ENU_TO_VIEW);
     }
 
-    const groundY = alienElevationM(worldId, s.eastM, s.northM);
+    const groundY = surfaceFloorY(s.eastM, s.northM);
     craftFrame.position.set(s.eastM, groundY + s.aglM + groundOffsetM, -s.northM);
     atmo = alienAtmosphereAt(worldId, s.altitudeM);
 
-    const engineCutoff = s.phase === 'landed' || (s.phase === 'ground' && s.throttle <= 0);
-    const activeThrustN = engineCutoff ? 0 : s.thrustN;
-    const activeThrottle = engineCutoff ? 0 : s.throttle;
     if (activePlume) {
-      plumeProxy.thrustN = activeThrustN;
+      plumeProxy.thrustN = s.thrustN;
       plumeProxy.ispS = s.ispS;
       plumeProxy.simTimeSec = s.simTimeSec;
       activePlume.update(plumeProxy as unknown as SimSnapshot, atmo.pressurePa);
       updatePlumeWebGL?.(s.simTimeSec);
     }
-    activeVessel?.setEngineVisual(activeThrustN > 0 ? activeThrottle : 0, activeThrottle * 0.65);
+    activeVessel?.setEngineVisual(s.thrustN > 0 ? s.throttle : 0, s.throttle * 0.65);
 
     targetPos.set(craftFrame.position.x, craftFrame.position.y + 1.4, craftFrame.position.z);
     orbit.update(dtSec, targetPos);
@@ -264,7 +265,7 @@ export function mountAlienScene(ctx: SceneMountContext): MountedScene {
     vessel.plumeAnchor.add(plume);
     activePlume = plume;
 
-    siteElevationM = alienElevationM(worldId, 0, 0);
+    siteElevationM = surfaceFloorY(0, 0);
     suitability = evaluateAlienAircraftSuitability(worldId, bp, siteElevationM, propFraction);
     jetSuitability = isVeridis ? suitability : evaluateAlienAircraftSuitability(worldId, XPLANE_0, siteElevationM, 1);
     sim = new AlienFlightSim({ worldId, blueprint: bp, propellantFraction: propFraction });

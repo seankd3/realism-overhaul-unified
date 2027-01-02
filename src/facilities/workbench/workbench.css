@@ -279,6 +279,13 @@
 }
 .km-wb-risk-list li.is-crit { color: var(--red); }
 
+.km-wb-sys-readout,
+.km-wb-sys-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .km-wb-sys-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .km-wb-sys-cell {
   background: #14181b;

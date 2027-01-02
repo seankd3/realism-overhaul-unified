@@ -1,5 +1,5 @@
 import {
-  InstancedMesh, Material, MathUtils, Mesh, Object3D, PerspectiveCamera, Vector3,
+  InstancedMesh, Line, LineSegments, Material, MathUtils, Mesh, Object3D, PerspectiveCamera, Vector3,
 } from 'three/webgpu';
 import { MATERIAL_IDS } from '../data/materials.ts';
 import { getMaterial } from '../hardware/materials.ts';
@@ -44,7 +44,7 @@ export function disposeOwnedTree(root: Object3D, extraKeep?: ReadonlySet<Materia
   const toDispose = new Set<Material>();
   root.traverse((node) => {
     if (node instanceof InstancedMesh) node.dispose();
-    if (node instanceof Mesh) {
+    if (node instanceof Mesh || node instanceof Line || node instanceof LineSegments) {
       node.geometry.dispose();
       for (const mat of [node.material].flat()) {
         if (mat && !keep.has(mat) && !extraKeep?.has(mat)) toDispose.add(mat);
