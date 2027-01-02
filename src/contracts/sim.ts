@@ -1,19 +1,5 @@
-import type { CraftId, PropulsionKind } from './hardware.ts';
-import type { SiteId } from './world.ts';
-
-export interface EngineSimSpec {
-  readonly id: string;
-  readonly kind: PropulsionKind;
-  readonly maxThrustVacN: number;
-  readonly maxThrustSLN: number;
-  readonly ispVacS: number;
-  readonly ispSLS: number;
-  readonly exitAreaM2: number;
-  readonly minThrottle: number;
-  readonly afterburnerMultiplier?: number;
-  readonly maxMach?: number;
-  readonly serviceCeilingM?: number;
-}
+import type { CraftId } from './hardware.ts';
+import type { SiteId, Vec3Tuple } from './world.ts';
 
 export interface EngineEvalInput {
   readonly throttle: number;
@@ -41,13 +27,8 @@ export interface AeroStateInput {
   readonly pitchCmd: number;
   readonly rollCmd: number;
   readonly yawCmd: number;
-  readonly referenceAreaM2: number;
-  readonly referenceChordM: number;
-  readonly wingAspectRatio: number;
-  readonly wingSweepRad: number;
-  readonly zeroLiftDragCoeff: number;
-  readonly criticalAlphaRad: number;
-  readonly noseRadiusM: number;
+  readonly centerOfMassBodyM: Vec3Tuple;
+  readonly omegaBodyRadS: Vec3Tuple;
 }
 
 export interface AeroForcesResult {
@@ -106,13 +87,30 @@ export interface SimCommand {
   readonly pitch: number;
   readonly yaw: number;
   readonly roll: number;
+  /** Normalized additive pitch trim, held until changed. */
+  readonly trim: number;
+  /** One-shot activation of the current stage (ignition and automatic clamp release). */
+  readonly stage: boolean;
   readonly ignite: boolean;
   readonly releaseClamps: boolean;
   readonly brakes: boolean;
   readonly gearDown: boolean;
   readonly timeWarp: number;
+  /** One-shot return to the selected site and initial vehicle state. */
   readonly reset: boolean;
 }
+
+export function initialCommand(craft: CraftId, autostart = false): SimCommand {
+  return {
+    throttle: autostart ? 1 : 0, pitch: 0, yaw: 0, roll: 0, stage: false, trim: 0,
+    ignite: autostart, releaseClamps: autostart || craft === 'xplane-0',
+    gearDown: craft === 'xplane-0', brakes: false, timeWarp: 1, reset: false,
+  };
+}
+
+export type FlightRequest =
+  | { readonly type: 'start'; readonly site: SiteId; readonly craft: CraftId }
+  | { readonly type: 'advance'; readonly commands: readonly SimCommand[] };
 
 export type FlightPhase =
   | 'pad-clamped'
@@ -130,9 +128,13 @@ export interface SimSnapshot {
   readonly phase: FlightPhase;
   readonly posEciM: Float64Array;
   readonly velEciMS: Float64Array;
-  readonly posLocalEnuM: Float64Array;
-  readonly velSurfaceEnuMS: Float64Array;
-  readonly quatEnu: Float64Array;
+  readonly positionSiteEnuM: Float64Array;
+  readonly velocityLocalEnuMS: Float64Array;
+  readonly omegaBodyRadS: Float64Array;
+  /** Body-to-frame rotations, xyzw. Local ENU follows the current subsatellite point. */
+  readonly quatEci: Float64Array;
+  readonly quatLocalEnu: Float64Array;
+  readonly ambientPressurePa: number;
   readonly latRad: number;
   readonly lonRad: number;
   readonly altitudeM: number;
@@ -147,6 +149,9 @@ export interface SimSnapshot {
   readonly dynamicPressurePa: number;
   readonly stagnationHeatFluxWM2: number;
   readonly gLoad: number;
+  readonly pitch: number;
+  readonly yaw: number;
+  readonly roll: number;
   readonly throttle: number;
   readonly thrustN: number;
   readonly ispS: number;

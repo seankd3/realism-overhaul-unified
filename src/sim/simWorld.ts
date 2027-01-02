@@ -1,18 +1,18 @@
-import type { CraftId, VesselBlueprint } from '../contracts/hardware.ts';
+import type { CraftId, EngineSpec, VesselBlueprint } from '../contracts/hardware.ts';
 import type {
-  EngineSimSpec,
   FlightPhase,
   IAeroSolver,
   IOrbitalPropagator,
   SimCommand,
   SimSnapshot,
 } from '../contracts/sim.ts';
+import { initialCommand } from '../contracts/sim.ts';
 import type { IWorldQuery, SiteId } from '../contracts/world.ts';
 import { CRAFT_BLUEPRINTS, summarizeBlueprintMass } from '../data/craft.ts';
-import { EARTH_BODY, STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
-import { aeroForcesToBodyVector, FarAeroSolver } from './aero.ts';
+import { CLAMP_CLEARANCE_M, EARTH_BODY, STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
+import { aeroForcesToBodyVector, FarAeroSolver, windFrame } from './aero.ts';
 import {
-  atmosphereVelocityEci,
+  atmosphereVelocityEci, footprintHeight, surfaceGravity,
   computeLocalSurfaceFrame,
   enforceSurfaceBoundary,
   resolveGroundContact,
@@ -20,7 +20,7 @@ import {
 } from './contact.ts';
 import {
   computeEnuBasisInEci,
-  cross3,
+  composeQuat, cross3, enuRotation, localAttitude, type Quat,
   DEG_TO_RAD,
   dot3,
   ecefToEci,
@@ -33,7 +33,8 @@ import {
   rotateVecByQuatInverse,
 } from './coords.ts';
 import { OrbitalPropagator } from './nbody.ts';
-import { evaluateEngine } from './propulsion.ts';
+import { compileAeroModel, massProperties } from './geometry.ts';
+import { integrateBurn } from './propulsion.ts';
 import { WorldQuery } from './worldQuery.ts';
 
 export interface SimWorldConfig {
@@ -63,13 +64,6 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
-function defaultCommand(isPad: boolean): SimCommand {
-  return {
-    throttle: 0, pitch: 0, yaw: 0, roll: 0,
-    ignite: false, releaseClamps: !isPad, brakes: false, gearDown: !isPad, timeWarp: 1, reset: false,
-  };
-}
-
 function emptyTelemetry(): TelemetryCache {
   return {
     mach: 0,
@@ -86,7 +80,7 @@ function emptyTelemetry(): TelemetryCache {
 
 export class SimWorld {
   private readonly blueprint: VesselBlueprint;
-  private readonly engineSpec: EngineSimSpec;
+  private readonly engineSpec: EngineSpec;
   private readonly siteId: SiteId;
   private readonly worldQuery: IWorldQuery;
   private readonly propagator: IOrbitalPropagator;
@@ -98,7 +92,7 @@ export class SimWorld {
 
   private readonly stateEci = new Float64Array(6);
   private readonly siteOriginEcef: [number, number, number] = [0, 0, 0];
-  private quatEnu: [number, number, number, number] = [0, 0, 0, 1];
+  private quatEci: Quat = [0, 0, 0, 1];
   private omegaBody: [number, number, number] = [0, 0, 0];
 
   private simTimeSec = 0;
@@ -120,14 +114,14 @@ export class SimWorld {
     this.siteId = config.siteId ?? this.blueprint.defaultSite;
     this.worldQuery = config.worldQuery ?? new WorldQuery();
     this.propagator = config.propagator ?? new OrbitalPropagator(this.worldQuery);
-    this.aeroSolver = config.aeroSolver ?? new FarAeroSolver();
+    this.aeroSolver = config.aeroSolver ?? new FarAeroSolver(compileAeroModel(this.blueprint));
 
     const mass = summarizeBlueprintMass(this.blueprint);
     this.dryMassKg = mass.dryMassKg;
     this.propellantCapacityKg = mass.propellantCapacityKg;
     this.initialEpochSec = config.epochSec ?? 0;
 
-    this.command = defaultCommand(this.blueprint.initialOrientation === 'vertical-pad');
+    this.command = initialCommand(this.blueprint.id);
     this.reset();
   }
 
@@ -136,18 +130,19 @@ export class SimWorld {
   }
 
   applyCommand(partial: Partial<SimCommand>): void {
+    if (partial.reset) return this.reset();
     this.command = {
       ...this.command,
       ...partial,
-      throttle: clamp(partial.throttle ?? this.command.throttle, 0, 1),
+      stage: false,
+      ...(partial.stage && { ignite: true, releaseClamps: true }),
+      trim: clamp(partial.trim ?? this.command.trim, -1, 1),
+      throttle: clamp(partial.throttle ?? (partial.stage ? 1 : this.command.throttle), 0, 1),
       pitch: clamp(partial.pitch ?? this.command.pitch, -1, 1),
       yaw: clamp(partial.yaw ?? this.command.yaw, -1, 1),
       roll: clamp(partial.roll ?? this.command.roll, -1, 1),
       timeWarp: Math.max(1, partial.timeWarp ?? this.command.timeWarp),
     };
-    if (partial.reset) {
-      this.reset();
-    }
   }
 
   reset(): void {
@@ -162,10 +157,18 @@ export class SimWorld {
     this.clampsAttached = isPad;
     this.onGround = true;
     this.omegaBody = [0, 0, 0];
-    this.command = defaultCommand(isPad);
+    this.command = initialCommand(this.blueprint.id);
     this.telemetry = emptyTelemetry();
 
-    const startAltM = site.elevationM + (isPad ? 0 : this.blueprint.gearHeightM);
+    const headingRad = site.headingDeg * DEG_TO_RAD;
+    const fwdHoriz: [number, number, number] = [Math.sin(headingRad), Math.cos(headingRad), 0];
+    const zBody: [number, number, number] = isPad ? [0, 0, 1] : fwdHoriz;
+    const yBody: [number, number, number] = isPad ? fwdHoriz : [0, 0, 1];
+    const local = quatFromBasis(normalize3(cross3(yBody, zBody)), yBody, zBody);
+    const basis = computeEnuBasisInEci(latRad, lonRad, EARTH_BODY.rotationRateRadS * this.epochSec);
+    this.quatEci = composeQuat(enuRotation(basis), local);
+    const startAltM = site.elevationM + footprintHeight(this.blueprint, !isPad, site.surfaceType === 'pad', local)
+      + (isPad ? CLAMP_CLEARANCE_M : 0);
     this.maxAltitudeM = startAltM;
 
     const originEcef = geodeticToEcef(latRad, lonRad, site.elevationM, EARTH_BODY.radiusM);
@@ -175,12 +178,6 @@ export class SimWorld {
     const posEci = ecefToEci(posEcef, EARTH_BODY.rotationRateRadS * this.epochSec);
     const velAtm = atmosphereVelocityEci(posEci);
     this.stateEci.set([posEci[0], posEci[1], posEci[2], velAtm[0], velAtm[1], velAtm[2]]);
-
-    const headingRad = site.headingDeg * DEG_TO_RAD;
-    const fwdHoriz: [number, number, number] = [Math.sin(headingRad), Math.cos(headingRad), 0];
-    const zBody: [number, number, number] = isPad ? [0, 0, 1] : fwdHoriz;
-    const yBody: [number, number, number] = isPad ? fwdHoriz : [0, 0, 1];
-    this.quatEnu = quatFromBasis(normalize3(cross3(yBody, zBody)), yBody, zBody);
   }
 
   step(dtSec: number): void {
@@ -198,140 +195,64 @@ export class SimWorld {
   private stepOnce(dtSec: number): void {
     const frame = computeLocalSurfaceFrame(this.stateEci, this.epochSec, this.worldQuery);
     const atmo = this.worldQuery.sampleAtmosphere('earth', frame.altM);
-    const airspeedMS = Math.hypot(frame.velSurfEnu[0], frame.velSurfEnu[1], frame.velSurfEnu[2]);
-    const mach = atmo.speedOfSoundMS > 1e-3 ? airspeedMS / atmo.speedOfSoundMS : 0;
-
-    const velBody = rotateVecByQuatInverse(frame.velSurfEnu, this.quatEnu);
-    const alphaRad = airspeedMS > 0.5 ? Math.atan2(-velBody[1], Math.max(0.5, velBody[2])) : 0;
-    const betaRad = airspeedMS > 0.5 ? Math.atan2(velBody[0], Math.max(0.5, velBody[2])) : 0;
-
-    const engineActive =
-      this.engineSpec.kind === 'rocket'
-        ? this.command.ignite && this.command.throttle > 0.01
-        : this.command.throttle > 0.01;
-    const engineOut = evaluateEngine(this.engineSpec, {
-      throttle: engineActive ? this.command.throttle : 0,
-      ambientPressurePa: atmo.pressurePa,
-      airDensityKgM3: atmo.densityKgM3,
-      mach,
-      altitudeM: frame.altM,
-      propellantAvailableKg: this.propellantKg,
-    });
-
-    const massKg = this.dryMassKg + this.propellantKg;
-    const gravEnu = eciToEnuVector(
-      this.worldQuery.computeGravityAccel(frame.posEci, this.epochSec),
-      frame.basis,
-    );
-
+    const local = localAttitude(this.quatEci, frame.basis);
+    const velocity = rotateVecByQuatInverse(frame.velRelEci, this.quatEci);
+    const { airspeedMS, alphaRad, betaRad } = windFrame(velocity);
+    const mach = atmo.speedOfSoundMS > 0 ? airspeedMS / atmo.speedOfSoundMS : 0;
+    const cmd = this.command;
+    const burn = integrateBurn(this.engineSpec, {
+      throttle: cmd.ignite || this.engineSpec.kind === 'jet' ? cmd.throttle : 0,
+      ambientPressurePa: atmo.pressurePa, airDensityKgM3: atmo.densityKgM3,
+      mach, altitudeM: frame.altM, propellantAvailableKg: this.propellantKg,
+    }, this.dryMassKg, dtSec);
+    const { midpointMassKg: mass, thrustN, ispS } = burn;
+    this.propellantKg -= burn.consumedKg;
+    const gravity = surfaceGravity(frame, this.worldQuery.computeGravityAccel(frame.posEci, this.epochSec));
+    const nextEpoch = this.epochSec + dtSec;
+    this.simTimeSec += dtSec;
     if (this.clampsAttached) {
-      this.propellantKg = Math.max(0, this.propellantKg - engineOut.massFlowKgS * dtSec);
-      this.telemetry.thrustN = engineOut.thrustN;
-      this.telemetry.ispS = engineOut.effectiveIspS;
-      const weightN = massKg * Math.max(0, -gravEnu[2]);
-      const ready =
-        this.command.releaseClamps &&
-        (!this.command.ignite || engineOut.thrustN >= weightN * 0.98);
-      if (!ready) {
-        this.simTimeSec += dtSec;
-        this.epochSec += dtSec;
-        const nextPosEci = ecefToEci(frame.posEcef, EARTH_BODY.rotationRateRadS * this.epochSec);
-        const nextVelAtm = atmosphereVelocityEci(nextPosEci);
-        this.stateEci.set([...nextPosEci, ...nextVelAtm]);
+      if (!cmd.releaseClamps || thrustN <= Math.max(0, -gravity[2] * mass)) {
+        this.telemetry = { ...emptyTelemetry(), thrustN, ispS };
+        const theta = EARTH_BODY.rotationRateRadS * nextEpoch;
+        const next = ecefToEci(frame.posEcef, theta);
+        this.stateEci.set([...next, ...atmosphereVelocityEci(next)]);
+        this.quatEci = composeQuat(enuRotation(computeEnuBasisInEci(frame.latRad, frame.lonRad, theta)), local);
+        this.epochSec = nextEpoch;
         return;
       }
       this.clampsAttached = false;
-      this.onGround = false;
     }
 
+    const fill = (mass - this.dryMassKg) / this.propellantCapacityKg;
+    const { center, inertia } = massProperties(this.blueprint, fill);
+    const pitchCmd = clamp(cmd.pitch + cmd.trim, -1, 1);
     const aero = this.aeroSolver.computeAero({
-      airspeedMS,
-      alphaRad,
-      betaRad,
-      mach,
-      densityKgM3: atmo.densityKgM3,
-      speedOfSoundMS: atmo.speedOfSoundMS,
-      pitchCmd: this.command.pitch,
-      rollCmd: this.command.roll,
-      yawCmd: this.command.yaw,
-      referenceAreaM2: this.blueprint.referenceAreaM2,
-      referenceChordM: this.blueprint.referenceChordM,
-      wingAspectRatio: this.blueprint.wingAspectRatio,
-      wingSweepRad: this.blueprint.wingSweepDeg * DEG_TO_RAD,
-      zeroLiftDragCoeff: this.blueprint.zeroLiftDragCoeff,
-      criticalAlphaRad: this.blueprint.criticalAlphaDeg * DEG_TO_RAD,
-      noseRadiusM: this.blueprint.noseRadiusM,
+      airspeedMS, alphaRad, betaRad, mach, densityKgM3: atmo.densityKgM3,
+      speedOfSoundMS: atmo.speedOfSoundMS, pitchCmd, rollCmd: cmd.roll, yawCmd: cmd.yaw,
+      centerOfMassBodyM: center, omegaBodyRadS: this.omegaBody,
     });
-
-    const aeroForceBody = aeroForcesToBodyVector(aero, velBody, airspeedMS, alphaRad);
-
-    const nonGravEnu = rotateVecByQuat(
-      [aeroForceBody[0], aeroForceBody[1], aeroForceBody[2] + engineOut.thrustN],
-      this.quatEnu,
-    );
-    const gearContactM =
-      this.blueprint.initialOrientation === 'horizontal-runway' && this.command.gearDown
-        ? this.blueprint.gearHeightM
-        : 0;
-
-    const contact = resolveGroundContact({
-      aglM: frame.altM - frame.terrain.elevationM,
-      gearContactM,
-      velSurfEnu: frame.velSurfEnu,
-      nonGravEnu,
-      gravEnu,
-      massKg,
-      frictionCoeff: frame.terrain.frictionCoeff,
-      brakes: this.command.brakes,
-      dtSec,
-    });
-    this.onGround = contact.onGround;
-
-    this.propellantKg = Math.max(0, this.propellantKg - engineOut.massFlowKgS * dtSec);
-    this.propagator.step(
-      this.stateEci,
-      this.epochSec,
-      dtSec,
-      enuToEciVector(contact.accelEnu, frame.basis),
-    );
-    this.simTimeSec += dtSec;
-    this.epochSec += dtSec;
-
-    const boundary = enforceSurfaceBoundary(this.stateEci, this.epochSec, gearContactM, this.worldQuery);
-    if (boundary.touchedGround) {
-      this.onGround = true;
-    }
+    const force = aeroForcesToBodyVector(aero, velocity);
+    force[2] += thrustN;
+    const site = this.worldQuery.getLaunchSite(this.siteId);
+    const pad = site.surfaceType === 'pad' && Math.abs(frame.latRad - site.latDeg * DEG_TO_RAD) < 10 / EARTH_BODY.radiusM
+      && Math.abs(frame.lonRad - site.lonDeg * DEG_TO_RAD) < 16 / EARTH_BODY.radiusM;
+    const height = footprintHeight(this.blueprint, cmd.gearDown, pad, local);
+    const contact = resolveGroundContact(frame, height, gravity, rotateVecByQuat(force, local), mass, cmd.brakes, dtSec);
+    this.propagator.step(this.stateEci, this.epochSec, dtSec, enuToEciVector(contact.accelEnu, frame.basis));
+    this.epochSec = nextEpoch;
+    const next = computeLocalSurfaceFrame(this.stateEci, nextEpoch, this.worldQuery);
+    const runway = contact.onGround && this.blueprint.initialOrientation === 'horizontal-runway'
+      ? { before: frame.basis, after: next.basis } : undefined;
+    this.quatEci = stepAttitude(this.quatEci, this.omegaBody, inertia,
+      [-aero.pitchMomentNm, -aero.yawMomentNm, aero.rollMomentNm], dtSec, runway);
+    const nextHeight = footprintHeight(this.blueprint, cmd.gearDown, pad, localAttitude(this.quatEci, next.basis));
+    const boundary = enforceSurfaceBoundary(this.stateEci, nextEpoch, nextHeight, this.worldQuery, contact.onGround);
+    this.onGround = boundary.touchedGround;
     this.maxAltitudeM = Math.max(this.maxAltitudeM, boundary.altM);
-
-    this.quatEnu = stepAttitude({
-      quatEnu: this.quatEnu,
-      omegaBody: this.omegaBody,
-      dtSec,
-      massKg,
-      aeroPitchNm: aero.pitchMomentNm,
-      aeroRollNm: aero.rollMomentNm,
-      aeroYawNm: aero.yawMomentNm,
-      dynamicPressurePa: aero.dynamicPressurePa,
-      thrustN: engineOut.thrustN,
-      isRocket: this.engineSpec.kind === 'rocket',
-      pitchCmd: this.command.pitch,
-      yawCmd: this.command.yaw,
-      onGround: this.onGround,
-      initialOrientation: this.blueprint.initialOrientation,
-    });
-
     this.telemetry = {
-      mach,
-      alphaRad,
-      liftN: aero.liftN,
-      dragN: aero.dragN,
-      dynamicPressurePa: aero.dynamicPressurePa,
+      mach, alphaRad, liftN: aero.liftN, dragN: aero.dragN, dynamicPressurePa: aero.dynamicPressurePa,
       stagnationHeatFluxWM2: aero.stagnationHeatFluxWM2,
-      gLoad:
-        Math.hypot(contact.accelEnu[0], contact.accelEnu[1], contact.accelEnu[2]) /
-        STANDARD_GRAVITY_MS2,
-      thrustN: engineOut.thrustN,
-      ispS: engineOut.effectiveIspS,
+      gLoad: Math.hypot(...contact.accelEnu) / STANDARD_GRAVITY_MS2, thrustN, ispS,
     };
   }
 
@@ -367,9 +288,12 @@ export class SimWorld {
       phase,
       posEciM: new Float64Array(f.posEci),
       velEciMS: new Float64Array(f.velEci),
-      posLocalEnuM: new Float64Array(posLocalEnu),
-      velSurfaceEnuMS: new Float64Array(f.velSurfEnu),
-      quatEnu: new Float64Array(this.quatEnu),
+      positionSiteEnuM: new Float64Array(posLocalEnu),
+      velocityLocalEnuMS: new Float64Array(f.velSurfEnu),
+      omegaBodyRadS: new Float64Array(this.omegaBody),
+      quatEci: new Float64Array(this.quatEci),
+      quatLocalEnu: new Float64Array(localAttitude(this.quatEci, f.basis)),
+      ambientPressurePa: this.worldQuery.sampleAtmosphere('earth', f.altM).pressurePa,
       latRad: f.latRad,
       lonRad: f.lonRad,
       altitudeM: f.altM,
@@ -377,6 +301,9 @@ export class SimWorld {
       verticalSpeedMS: dot3(f.velRelEci, f.basis.up),
       surfaceSpeedMS: Math.hypot(f.velSurfEnu[0], f.velSurfEnu[1], f.velSurfEnu[2]),
       orbitalSpeedMS: Math.hypot(f.velEci[0], f.velEci[1], f.velEci[2]),
+      pitch: clamp(this.command.pitch + this.command.trim, -1, 1),
+      yaw: this.command.yaw,
+      roll: this.command.roll,
       throttle: this.command.throttle,
       massKg: this.dryMassKg + this.propellantKg,
       dryMassKg: this.dryMassKg,

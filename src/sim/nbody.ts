@@ -17,7 +17,6 @@ const YOSHIDA_D: readonly [number, number, number] = [W1, W0, W1];
 export class OrbitalPropagator implements IOrbitalPropagator {
   private readonly worldQuery: IWorldQuery;
   private readonly scratchPos: [number, number, number] = [0, 0, 0];
-  private readonly scratchAcc = new Float64Array(3);
   private readonly rkK1 = new Float64Array(6);
   private readonly rkK2 = new Float64Array(6);
   private readonly rkK3 = new Float64Array(6);
@@ -68,12 +67,12 @@ export class OrbitalPropagator implements IOrbitalPropagator {
       this.scratchPos[0] = rx;
       this.scratchPos[1] = ry;
       this.scratchPos[2] = rz;
-      this.worldQuery.computeGravityAccel(this.scratchPos, t, this.scratchAcc, 0);
+      const acc = this.worldQuery.computeGravityAccel(this.scratchPos, t);
 
       const dDt = YOSHIDA_D[i]! * dtSec;
-      vx += this.scratchAcc[0]! * dDt;
-      vy += this.scratchAcc[1]! * dDt;
-      vz += this.scratchAcc[2]! * dDt;
+      vx += acc[0]! * dDt;
+      vy += acc[1]! * dDt;
+      vz += acc[2]! * dDt;
     }
 
     const cLastDt = YOSHIDA_C[3] * dtSec;
@@ -94,13 +93,13 @@ export class OrbitalPropagator implements IOrbitalPropagator {
     this.scratchPos[0] = src[0]!;
     this.scratchPos[1] = src[1]!;
     this.scratchPos[2] = src[2]!;
-    this.worldQuery.computeGravityAccel(this.scratchPos, epochSec, this.scratchAcc, 0);
+    const acc = this.worldQuery.computeGravityAccel(this.scratchPos, epochSec);
     dst[0] = src[3]!;
     dst[1] = src[4]!;
     dst[2] = src[5]!;
-    dst[3] = this.scratchAcc[0]! + extra[0];
-    dst[4] = this.scratchAcc[1]! + extra[1];
-    dst[5] = this.scratchAcc[2]! + extra[2];
+    dst[3] = acc[0]! + extra[0];
+    dst[4] = acc[1]! + extra[1];
+    dst[5] = acc[2]! + extra[2];
   }
 
   private stepRk4(

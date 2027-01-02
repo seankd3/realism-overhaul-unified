@@ -64,7 +64,5 @@ export interface IWorldQuery {
   computeGravityAccel(
     posEciM: readonly [number, number, number],
     epochSec: number,
-    out?: Float64Array,
-    outOffset?: number,
   ): [number, number, number];
 }

@@ -236,3 +236,25 @@ export function integrateQuatBodyRates(
   const dqw = halfDt * (-qx * wx - qy * wy - qz * wz);
   return normalizeQuat([qx + dqx, qy + dqy, qz + dqz, qw + dqw]);
 }
+
+export type Quat = readonly [number, number, number, number];
+
+export function composeQuat(a: Quat, b: Quat): Quat {
+  const [x, y, z, w] = a;
+  const [i, j, k, l] = b;
+  return normalizeQuat([
+    w * i + x * l + y * k - z * j,
+    w * j + y * l + z * i - x * k,
+    w * k + z * l + x * j - y * i,
+    w * l - x * i - y * j - z * k,
+  ]);
+}
+
+export function enuRotation(basis: EnuBasis): Quat {
+  return quatFromBasis(basis.east, basis.north, basis.up);
+}
+
+export function localAttitude(eci: Quat, basis: EnuBasis): Quat {
+  const [x, y, z, w] = enuRotation(basis);
+  return composeQuat([-x, -y, -z, w], eci);
+}

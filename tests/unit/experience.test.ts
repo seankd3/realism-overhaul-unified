@@ -7,7 +7,7 @@ import {
   FlightInputController, initialCommand, pressKey, sampleKeys,
 } from '../../src/experience/input.ts';
 import { projectAttitude, projectVelocity } from '../../src/experience/navball.ts';
-import { SimWorld } from '../../src/sim/index.ts';
+import { FlightSession, SimWorld } from '../../src/sim/index.ts';
 
 const plane = initialCommand('xplane-0');
 const rocket = initialCommand('sounding-0');
@@ -38,7 +38,7 @@ describe('Flight commands', () => {
     expect(rocket.releaseClamps).toBe(false);
     expect(rocket.gearDown).toBe(false);
     const launch = pressKey(rocket, 'Space', 'sounding-0');
-    expect(launch).toEqual(initialCommand('sounding-0', true));
+    expect(launch).toEqual({ ...initialCommand('sounding-0', true), stage: true });
     for (let i = 0; i < 5; i++) {
       sim.applyCommand(sampleKeys(launch, new Set(), 0.05));
       sim.step(0.05);
@@ -48,6 +48,28 @@ describe('Flight commands', () => {
     sim.applyCommand(pressKey(launch, 'KeyX', 'sounding-0'));
     sim.step(0.05);
     expect(sim.getSnapshot().thrustN).toBe(0);
+  });
+
+  it('holds trim, consumes staging once and resets the entire flight state', () => {
+    const target = Object.assign(new EventTarget(), { document: new EventTarget() });
+    const input = new FlightInputController('sounding-0', false, target as unknown as Window);
+    const press = (code: string) => target.dispatchEvent(Object.assign(new Event('keydown'), { code }));
+    const session = new FlightSession({ site: 'cape', craft: 'sounding-0' });
+    const pad = session.snapshot;
+    press('Space');
+    press('BracketRight');
+    const stage = input.getCommand(1);
+    expect(stage.stage).toBe(true);
+    session.tick(stage);
+    target.dispatchEvent(new Event('blur'));
+    const next = input.getCommand(1);
+    expect(next).toMatchObject({ stage: false, trim: 0.2 });
+    session.tick(next);
+    expect(session.snapshot).toMatchObject({ clampsAttached: false, pitch: 0.2 });
+    press('KeyR');
+    session.tick(input.getCommand(1));
+    expect(session.snapshot).toEqual(pad);
+    input.dispose();
   });
 
   it('clears held keys on blur, suppresses repeats and sends only one reset', () => {
@@ -77,7 +99,7 @@ describe('Navball in ENU', () => {
     const runway = new SimWorld({ craftId: 'xplane-0' }).getSnapshot();
     const pad = new SimWorld({ craftId: 'sounding-0' }).getSnapshot();
     for (const snapshot of [runway, pad]) {
-      const { pitch, heading, roll } = projectAttitude(snapshot.quatEnu);
+      const { pitch, heading, roll } = projectAttitude(snapshot.quatLocalEnu);
       expect(pitch).toBeCloseTo(snapshot === runway ? 0 : 90);
       expect(heading).toBeCloseTo(90);
       expect(roll).toBeCloseTo(0);
@@ -102,12 +124,12 @@ describe('Navball in ENU', () => {
   });
 
   it('projects velocity to pilot right and below, with antipodal retrograde', () => {
-    const { quatEnu } = new SimWorld({ craftId: 'xplane-0' }).getSnapshot();
-    const forward = projectVelocity({ quatEnu, velSurfaceEnuMS: new Float64Array([100, -10, -10]) });
+    const { quatLocalEnu } = new SimWorld({ craftId: 'xplane-0' }).getSnapshot();
+    const forward = projectVelocity({ quatLocalEnu, velocityLocalEnuMS: new Float64Array([100, -10, -10]) });
     expect(forward?.retrograde).toBe(false);
     expect(forward!.x).toBeGreaterThan(0);
     expect(forward!.y).toBeGreaterThan(0);
-    const reverse = projectVelocity({ quatEnu, velSurfaceEnuMS: new Float64Array([-100, 10, 10]) });
+    const reverse = projectVelocity({ quatLocalEnu, velocityLocalEnuMS: new Float64Array([-100, 10, 10]) });
     expect(reverse).toEqual({ ...forward, retrograde: true });
   });
 });

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import type { PartBlueprint } from '../contracts/hardware.ts';
+import { GEAR_STATIONS, GEAR_TRACK_HALF_M } from '../data/craft.ts';
 import { band, batchRigid, block, group, pipe, ring, shell, TAU, type Profile } from './geometry.ts';
 
 export { addAirfoil } from './airfoils.ts';
@@ -130,11 +131,11 @@ export function addCockpit(parent: THREE.Group, part: PartBlueprint, aft: number
 export function addGear(parent: THREE.Group, part: PartBlueprint, height: number) {
   const legs: THREE.Group[] = [];
   const [, y, z] = part.offsetBodyM;
-  for (const side of [0, 1, -1]) {
-    const wheel = part.radiusM * (side ? 1 : 0.76);
+  for (const { side, z: station, wheelScale } of GEAR_STATIONS) {
+    const wheel = part.radiusM * wheelScale;
     const leg = group(parent, side ? 'main-' + side : 'nose-gear', side * 0.43, -0.36 - y,
-      (side ? -1.48 : 3.47) - z);
-    const x = side * 0.65;
+      station - z);
+    const x = side * (GEAR_TRACK_HALF_M - 0.43);
     const dy = 0.36 + wheel - height;
     pipe(leg, part.materialId, 0.061, [0, 0, 0], [x * 0.66, dy * 0.66, 0]);
     pipe(leg, 'al-bare', 0.04, [x * 0.66, dy * 0.66, 0], [x, dy, 0]);

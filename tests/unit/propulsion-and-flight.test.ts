@@ -6,8 +6,8 @@ import {
   summarizeBlueprintMass,
   XPLANE_JET_ENGINE,
 } from '../../src/data/craft.ts';
-import { STANDARD_GRAVITY_MS2 } from '../../src/data/worlds.ts';
-import { evaluateEngine, SimWorld, WorldQuery } from '../../src/sim/index.ts';
+import { PAD_DECK_M, STANDARD_GRAVITY_MS2 } from '../../src/data/worlds.ts';
+import { composeQuat, evaluateEngine, FlightSession, SimWorld, WorldQuery } from '../../src/sim/index.ts';
 
 describe('Propulsion, Headless Flight & SceneRoute', () => {
   it('matches Tsiolkovsky ideal rocket equation delta-V within 1% in vacuum', () => {
@@ -15,27 +15,99 @@ describe('Propulsion, Headless Flight & SceneRoute', () => {
     const expectedDeltaV =
       SOUNDING_ROCKET_ENGINE.ispVacS * STANDARD_GRAVITY_MS2 * Math.log(wetMassKg / dryMassKg);
 
-    let propKg = propellantCapacityKg;
-    let velocityMS = 0;
-    const dt = 0.01;
-
-    while (propKg > 1e-6) {
-      const out = evaluateEngine(SOUNDING_ROCKET_ENGINE, {
-        throttle: 1.0,
-        ambientPressurePa: 0,
-        airDensityKgM3: 0,
-        mach: 0,
-        altitudeM: 200_000,
-        propellantAvailableKg: propKg,
-      });
-      const stepDt = Math.min(dt, propKg / out.massFlowKgS);
-      const midMass = dryMassKg + propKg - 0.5 * out.massFlowKgS * stepDt;
-      velocityMS += (out.thrustN / midMass) * stepDt;
-      propKg -= out.massFlowKgS * stepDt;
+    class Vacuum extends WorldQuery {
+      override computeGravityAccel(): [number, number, number] { return [0, 0, 0]; }
+      override sampleAtmosphere() { return super.sampleAtmosphere('earth', 200_000); }
     }
+    const sim = new SimWorld({ craftId: 'sounding-0', worldQuery: new Vacuum() });
+    const initial = sim.getSnapshot();
+    sim.applyCommand({ stage: true });
+    const flow = SOUNDING_ROCKET_ENGINE.maxThrustVacN / (SOUNDING_ROCKET_ENGINE.ispVacS * STANDARD_GRAVITY_MS2);
+    const fullTicks = Math.floor(propellantCapacityKg / (0.02 * flow));
+    for (let i = 0; i < fullTicks; i++) sim.step(0.02);
+    const remaining = sim.getSnapshot().propellantKg;
+    sim.step(0.02);
+    const end = sim.getSnapshot();
+    expect(end.propellantKg).toBe(0);
+    expect(end.thrustN * 0.02).toBeCloseTo(remaining / flow * SOUNDING_ROCKET_ENGINE.maxThrustVacN, 6);
+    const velocityMS = Math.hypot(...end.velEciMS.map((v, i) => v - initial.velEciMS[i]!));
+    expect(Math.abs(velocityMS / expectedDeltaV - 1)).toBeLessThan(0.01);
+    sim.step(0.02);
+    expect(sim.getSnapshot().thrustN).toBe(0);
 
-    const relErr = Math.abs(velocityMS - expectedDeltaV) / expectedDeltaV;
-    expect(relErr).toBeLessThan(0.01);
+    sim.step(200 - sim.getSnapshot().simTimeSec);
+    const coast = sim.getSnapshot();
+    sim.step(100);
+    const final = sim.getSnapshot();
+    const chord = Math.hypot(...final.quatEci.map((v, i) => v - coast.quatEci[i]!));
+    expect(4 * Math.asin(chord / 2) * 180 / Math.PI).toBeLessThan(1e-6);
+    expect(final.quatLocalEnu).not.toEqual(coast.quatLocalEnu);
+  });
+
+  it('preserves the physical angular rate through the real 200–300 s vacuum coast', () => {
+    const sim = new SimWorld({ craftId: 'sounding-0' });
+    sim.applyCommand({ stage: true });
+    sim.step(200);
+    const coast = sim.getSnapshot();
+    expect(coast.ambientPressurePa).toBe(0);
+    // The axisymmetric rocket carries a small pitch/yaw rate out of the air.
+    // Compare against torque-free rotation, separately from the zero-spin test.
+    const q = coast.quatEci, w = coast.omegaBodyRadS;
+    expect(Math.abs(w[2]!)).toBeLessThan(1e-9);
+    const speed = Math.hypot(...w), halfAngle = speed * 100 / 2;
+    const scale = Math.sin(halfAngle) / speed;
+    const expected = composeQuat([q[0]!, q[1]!, q[2]!, q[3]!],
+      [w[0]! * scale, w[1]! * scale, w[2]! * scale, Math.cos(halfAngle)]);
+    sim.step(100);
+    const final = sim.getSnapshot();
+    const chord = Math.hypot(...final.quatEci.map((v, i) => v - expected[i]!));
+    expect(4 * Math.asin(chord / 2) * 180 / Math.PI).toBeLessThan(1e-6);
+  });
+
+  it('holds the nozzle above the deck and consumes a single burn on release', () => {
+    const sim = new SimWorld({ craftId: 'sounding-0' });
+    const initial = sim.getSnapshot();
+    const part = SOUNDING_0.parts.find(p => p.engine)!;
+    expect(initial.aglM + part.offsetBodyM[2] - part.lengthM / 2).toBeGreaterThan(PAD_DECK_M);
+    sim.applyCommand({ throttle: 1, ignite: true, releaseClamps: true });
+    sim.step(0.02);
+    const snap = sim.getSnapshot();
+    const flow = SOUNDING_ROCKET_ENGINE.maxThrustVacN / (SOUNDING_ROCKET_ENGINE.ispVacS * STANDARD_GRAVITY_MS2);
+    expect(snap.clampsAttached).toBe(false);
+    expect(initial.propellantKg - snap.propellantKg).toBeCloseTo(0.02 * flow, 10);
+    sim.applyCommand({ reset: true });
+    expect(sim.getSnapshot()).toEqual(initial);
+  });
+
+  it.each([false, true])('stays parked for 60 seconds without hops (brakes %s)', brakes => {
+    const sim = new SimWorld({ craftId: 'xplane-0' });
+    sim.applyCommand({ brakes });
+    let airborne = 0, drift = 0;
+    for (let i = 0; i < 3000; i++) {
+      sim.step(0.02);
+      const s = sim.getSnapshot();
+      if (!s.onGround || s.phase !== 'runway') airborne++;
+      drift = Math.max(drift, Math.hypot(s.positionSiteEnuM[0]!, s.positionSiteEnuM[1]!));
+    }
+    expect(airborne).toBe(0);
+    expect(drift).toBeLessThan(0.01);
+  });
+
+  it('runs identical scripted flights at different display rates', () => {
+    for (const craft of ['xplane-0', 'sounding-0'] as const) {
+      const route = parseSceneRoute('?craft=' + craft + '&autostart=1');
+      const slow = new FlightSession(route), fast = new FlightSession(route);
+      const duration = craft === 'xplane-0' ? 45 : 101;
+      for (let i = 0; i < duration * 30; i++) slow.advance(1 / 30);
+      for (let i = 0; i < duration * 144; i++) fast.advance(1 / 144);
+      expect(slow.snapshot).toEqual(fast.snapshot);
+      expect(slow.snapshot.aglM).toBeGreaterThan(craft === 'xplane-0' ? 500 : 100000);
+      expect(slow.snapshot.verticalSpeedMS).toBeGreaterThan(0);
+      if (craft === 'xplane-0') {
+        expect(slow.snapshot.mach).toBeGreaterThan(1);
+        expect(slow.snapshot.liftN).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('models sea-level ambient pressure thrust and ISP loss accurately for rockets', () => {

@@ -218,8 +218,6 @@ export class WorldQuery implements IWorldQuery {
   computeGravityAccel(
     posEciM: readonly [number, number, number],
     epochSec: number,
-    out?: Float64Array,
-    outOffset = 0,
   ): [number, number, number] {
     const x = posEciM[0];
     const y = posEciM[1];
@@ -228,11 +226,6 @@ export class WorldQuery implements IWorldQuery {
     const r2 = x * x + y * y + z * z;
     const r = Math.sqrt(r2);
     if (r <= 1.0) {
-      if (out) {
-        out[outOffset] = 0;
-        out[outOffset + 1] = 0;
-        out[outOffset + 2] = 0;
-      }
       return [0, 0, 0];
     }
 
@@ -267,11 +260,6 @@ export class WorldQuery implements IWorldQuery {
       az += saz;
     }
 
-    if (out) {
-      out[outOffset] = ax;
-      out[outOffset + 1] = ay;
-      out[outOffset + 2] = az;
-    }
     return [ax, ay, az];
   }
 }

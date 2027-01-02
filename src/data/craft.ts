@@ -1,4 +1,4 @@
-import type { CraftId, EngineSpec, VesselBlueprint } from '../contracts/hardware.ts';
+import type { ControlAxis, CraftId, EngineSpec, PartBlueprint, VesselBlueprint } from '../contracts/hardware.ts';
 
 export const XPLANE_JET_ENGINE: EngineSpec = {
   id: 'j79-x0',
@@ -39,9 +39,6 @@ export const XPLANE_0: VesselBlueprint = {
   defaultSite: 'desert',
   initialOrientation: 'horizontal-runway',
   referenceAreaM2: 22.0,
-  referenceChordM: 2.75,
-  wingAspectRatio: 3.2,
-  wingSweepDeg: 38,
   zeroLiftDragCoeff: 0.022,
   criticalAlphaDeg: 16,
   noseRadiusM: 0.14,
@@ -95,7 +92,7 @@ export const XPLANE_0: VesselBlueprint = {
       propellantType: 'none',
       lengthM: 3.6,
       radiusM: 0.12,
-      offsetBodyM: [2.4, -0.1, -1.6],
+      offsetBodyM: [2.4, -0.1, -2.6],
       attachTo: 'xp-fuselage',
       aeroSurface: {
         spanM: 3.4,
@@ -119,7 +116,7 @@ export const XPLANE_0: VesselBlueprint = {
       propellantType: 'none',
       lengthM: 3.6,
       radiusM: 0.12,
-      offsetBodyM: [-2.4, -0.1, -1.6],
+      offsetBodyM: [-2.4, -0.1, -2.6],
       attachTo: 'xp-fuselage',
       aeroSurface: {
         spanM: 3.4,
@@ -219,9 +216,6 @@ export const SOUNDING_0: VesselBlueprint = {
   defaultSite: 'cape',
   initialOrientation: 'vertical-pad',
   referenceAreaM2: 0.95,
-  referenceChordM: 1.1,
-  wingAspectRatio: 1.4,
-  wingSweepDeg: 52,
   zeroLiftDragCoeff: 0.24,
   criticalAlphaDeg: 18,
   noseRadiusM: 0.18,
@@ -341,3 +335,35 @@ export function summarizeBlueprintMass(blueprint: VesselBlueprint): {
     wetMassKg: dryMassKg + propellantCapacityKg,
   };
 }
+
+/** Physical blade layout used by both the mesh and aerodynamic strip compiler.
+ * Each blade extends along local +X with its normal along local +Y. */
+export function bladeLayout(part: PartBlueprint, cruciform: boolean, bodyRadius: number) {
+  const spec = part.aeroSurface;
+  if (!spec) throw new Error('Missing aerodynamic specification for ' + part.id);
+  const paired = part.kind === 'fin' && spec.controlAxis === 'pitch';
+  const count = cruciform ? 4 : paired ? 2 : 1;
+  const span = paired ? spec.spanM / 2 : spec.spanM;
+  const sweep = span * Math.tan(spec.sweepDeg * Math.PI / 180);
+  const leading = (spec.rootChordM + spec.tipChordM) / 4 + sweep / 2;
+  return Array.from({ length: count }, (_, i) => {
+    const side = paired ? (i === 0 ? 1 : -1) : Math.sign(part.offsetBodyM[0]) || 1;
+    const angle = cruciform ? i * Math.PI / 2 : side * spec.dihedralDeg * Math.PI / 180;
+    const vertical = spec.dihedralDeg === 90;
+    const x = cruciform ? Math.cos(angle) * bodyRadius * 0.82
+      : paired || vertical ? 0 : -side * (span / 2 + 0.12);
+    const y = cruciform ? Math.sin(angle) * bodyRadius * 0.82 : vertical && !paired ? -span / 2 : 0;
+    const axis: ControlAxis = cruciform ? (i % 2 ? 'yaw' : 'pitch') : spec.controlAxis;
+    const sign = cruciform ? (i < 2 ? 1 : -1) : axis === 'roll' ? -side : 1;
+    return { x, y, angle, span, sweep, leading, mirror: cruciform ? 1 : side,
+      axis, sign, allMoving: paired && !cruciform && spec.isControlSurface };
+  });
+}
+
+/** Shared tricycle contact and strut attachment stations in body metres. */
+export const GEAR_STATIONS = [
+  { side: 0, z: 3.47, wheelScale: 0.76 },
+  { side: 1, z: -1.48, wheelScale: 1 },
+  { side: -1, z: -1.48, wheelScale: 1 },
+] as const;
+export const GEAR_TRACK_HALF_M = 1.08;

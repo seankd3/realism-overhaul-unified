@@ -6,12 +6,12 @@ import {
 import { mix, mx_noise_float, positionLocal, smoothstep, uv, vec2, vec3 } from 'three/tsl';
 import type { TimeOfDay } from '../contracts/scenes.ts';
 import type { SimSnapshot } from '../contracts/sim.ts';
-import { EARTH_BODY, LAUNCH_SITES } from '../data/worlds.ts';
+import { EARTH_BODY, LAUNCH_SITES, PAD_DECK_M } from '../data/worlds.ts';
 
 type XYZ = [number, number, number];
 const steel = 0x65737b, dark = 0x323740, safety = 0xffb33a, ivory = 0xece6d2, red = 0xcd452d;
 const tau = Math.PI * 2;
-export const PAD_DECK_M = 1.2;
+export { PAD_DECK_M };
 
 // Batch stationary members. Instance colour keeps paint variations in one draw.
 class Members {

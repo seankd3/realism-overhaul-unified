@@ -2,7 +2,7 @@ import type { MaterialId } from '../contracts/hardware.ts';
 import type { TechDisciplineId } from '../contracts/program.ts';
 import type { PropellantId } from './propellants.ts';
 
-export type Discipline = Exclude<TechDisciplineId, 'thermal'> | 'spacecraft';
+export type Discipline = TechDisciplineId;
 export type RocketCycle = 'solid' | 'pressure-fed' | 'gas-generator' | 'tap-off'
   | 'expander' | 'staged-combustion' | 'full-flow';
 export type JetCycle = 'turbojet' | 'afterburner' | 'turbofan' | 'ramjet';
@@ -51,7 +51,7 @@ export interface TechNode {
 
 // Ordered tiers within each discipline. Higher tiers require all preceding ones.
 export const TECH_TREE: Readonly<Record<Discipline, readonly TechNode[]>> = {
-  metallurgy: [
+  materials: [
     { name: 'Heat-treated aluminum and alloy steels', mastery: 4, grants: {
       tankDryMassMultiplier: 0.9, maxChamberPressureBar: 60, maxHeatFluxWM2: 48e6,
       maxTurbineInletTempK: 1300,
@@ -87,7 +87,7 @@ export const TECH_TREE: Readonly<Record<Discipline, readonly TechNode[]>> = {
       propellants: ['methalox'], cycles: ['full-flow'], minThrottle: 0.1, maxRestarts: 30,
     } },
   ],
-  production: [
+  structures: [
     { name: 'Orthogrid and common bulkheads', mastery: 3,
       grants: { tankDryMassMultiplier: 0.91, maxTankDiameterM: 4 } },
     { name: 'Isogrid and pressure stabilization', mastery: 8, flight: 'space',
@@ -105,7 +105,7 @@ export const TECH_TREE: Readonly<Record<Discipline, readonly TechNode[]>> = {
     { name: 'Autonomous entry and pinpoint landing', mastery: 18, flight: 'reentry',
       grants: { flightComputerTier: 5, avionicsMassMultiplier: 0.32 } },
   ],
-  aerodynamics: [
+  aerothermodynamics: [
     { name: 'Supersonic shaping and lifting entry', mastery: 3, flight: 'mach1',
       grants: { shieldHeatFluxWM2: 1.5e6 } },
     { name: 'Carbon-phenolic ablatives', mastery: 10, flight: 'mach3',
@@ -113,7 +113,7 @@ export const TECH_TREE: Readonly<Record<Discipline, readonly TechNode[]>> = {
     { name: 'Reusable hypersonic protection', mastery: 18, flight: 'reentry',
       grants: { shieldHeatFluxWM2: 10e6 } },
   ],
-  spacecraft: [
+  'spacecraft-systems': [
     { name: 'Solar arrays and power conditioning', mastery: 2,
       grants: { batteryWhKg: 80, solarWattsKg: 25 } },
     { name: 'Orbital power and thermal control', mastery: 6, flight: 'space',

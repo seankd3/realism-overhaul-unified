@@ -15,7 +15,6 @@ type Target = Exclude<BodyId, 'sun'>;
 type Credits = Readonly<Partial<Record<Discipline, number>>>;
 
 export interface ProgramState extends IProgramState {
-  readonly masteryLevels: IProgramState['masteryLevels'] & { readonly spacecraft: number };
   readonly evidence: readonly Evidence[];
   readonly labCredits: Credits;
   readonly pendingAnomalies: readonly Anomaly[];
@@ -24,34 +23,34 @@ export interface ProgramState extends IProgramState {
 }
 
 const FLIGHT: Record<FlightRegime, Credits> = {
-  mach1: { aerodynamics: 3, propulsion: 2, metallurgy: 2, avionics: 2, production: 1 },
-  mach2: { aerodynamics: 3, propulsion: 3, metallurgy: 2, avionics: 2, production: 2 },
-  mach3: { aerodynamics: 4, propulsion: 3, metallurgy: 3, avionics: 2, production: 2 },
-  mach6: { aerodynamics: 5, propulsion: 4, metallurgy: 4, avionics: 3, production: 2 },
-  stratosphere: { spacecraft: 2, production: 2, avionics: 2 },
-  space: { spacecraft: 4, production: 3, avionics: 3, metallurgy: 3, propulsion: 3 },
-  reentry: { aerodynamics: 6, metallurgy: 6, production: 3, avionics: 4, spacecraft: 2 },
-  orbit: { spacecraft: 6, production: 4, avionics: 5, propulsion: 5, metallurgy: 4 },
+  mach1: { aerothermodynamics: 3, propulsion: 2, materials: 2, avionics: 2, structures: 1 },
+  mach2: { aerothermodynamics: 3, propulsion: 3, materials: 2, avionics: 2, structures: 2 },
+  mach3: { aerothermodynamics: 4, propulsion: 3, materials: 3, avionics: 2, structures: 2 },
+  mach6: { aerothermodynamics: 5, propulsion: 4, materials: 4, avionics: 3, structures: 2 },
+  stratosphere: { 'spacecraft-systems': 2, structures: 2, avionics: 2 },
+  space: { 'spacecraft-systems': 4, structures: 3, avionics: 3, materials: 3, propulsion: 3 },
+  reentry: { aerothermodynamics: 6, materials: 6, structures: 3, avionics: 4, 'spacecraft-systems': 2 },
+  orbit: { 'spacecraft-systems': 6, structures: 4, avionics: 5, propulsion: 5, materials: 4 },
 };
 
 const INVESTIGATIONS: Record<Anomaly, Credits> = {
   ignition: { propulsion: 2 },
-  'burn-through': { metallurgy: 2, propulsion: 1 },
-  'pressure-loss': { production: 1, propulsion: 2 },
-  turbine: { propulsion: 1, metallurgy: 2 },
+  'burn-through': { materials: 2, propulsion: 1 },
+  'pressure-loss': { structures: 1, propulsion: 2 },
+  turbine: { propulsion: 1, materials: 2 },
   guidance: { avionics: 2 },
-  recovery: { aerodynamics: 2, production: 1 },
+  recovery: { aerothermodynamics: 2, structures: 1 },
 };
 
 const STAND = {
-  'rocket-light': { propulsion: 2, metallurgy: 1 },
-  'rocket-duration': { propulsion: 3, metallurgy: 3, production: 1 },
-  'rocket-endurance': { propulsion: 3, metallurgy: 3, production: 2 },
-  'high-pressure': { propulsion: 3, metallurgy: 4 },
-  'jet-light': { propulsion: 2, metallurgy: 1 },
-  'jet-duration': { propulsion: 3, metallurgy: 3, production: 1 },
-  'jet-endurance': { propulsion: 3, metallurgy: 3, production: 2 },
-  'hot-section': { propulsion: 3, metallurgy: 4 },
+  'rocket-light': { propulsion: 2, materials: 1 },
+  'rocket-duration': { propulsion: 3, materials: 3, structures: 1 },
+  'rocket-endurance': { propulsion: 3, materials: 3, structures: 2 },
+  'high-pressure': { propulsion: 3, materials: 4 },
+  'jet-light': { propulsion: 2, materials: 1 },
+  'jet-duration': { propulsion: 3, materials: 3, structures: 1 },
+  'jet-endurance': { propulsion: 3, materials: 3, structures: 2 },
+  'hot-section': { propulsion: 3, materials: 4 },
 } satisfies Record<string, Credits>;
 
 const AWARDS = { ...FLIGHT, ...INVESTIGATIONS, ...STAND };
@@ -62,8 +61,8 @@ export function createInitialProgramState(agencyName = 'Karman Aerospace'): Prog
     agencyName,
     funds: 5_000_000,
     epochSec: 0,
-    masteryLevels: { propulsion: 1, metallurgy: 1, aerodynamics: 1, thermal: 1,
-      production: 1, avionics: 1, spacecraft: 1 },
+    masteryLevels: { propulsion: 1, materials: 1, aerothermodynamics: 1,
+      structures: 1, avionics: 1, 'spacecraft-systems': 1 },
     evidence: [], labCredits: {}, pendingAnomalies: [], discoveries: [], qualifiedSeconds: {},
     sciencePoints: 0,
     certifiedComponents: [],
@@ -96,7 +95,9 @@ function fieldPoints(state: ProgramState, discipline: Discipline): number {
   }, 0);
 }
 
-export function masteryPoints(state: ProgramState, discipline: Discipline): number {
+// Static-fire reports retain their public measurement labels.
+export function masteryPoints(state: ProgramState, key: Discipline | 'metallurgy' | 'production'): number {
+  const discipline = key === 'metallurgy' ? 'materials' : key === 'production' ? 'structures' : key;
   return fieldPoints(state, discipline) + (state.labCredits[discipline] ?? 0);
 }
 
@@ -111,8 +112,6 @@ function advance(state: ProgramState): ProgramState {
     }
     levels[discipline] = tier;
   }
-  // Slice 0 reports thermal separately. Both fields reflect the joint recovery track.
-  levels.thermal = levels.aerodynamics;
   return { ...state, masteryLevels: levels };
 }
 

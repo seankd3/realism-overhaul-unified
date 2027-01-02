@@ -2,11 +2,11 @@ import type { SiteId } from './world.ts';
 
 export type TechDisciplineId =
   | 'propulsion'
-  | 'metallurgy'
-  | 'aerodynamics'
+  | 'materials'
+  | 'aerothermodynamics'
   | 'avionics'
-  | 'thermal'
-  | 'production';
+  | 'spacecraft-systems'
+  | 'structures';
 
 export type CertifiedComponentKind = 'engine' | 'pod' | 'bus' | 'airframe';
 

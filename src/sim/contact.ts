@@ -1,6 +1,7 @@
-import type { InitialOrientation } from '../contracts/hardware.ts';
-import type { IWorldQuery, TerrainSample } from '../contracts/world.ts';
-import { EARTH_BODY } from '../data/worlds.ts';
+import type { VesselBlueprint } from '../contracts/hardware.ts';
+import type { IWorldQuery, TerrainSample, Vec3Tuple } from '../contracts/world.ts';
+import { GEAR_STATIONS, GEAR_TRACK_HALF_M } from '../data/craft.ts';
+import { EARTH_BODY, PAD_DECK_M } from '../data/worlds.ts';
 import {
   computeEnuBasisInEci,
   DEG_TO_RAD,
@@ -10,7 +11,7 @@ import {
   eciToEnuVector,
   enuToEciVector,
   geodeticToEcef,
-  integrateQuatBodyRates,
+  composeQuat, enuRotation, integrateQuatBodyRates, localAttitude, quatFromBasis, type Quat,
   rotateVecByQuat,
   type EnuBasis,
 } from './coords.ts';
@@ -74,61 +75,62 @@ export function computeLocalSurfaceFrame(
   };
 }
 
-export interface GroundContactResult {
-  readonly onGround: boolean;
-  readonly accelEnu: [number, number, number];
+/** Gravity in the moving tangent frame, subtracting the acceleration of
+ * the co-rotating surface and accounting for Coriolis and path curvature. */
+export function surfaceGravity(frame: LocalSurfaceFrame, gravity: Vec3Tuple) {
+  const centripetal = atmosphereVelocityEci(atmosphereVelocityEci(frame.posEci));
+  const coriolis = atmosphereVelocityEci(frame.velRelEci);
+  const g = eciToEnuVector([
+    gravity[0] - centripetal[0] - 2 * coriolis[0],
+    gravity[1] - centripetal[1] - 2 * coriolis[1],
+    gravity[2],
+  ], frame.basis);
+  const [e, n] = frame.velSurfEnu;
+  g[2] += (e * e + n * n) / (EARTH_BODY.radiusM + frame.altM);
+  return g;
 }
 
-/**
- * Resolves runway/pad ground normal force and rolling or brake friction in local ENU.
- */
-export function resolveGroundContact(params: {
-  readonly aglM: number;
-  readonly gearContactM: number;
-  readonly velSurfEnu: readonly [number, number, number];
-  readonly nonGravEnu: readonly [number, number, number];
-  readonly gravEnu: readonly [number, number, number];
-  readonly massKg: number;
-  readonly frictionCoeff: number;
-  readonly brakes: boolean;
-  readonly dtSec: number;
-}): GroundContactResult {
-  const {
-    aglM,
-    gearContactM,
-    velSurfEnu,
-    nonGravEnu,
-    gravEnu,
-    massKg,
-    frictionCoeff,
-    brakes,
-    dtSec,
-  } = params;
-
-  const accelEnu: [number, number, number] = [
-    nonGravEnu[0] / massKg,
-    nonGravEnu[1] / massKg,
-    nonGravEnu[2] / massKg,
-  ];
-
-  const netVerticalForceN = nonGravEnu[2] + massKg * gravEnu[2];
-  const isTouchingGround = aglM <= gearContactM + 0.05 && velSurfEnu[2] <= 0.25;
-
-  if (!isTouchingGround || netVerticalForceN > 0) {
-    return { onGround: false, accelEnu };
+/** Height of the blueprint origin above the surface at first contact. */
+export function footprintHeight(craft: VesselBlueprint, gearDown: boolean, onPad: boolean, local: Quat) {
+  const forward = rotateVecByQuat([0, 0, 1], local)[2];
+  const up = rotateVecByQuat([0, 1, 0], local)[2];
+  const port = rotateVecByQuat([1, 0, 0], local)[2];
+  let height = 0;
+  for (const part of craft.parts) {
+    if (part.kind === 'gear') {
+      if (!gearDown) continue;
+      for (const { side, z, wheelScale } of GEAR_STATIONS) {
+        const tyre = part.radiusM * wheelScale;
+        const hub = port * GEAR_TRACK_HALF_M * side + up * (tyre - craft.gearHeightM) + forward * z;
+        height = Math.max(height, tyre - hub);
+      }
+      continue;
+    }
+    const projection = rotateVecByQuat(part.offsetBodyM, local)[2];
+    const radius = part.radiusM * Math.sqrt(Math.max(0, 1 - forward * forward));
+    height = Math.max(height, -projection + radius + Math.abs(forward) * part.lengthM / 2);
   }
+  return height + (onPad ? PAD_DECK_M : 0);
+}
 
-  const normalForceN = -netVerticalForceN;
-  accelEnu[2] = -gravEnu[2];
-
-  const horizSpeed = Math.hypot(velSurfEnu[0], velSurfEnu[1]);
-  if (horizSpeed > 0.05) {
-    const muFric = brakes ? 0.55 : frictionCoeff;
-    const maxDecel = Math.min((muFric * normalForceN) / massKg, horizSpeed / dtSec);
-    accelEnu[0] -= (velSurfEnu[0] / horizSpeed) * maxDecel;
-    accelEnu[1] -= (velSurfEnu[1] / horizSpeed) * maxDecel;
-  }
-
+export function resolveGroundContact(
+  frame: LocalSurfaceFrame, height: number, grav: Vec3Tuple, force: Vec3Tuple,
+  mass: number, brakes: boolean, dt: number,
+) {
+  const accelEnu: [number, number, number] = [force[0] / mass, force[1] / mass, force[2] / mass];
+  const [east, north, vertical] = frame.velSurfEnu;
+  const normal = -(accelEnu[2] + grav[2]);
+  const gap = frame.altM - frame.terrain.elevationM - height;
+  if (gap > 1e-5 || vertical > 1e-5 || normal < 0) return { onGround: false, accelEnu };
+  accelEnu[2] += normal;
+  // Apply the impulse required to stop exactly, limited by the friction cone.
+  // At rest this cancels tangential gravity even without wheel brakes.
+  const x = east / dt + grav[0] + accelEnu[0];
+  const y = north / dt + grav[1] + accelEnu[1];
+  const limit = normal * (brakes ? 0.55 : frame.terrain.frictionCoeff);
+  const fraction = Math.min(1, limit / Math.max(1e-15, Math.hypot(x, y)));
+  accelEnu[0] -= fraction * x;
+  accelEnu[1] -= fraction * y;
   return { onGround: true, accelEnu };
 }
 
@@ -141,6 +143,7 @@ export function enforceSurfaceBoundary(
   epochSec: number,
   gearContactM: number,
   worldQuery: IWorldQuery,
+  supported = false,
 ): { readonly altM: number; readonly touchedGround: boolean } {
   const theta = EARTH_BODY.rotationRateRadS * epochSec;
   const posEci: [number, number, number] = [stateEci[0]!, stateEci[1]!, stateEci[2]!];
@@ -149,7 +152,7 @@ export function enforceSurfaceBoundary(
   const terrain = worldQuery.sampleTerrain('earth', geo.latRad, geo.lonRad);
   const minAltM = terrain.elevationM + gearContactM;
 
-  if (geo.altM >= minAltM) {
+  if (!supported && geo.altM >= minAltM) {
     return { altM: geo.altM, touchedGround: false };
   }
 
@@ -163,7 +166,7 @@ export function enforceSurfaceBoundary(
     stateEci[5]! - atmVel[2],
   ];
   const velEnu = eciToEnuVector(velRelEci, basis);
-  if (velEnu[2] < 0) {
+  if (supported || velEnu[2] < 0) {
     velEnu[2] = 0;
   }
   const clampedVelRelEci = enuToEciVector(velEnu, basis);
@@ -176,80 +179,27 @@ export function enforceSurfaceBoundary(
   return { altM: minAltM, touchedGround: true };
 }
 
-/**
- * Integrates body angular rates and ENU attitude quaternion under aero, gimbal,
- * damping, and runway ground-attitude constraints.
- */
-export function stepAttitude(params: {
-  readonly quatEnu: readonly [number, number, number, number];
-  readonly omegaBody: [number, number, number];
-  readonly dtSec: number;
-  readonly massKg: number;
-  readonly aeroPitchNm: number;
-  readonly aeroRollNm: number;
-  readonly aeroYawNm: number;
-  readonly dynamicPressurePa: number;
-  readonly thrustN: number;
-  readonly isRocket: boolean;
-  readonly pitchCmd: number;
-  readonly yawCmd: number;
-  readonly onGround: boolean;
-  readonly initialOrientation: InitialOrientation;
-}): [number, number, number, number] {
-  const {
-    quatEnu,
-    omegaBody,
-    dtSec,
-    massKg,
-    aeroPitchNm,
-    aeroRollNm,
-    aeroYawNm,
-    dynamicPressurePa,
-    thrustN,
-    isRocket,
-    pitchCmd,
-    yawCmd,
-    onGround,
-    initialOrientation,
-  } = params;
+/** Euler's rigid-body equations in body axes. Integrate orientation in ECI.
+ * While supported, the wheel constraint follows the moving local horizon. */
+export function stepAttitude(
+  quatEci: Quat, omega: [number, number, number], inertia: Vec3Tuple, torque: Vec3Tuple,
+  dt: number, runway?: { before: EnuBasis; after: EnuBasis },
+): Quat {
+  const [x, y, z] = omega, [ix, iy, iz] = inertia;
+  omega[0] += dt * (torque[0] + (iy - iz) * y * z) / ix;
+  omega[1] += dt * (torque[1] + (iz - ix) * z * x) / iy;
+  omega[2] += dt * (torque[2] + (ix - iy) * x * y) / iz;
+  if (!runway) return integrateQuatBodyRates(quatEci, omega, dt);
 
-  const iPitch = Math.max(1500, massKg * 11.5);
-  const iYaw = Math.max(1500, massKg * 11.5);
-  const iRoll = Math.max(600, massKg * 2.4);
-
-  const gimbalArmM = isRocket ? 4.5 : 3.2;
-  const pitchTorque = aeroPitchNm + thrustN * 0.04 * gimbalArmM * pitchCmd;
-  const yawTorque = aeroYawNm + thrustN * 0.04 * gimbalArmM * yawCmd;
-  const dampFactor = 1.6 + 0.00045 * dynamicPressurePa;
-
-  omegaBody[0] = clamp(
-    omegaBody[0] + (-pitchTorque / iPitch - dampFactor * omegaBody[0]) * dtSec,
-    -2.5,
-    2.5,
-  );
-  omegaBody[1] = clamp(
-    omegaBody[1] + (-yawTorque / iYaw - dampFactor * omegaBody[1]) * dtSec,
-    -2.5,
-    2.5,
-  );
-  omegaBody[2] = clamp(
-    omegaBody[2] + (aeroRollNm / iRoll - dampFactor * 1.4 * omegaBody[2]) * dtSec,
-    -3.5,
-    3.5,
-  );
-
-  if (onGround && initialOrientation === 'horizontal-runway') {
-    omegaBody[1] = 0;
-    omegaBody[2] = 0;
-    const fwdEnu = rotateVecByQuat([0, 0, 1], quatEnu);
-    const pitchAngleRad = Math.asin(clamp(fwdEnu[2], -1, 1));
-    if (pitchAngleRad <= 0 && omegaBody[0] > 0) {
-      omegaBody[0] = 0;
-    }
-    if (pitchAngleRad >= 15 * DEG_TO_RAD && omegaBody[0] < 0) {
-      omegaBody[0] = 0;
-    }
-  }
-
-  return integrateQuatBodyRates(quatEnu, omegaBody, dtSec);
+  const local = localAttitude(quatEci, runway.before);
+  const nose = rotateVecByQuat([0, 0, 1], local);
+  const heading = Math.atan2(nose[0], nose[1]);
+  const desired = Math.asin(clamp(nose[2], -1, 1)) - omega[0] * dt;
+  const pitch = clamp(desired, 0, 15 * DEG_TO_RAD);
+  if (desired !== pitch) omega[0] = 0;
+  omega[1] = omega[2] = 0;
+  const s = Math.sin(heading), c = Math.cos(heading), a = Math.sin(pitch), b = Math.cos(pitch);
+  return composeQuat(enuRotation(runway.after), quatFromBasis(
+    [-c, s, 0], [-s * a, -c * a, b], [s * b, c * b, a],
+  ));
 }

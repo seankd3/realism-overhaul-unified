@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { AeroSurfaceSpec, MaterialId, PartBlueprint } from '../contracts/hardware.ts';
-import { batchRigid, group, mesh, pipe, TAU } from './geometry.ts';
+import { bladeLayout } from '../data/craft.ts';
+import { batchRigid, group, mesh, pipe } from './geometry.ts';
 
 export interface ControlSurface {
   readonly pivot: THREE.Group;
@@ -10,11 +11,10 @@ export interface ControlSurface {
 }
 
 // One wing in local +X. Chord fraction runs from rounded leading edge to sharp trailing edge.
-function blade(base: THREE.Group, spec: AeroSurfaceSpec, span: number, id: MaterialId,
-  sign: number, allMoving: boolean): ControlSurface | undefined {
+function blade(base: THREE.Group, spec: AeroSurfaceSpec, layout: ReturnType<typeof bladeLayout>[number],
+  id: MaterialId): ControlSurface | undefined {
   const { rootChordM: root, tipChordM: tip, thicknessRatio } = spec;
-  const sweep = span * Math.tan(THREE.MathUtils.degToRad(spec.sweepDeg));
-  const leading = (root + tip) / 4 + sweep / 2;
+  const { sweep, leading, span, sign, allMoving } = layout;
   const point = (s: number, t: number, face = 0) => {
     const chord = root + (tip - root) * s;
     const half = chord * thicknessRatio * 0.5 * (0.06 + 2.4 * Math.sqrt(t) * (1 - t));
@@ -89,32 +89,12 @@ export function addAirfoil(parent: THREE.Group, part: PartBlueprint, cruciform: 
   const spec = part.aeroSurface;
   if (!spec) throw new Error('Missing aerodynamic specification for ' + part.id);
   const controls: ControlSurface[] = [];
-  const paired = part.kind === 'fin' && spec.controlAxis === 'pitch';
-  const count = cruciform ? 4 : paired ? 2 : 1;
-  const span = paired ? spec.spanM / 2 : spec.spanM;
-  for (let i = 0; i < count; i++) {
-    const side = paired ? (i === 0 ? 1 : -1) : Math.sign(part.offsetBodyM[0]) || 1;
-    const base = group(parent, 'blade-' + i);
-    if (cruciform) {
-      const angle = i * TAU / 4;
-      base.rotation.z = angle;
-      base.translateX(bodyRadius * 0.82);
-    } else {
-      const vertical = spec.dihedralDeg === 90;
-      if (!paired) {
-        if (vertical) base.position.y = -span / 2;
-        else base.position.x = -side * (span / 2 + 0.12);
-      }
-      base.scale.x = side;
-      base.rotation.z = side * THREE.MathUtils.degToRad(spec.dihedralDeg);
-    }
-    const control = blade(base, spec, span, part.materialId, spec.controlAxis === 'roll' ? -side : 1,
-      paired && !cruciform && spec.isControlSurface);
-    if (control) {
-      if (cruciform) {
-        controls.push({ ...control, axis: i % 2 ? 'yaw' : 'pitch', sign: i < 2 ? 1 : -1 });
-      } else controls.push(control);
-    }
+  for (const [i, layout] of bladeLayout(part, cruciform, bodyRadius).entries()) {
+    const base = group(parent, 'blade-' + i, layout.x, layout.y, 0);
+    base.scale.x = layout.mirror;
+    base.rotation.z = layout.angle;
+    const control = blade(base, spec, layout, part.materialId);
+    if (control) controls.push({ ...control, axis: layout.axis });
   }
   return controls;
 }

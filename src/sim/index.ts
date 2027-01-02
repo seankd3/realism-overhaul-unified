@@ -5,3 +5,5 @@ export * from './aero.ts';
 export * from './propulsion.ts';
 export * from './contact.ts';
 export * from './simWorld.ts';
+export * from './geometry.ts';
+export * from './scenario.ts';

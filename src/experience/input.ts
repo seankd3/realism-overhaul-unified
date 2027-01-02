@@ -1,26 +1,20 @@
 import type { CraftId } from '../contracts/hardware.ts';
-import type { SimCommand } from '../contracts/sim.ts';
+import { initialCommand, type SimCommand } from '../contracts/sim.ts';
 
 const bindings = new Set([
-  'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
+  'BracketLeft', 'BracketRight', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight',
   'ControlLeft', 'ControlRight', 'KeyX', 'KeyZ', 'Space', 'KeyG', 'KeyB', 'KeyR',
 ]);
 
-export function initialCommand(craft: CraftId, autostart = false): SimCommand {
-  return {
-    throttle: autostart ? 1 : 0, pitch: 0, yaw: 0, roll: 0,
-    ignite: autostart, releaseClamps: autostart || craft === 'xplane-0',
-    gearDown: craft === 'xplane-0', brakes: false, timeWarp: 1, reset: false,
-  };
-}
+export { initialCommand };
 
 /** Edge-triggered controls. SimCore needs ignition and clamp release held through the burn. */
 export function pressKey(command: SimCommand, code: string, craft: CraftId): SimCommand {
   switch (code) {
     case 'KeyG': return { ...command, gearDown: !command.gearDown };
     case 'KeyZ': return { ...command, throttle: 1 };
-    case 'KeyX': return { ...command, throttle: 0, ignite: false, releaseClamps: false };
-    case 'Space': return { ...command, throttle: command.throttle || 1, ignite: true, releaseClamps: true };
+    case 'KeyX': return { ...command, stage: false, throttle: 0, ignite: false, releaseClamps: false };
+    case 'Space': return { ...command, stage: true, throttle: command.throttle || 1, ignite: true, releaseClamps: true };
     case 'KeyR': return { ...initialCommand(craft), reset: true };
     default: return command;
   }
@@ -33,6 +27,7 @@ export function sampleKeys(command: SimCommand, keys: ReadonlySet<string>, dtSec
   return {
     ...command,
     throttle: Math.min(1, Math.max(0, command.throttle + rate * Math.max(0, dtSec) * 0.6)),
+    trim: Math.min(1, Math.max(-1, command.trim + dtSec * (down('BracketRight') - down('BracketLeft')) * 0.2)),
     pitch: down('KeyS') - down('KeyW'),
     yaw: down('KeyD') - down('KeyA'),
     roll: down('KeyE') - down('KeyQ'),
@@ -44,6 +39,7 @@ export class FlightInputController {
   private readonly events = new AbortController();
   private readonly keys = new Set<string>();
   private state: SimCommand;
+  pilotActive = false;
 
   constructor(private readonly craft: CraftId, autostart = false, target: Window = window) {
     this.state = initialCommand(craft, autostart);
@@ -58,6 +54,7 @@ export class FlightInputController {
       event.preventDefault();
       if (event.repeat || this.keys.has(code)) return;
       if (code === 'KeyR') this.keys.clear();
+      this.pilotActive = true;
       this.keys.add(code);
       this.state = pressKey(this.state, code, this.craft);
     }, { signal });
@@ -70,7 +67,7 @@ export class FlightInputController {
 
   getCommand(dtSec: number): SimCommand {
     const result = sampleKeys(this.state, this.keys, dtSec);
-    this.state = result.reset ? { ...result, reset: false } : result;
+    this.state = { ...result, reset: false, stage: false };
     return result;
   }
 

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BoxGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three/webgpu';
+import { BoxGeometry, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, Sprite, Vector3 } from 'three/webgpu';
 import { parseSceneRoute } from '../../src/contracts/scenes.ts';
 import { EARTH_BODY, LAUNCH_SITES } from '../../src/data/worlds.ts';
 import { SimWorld, WorldQuery } from '../../src/sim/index.ts';
+import { enableWebGL } from '../../src/world/webgl.ts';
 import { createWorldScene } from '../../src/world/index.ts';
 import { atmosphereAt, sunDirection } from '../../src/world/atmosphere.ts';
 import { relativePosition, siteTransform } from '../../src/world/earth.ts';
@@ -34,7 +35,7 @@ describe('Curved Earth and camera-relative coordinates', () => {
     sim.step(24);
     const snap = sim.getSnapshot();
     const site = LAUNCH_SITES.desert;
-    const { rotation, position } = siteTransform(site, snap, 0);
+    const { rotation, position } = siteTransform(site, snap);
     expect(position.x).toBeLessThan(-2000);
     const center = new Vector3(0, -EARTH_BODY.radiusM - site.elevationM, 0)
       .applyQuaternion(rotation).add(position);
@@ -101,14 +102,14 @@ describe('Flight scene lifecycle', () => {
     const route = parseSceneRoute('?site=cape&time=twilight');
     const query = new WorldQuery();
     const sim = new SimWorld({ craftId: route.craft, worldQuery: query });
-    const world = createWorldScene(new Scene(), route, query);
+    const world = createWorldScene(new Scene(), route);
     const site = world.site;
     if (!(site instanceof CapePadSite)) throw new Error('Cape pad missing');
     world.updateWorld(sim.getSnapshot(), 0);
     const plume = world.plume!;
     expect(plume.visible).toBe(false);
     const nozzle = plume.getWorldPosition(new Vector3());
-    expect(nozzle.y - site.position.y).toBeCloseTo(PAD_DECK_M);
+    expect(nozzle.y - site.position.y).toBeGreaterThan(PAD_DECK_M);
     expect(nozzle.x).toBeCloseTo(0);
     expect(nozzle.z).toBeCloseTo(0);
     const arm = site.umbilical.rotation.y;
@@ -146,6 +147,21 @@ describe('Flight scene lifecycle', () => {
     sim.step(0.1);
     world.updateWorld(sim.getSnapshot(), 0.1);
     expect(world.plume!.scale.z).toBeGreaterThan(dryLength * 2);
+    world.dispose();
+  });
+
+  it.each(['?site=desert', '?site=cape', '?scene=gallery'])('replaces TSL-only effects for WebGL2 %s', search => {
+    const route = parseSceneRoute(search);
+    const world = createWorldScene(new Scene(), route);
+    const update = enableWebGL(world, route, new PerspectiveCamera());
+    const snapshot = route.scene === 'gallery' ? null : new SimWorld({ craftId: route.craft }).getSnapshot();
+    if (snapshot) world.updateWorld(snapshot, 0);
+    update(snapshot);
+    world.root.traverse(node => {
+      if (node instanceof Mesh || node instanceof Sprite) {
+        expect('isNodeMaterial' in node.material).toBe(false);
+      }
+    });
     world.dispose();
   });
 

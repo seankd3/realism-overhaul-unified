@@ -18,16 +18,15 @@ export function relativePosition(point: ArrayLike<number>, origin: ArrayLike<num
   return out.set(point[0]! - origin[0]!, point[2]! - origin[2]!, origin[1]! - point[1]!);
 }
 
-// posLocalEnuM uses launch-site axes. Attitude uses the tangent frame at the vehicle.
+// positionSiteEnuM uses launch-site axes. Attitude uses the tangent frame at the vehicle.
 // Rotate both the site offset and its local geometry into that moving frame.
-export function siteTransform(site: LaunchSiteDef, snap: SimSnapshot, mountHeightM: number) {
+export function siteTransform(site: LaunchSiteDef, snap: SimSnapshot) {
   const eastAxis = new Vector3(1, 0, 0);
   const northAxis = new Vector3(0, 0, -1);
   const rotation = new Quaternion().setFromAxisAngle(eastAxis, snap.latRad)
     .multiply(new Quaternion().setFromAxisAngle(northAxis, site.lonDeg * RAD - snap.lonRad))
     .multiply(new Quaternion().setFromAxisAngle(eastAxis, -site.latDeg * RAD));
-  const position = relativePosition([0, 0, 0], snap.posLocalEnuM).applyQuaternion(rotation);
-  position.y -= mountHeightM;
+  const position = relativePosition([0, 0, 0], snap.positionSiteEnuM).applyQuaternion(rotation);
   return { rotation, position };
 }
 
@@ -135,9 +134,9 @@ export class EarthSurface {
     this.mesh.frustumCulled = false;
   }
 
-  update(snapshot: SimSnapshot, site: LaunchSiteDef, mountHeightM: number, sitePosition: Vector3, rotation: Quaternion) {
+  update(snapshot: SimSnapshot, site: LaunchSiteDef, sitePosition: Vector3, rotation: Quaternion) {
     const altitudeAboveSiteM = snapshot.altitudeM - site.elevationM;
-    this.altitude.value = altitudeAboveSiteM + mountHeightM;
+    this.altitude.value = altitudeAboveSiteM;
     this.localElevation.value = altitudeAboveSiteM - snapshot.aglM;
     const inverse = rotation.clone().invert();
     this.toSite.value.setFromMatrix4(new Matrix4().makeRotationFromQuaternion(inverse));

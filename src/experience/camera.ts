@@ -3,7 +3,7 @@ import type { SceneRoute } from '../contracts/scenes.ts';
 import type { SimSnapshot } from '../contracts/sim.ts';
 import { projectAttitude } from './navball.ts';
 
-type CameraState = Pick<SimSnapshot, 'quatEnu' | 'posEciM' | 'altitudeM' | 'aglM'>;
+type CameraState = Pick<SimSnapshot, 'quatLocalEnu' | 'posEciM' | 'altitudeM' | 'aglM'>;
 const origin = new Vector3();
 const galleryCenter = new Vector3(0, 2.4, 0);
 
@@ -97,7 +97,7 @@ export class FlightCameraController {
   update(snapshot: CameraState | null, dtSec: number, target = this.center): void {
     const blend = snapshot ? inertialBlend(snapshot.altitudeM) : 0;
     const rotation = new Quaternion();
-    let heading = this.chase && snapshot ? MathUtils.degToRad(projectAttitude(snapshot.quatEnu).heading) : 0;
+    let heading = this.chase && snapshot ? MathUtils.degToRad(projectAttitude(snapshot.quatLocalEnu).heading) : 0;
     if (snapshot && blend > 0) {
       const frame = localFrame(snapshot.posEciM);
       if (!this.inertialFrame) {

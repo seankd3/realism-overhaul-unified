@@ -1,4 +1,5 @@
-import type { EngineEvalInput, EngineEvalOutput, EngineSimSpec } from '../contracts/sim.ts';
+import type { EngineSpec } from '../contracts/hardware.ts';
+import type { EngineEvalInput, EngineEvalOutput } from '../contracts/sim.ts';
 import { STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
 
 const SEA_LEVEL_DENSITY_KG_M3 = 1.225;
@@ -15,10 +16,10 @@ function clamp(v: number, min: number, max: number): number {
  *   and dry/afterburner throttle schedule.
  */
 export function evaluateEngine(
-  spec: EngineSimSpec,
+  spec: EngineSpec,
   input: EngineEvalInput,
 ): EngineEvalOutput {
-  if (input.propellantAvailableKg <= 1e-6 || input.throttle <= 1e-4) {
+  if (input.propellantAvailableKg <= 0 || input.throttle <= 1e-4) {
     return {
       thrustN: 0,
       massFlowKgS: 0,
@@ -99,5 +100,20 @@ export function evaluateEngine(
     massFlowKgS,
     effectiveIspS: ispS,
     afterburnerActive,
+  };
+}
+
+/** Integrate only the available propellant. Mean thrust delivers the precise
+ * available impulse over the integrator step, including a fractional cutoff. */
+export function integrateBurn(spec: EngineSpec, input: EngineEvalInput, dryMassKg: number, dtSec: number) {
+  const engine = evaluateEngine(spec, input);
+  const consumedKg = Math.min(input.propellantAvailableKg, engine.massFlowKgS * dtSec);
+  const burnSec = engine.massFlowKgS > 0 ? consumedKg / engine.massFlowKgS : 0;
+  const impulseNs = engine.thrustN * burnSec;
+  return {
+    consumedKg, burnSec, impulseNs,
+    midpointMassKg: dryMassKg + input.propellantAvailableKg - consumedKg / 2,
+    thrustN: dtSec > 0 ? impulseNs / dtSec : 0,
+    ispS: engine.effectiveIspS,
   };
 }

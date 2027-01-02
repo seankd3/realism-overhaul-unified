@@ -1,14 +1,14 @@
 import { MathUtils, Quaternion, Vector3 } from 'three/webgpu';
 import type { SimSnapshot } from '../contracts/sim.ts';
 
-type Navigation = Pick<SimSnapshot, 'quatEnu' | 'velSurfaceEnuMS'>;
+type Navigation = Pick<SimSnapshot, 'quatLocalEnu' | 'velocityLocalEnuMS'>;
 const radius = 76;
 const degrees = MathUtils.radToDeg;
 const radians = MathUtils.degToRad;
 
 /** Body axes are port, dorsal, nose. Heading increases clockwise from north. */
-export function projectAttitude(quatEnu: Float64Array) {
-  const body = new Quaternion().fromArray(quatEnu).normalize();
+export function projectAttitude(quatLocalEnu: Float64Array) {
+  const body = new Quaternion().fromArray(quatLocalEnu).normalize();
   const nose = new Vector3(0, 0, 1).applyQuaternion(body);
   const top = new Vector3(0, 1, 0).applyQuaternion(body);
   const port = new Vector3(1, 0, 0).applyQuaternion(body);
@@ -23,10 +23,10 @@ export function projectAttitude(quatEnu: Float64Array) {
 }
 
 /** Orthographic projection. Only the visible hemisphere carries a velocity symbol. */
-export function projectVelocity({ quatEnu, velSurfaceEnuMS }: Navigation) {
-  const velocity = new Vector3().fromArray(velSurfaceEnuMS);
+export function projectVelocity({ quatLocalEnu, velocityLocalEnuMS }: Navigation) {
+  const velocity = new Vector3().fromArray(velocityLocalEnuMS);
   if (velocity.lengthSq() < 0.01) return null;
-  velocity.normalize().applyQuaternion(new Quaternion().fromArray(quatEnu).normalize().invert());
+  velocity.normalize().applyQuaternion(new Quaternion().fromArray(quatLocalEnu).normalize().invert());
   const sign = velocity.z >= 0 ? 1 : -1;
   return {
     retrograde: sign < 0,
@@ -112,7 +112,7 @@ export class Navball {
   }
 
   update(snapshot: Navigation): void {
-    const { pitch, roll, heading } = projectAttitude(snapshot.quatEnu);
+    const { pitch, roll, heading } = projectAttitude(snapshot.quatLocalEnu);
     this.earth.setAttribute('transform', `rotate(${-roll})`);
     // The visible limb of a tilted great circle is a half ellipse.
     const height = radius * Math.sin(radians(pitch));

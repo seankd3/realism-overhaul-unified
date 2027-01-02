@@ -34,7 +34,9 @@ describe('Two-axis progression', () => {
     expect(Object.values(agency.masteryLevels).every(level => level === 1)).toBe(true);
     expect(agency.masteryLevels).not.toBe(initial.masteryLevels);
     expect(caps).toEqual(BASE_CAPABILITIES);
-    expect(DISCIPLINES).toHaveLength(6);
+    expect(DISCIPLINES).toEqual(['materials', 'propulsion', 'structures', 'avionics',
+      'aerothermodynamics', 'spacecraft-systems']);
+    expect(Object.keys(agency.masteryLevels).sort()).toEqual([...DISCIPLINES].sort());
   });
 
   it('keeps prestige, future funding and regional knowledge separate from engineering', () => {
@@ -88,7 +90,7 @@ describe('Two-axis progression', () => {
     expect(state.evidence).not.toContain('orbit');
     expect(recordFlight(state, flight)).toBe(state);
     expect(resolveCapabilities(state).flightComputerTier).toBe(3);
-    expect(state.masteryLevels.thermal).toBe(state.masteryLevels.aerodynamics);
+    expect(state.masteryLevels.aerothermodynamics).toBeGreaterThan(1);
   });
 
   it('discriminates orbital, atmospheric and descending hot regimes', () => {
@@ -128,8 +130,8 @@ describe('Two-axis progression', () => {
 
   it('a single metallurgy advance affects multiple tank materials, engines and turbines', () => {
     const state = runStaticFire(initial, rocket, trial).state;
-    expect(state.masteryLevels.metallurgy).toBe(2);
-    expect(state.masteryLevels.production).toBe(1);
+    expect(state.masteryLevels.materials).toBe(2);
+    expect(state.masteryLevels.structures).toBe(1);
     const improved = resolveCapabilities(state);
     for (const material of ['stainless', 'carbon', 'al-bare'] as const) {
       expect(tankDryMassKg(improved, material, 0.25)).toBeLessThan(tankDryMassKg(caps, material, 0.25));
@@ -234,7 +236,7 @@ describe('Test Stand', () => {
     expect(failure.state.qualifiedSeconds).toEqual({});
     expect(failure.state.evidence).toEqual(['rocket-light']);
     const investigated = investigateAnomaly(failure.state, 'burn-through');
-    expect(masteryPoints(investigated, 'metallurgy')).toBeGreaterThan(masteryPoints(failure.state, 'metallurgy'));
+    expect(masteryPoints(investigated, 'materials')).toBeGreaterThan(masteryPoints(failure.state, 'materials'));
     expect(recordStaticFire(investigated, failure.record)).toBe(investigated);
     expect(investigateAnomaly(investigated, 'burn-through')).toBe(investigated);
   });

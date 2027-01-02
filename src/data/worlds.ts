@@ -63,6 +63,9 @@ export const CELESTIAL_BODIES: Readonly<Record<BodyId, CelestialBodyDef>> = {
   sun: SUN_BODY,
 };
 
+export const PAD_DECK_M = 1.2;
+export const CLAMP_CLEARANCE_M = 0.15;
+
 export const LAUNCH_SITES: Readonly<Record<SiteId, LaunchSiteDef>> = {
   cape: {
     id: 'cape',
