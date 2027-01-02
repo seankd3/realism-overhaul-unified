@@ -91,7 +91,9 @@ export function evaluateTestStandArchitectureView(input: EvaluateArchitectureVie
   const canAffordNextUpgrade = nextInstrumentSpec !== null
     && (availableFunds === null || availableFunds >= nextInstrumentSpec.upgradeCostFunds);
   const upgradeStatus = input.upgradeStatus ?? null;
-  const vacuumCellLocked = selection.environment === 'vacuum' && !standCapability.vacuumCellEnabled;
+  const vacuumCellLocked = design.kind === 'rocket'
+    && selection.environment === 'vacuum'
+    && !standCapability.vacuumCellEnabled;
 
   if (design.kind !== 'rocket') {
     return {
@@ -161,7 +163,7 @@ export function renderTestStandArchitectureHtml(vm: TestStandArchitectureViewMod
     `<button type="button" data-arch-gimbal="${k}" aria-pressed="${vm.selection.gimbalActuator === k}"${dis}>${GIMBAL_SHORT[k]}</button>`,
   ).join('');
   const envBtns = TEST_ENVIRONMENT_OPTIONS.map(e =>
-    `<button type="button" data-arch-env="${e.id}" aria-pressed="${vm.selection.environment === e.id}">${e.shortLabel}</button>`,
+    `<button type="button" data-arch-env="${e.id}" aria-pressed="${vm.selection.environment === e.id}"${dis}>${e.shortLabel}</button>`,
   ).join('');
 
   const restartsText = p.restarts >= 99 ? '∞' : String(p.restarts);
@@ -265,7 +267,7 @@ export class TestStandArchitecturePanel {
     } else if (btn.dataset.archGimbal && !this.firing) {
       next = { ...this.selection, gimbalActuator: btn.dataset.archGimbal as GimbalActuatorKind };
       hardwareChanged = next.gimbalActuator !== this.selection.gimbalActuator;
-    } else if (btn.dataset.archEnv) {
+    } else if (btn.dataset.archEnv && !this.firing) {
       next = { ...this.selection, environment: btn.dataset.archEnv as ReferenceEnvironmentId };
     }
     if (!next || !this.lastInput) return;

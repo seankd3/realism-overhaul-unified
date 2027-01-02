@@ -103,7 +103,10 @@ export class TestStandRunner {
   getMaturity(): EngineMaturity { return this.maturity; }
   getLastBurnEvaluation(): BurnEvaluationResult | null { return this.lastEvaluation; }
   setInstrumentLevel(level: TestStandInstrumentLevel): void { this.instrumentLevel = level; }
-  setEnvironment(env: ReferenceEnvironmentId): void { this.environment = env; }
+  setEnvironment(env: ReferenceEnvironmentId): void {
+    if (this.state === 'igniting' || this.state === 'firing') return;
+    this.environment = env;
+  }
   setTargetBurnSec(seconds: number): void { this.targetBurnSec = clamp(seconds, 5, 180); }
   setSpeedMultiplier(multiplier: 1 | 4): void { this.speedMultiplier = multiplier; }
   setThrottle(value: number): void { this.throttle = clamp(Number.isFinite(value) ? value : 0, 0, 1); }
@@ -148,7 +151,7 @@ export class TestStandRunner {
       this.anomalyCause = 'Hardware locked: unlock required propulsion or materials tier first.';
       return false;
     }
-    if (this.environment === 'vacuum' && !evaluateTestStandCapability(this.instrumentLevel, 0).vacuumCellEnabled) {
+    if (this.design.kind === 'rocket' && this.environment === 'vacuum' && !evaluateTestStandCapability(this.instrumentLevel, 0).vacuumCellEnabled) {
       this.state = 'failed';
       this.failureKind = 'ignition';
       this.anomalyCause = 'Upgrade to Lv 3 Vacuum Cell to fire vacuum tests';
@@ -210,7 +213,7 @@ export class TestStandRunner {
   buildBurnTelemetryContext(): BurnTelemetryContext {
     const inletMach = this.design.kind === 'jet' && this.design.cycle === 'ramjet' ? this.design.inletMach : 0;
     const speedMult = evaluateTestStandCapability(this.instrumentLevel, this.burnSec).faultDiscoverySpeedMultiplier;
-    const isVacuum = this.environment === 'vacuum';
+    const isVacuum = this.design.kind === 'rocket' && this.environment === 'vacuum';
     return {
       burnDurationSec: this.burnSec * speedMult,
       throttle: this.maxThrottle || this.effectiveThrottle(),
@@ -284,7 +287,7 @@ export class TestStandRunner {
     let targetPressureBar = 0, targetThrustN = 0, stressRatio = 0, pressureRatio = 0;
 
     if (this.design.kind === 'rocket' && this.analysis.kind === 'rocket') {
-      const isVacuum = this.environment === 'vacuum';
+      const isVacuum = this.design.kind === 'rocket' && this.environment === 'vacuum';
       targetPressureBar = this.analysis.chamberPressureBar * th;
       targetThrustN = (isVacuum ? this.analysis.maxThrustVacN : this.analysis.maxThrustSLN) * th;
       this.ispS = isVacuum ? this.analysis.ispVacS : this.analysis.ispSLS;

@@ -628,6 +628,37 @@ describe('Wave 10 Root-Cause Integration Checks (B1–B4, N2)', () => {
     expect(r3.burnEvaluation?.newlyDiscovered.map(f => f.id)).toContain('vacuum-valve-freeze');
     expect(r3.burnEvaluation?.newlyDiscovered.map(f => f.id)).toContain('thermal-soakback');
 
+    // B2-R1: mid-burn environment switch cannot bypass Lv 3 Vacuum Cell gate
+    const lv1Mid = new TestStandRunner(design, analysisSl, BASE_CAPABILITIES, 7, createEngineMaturity(design), 1, 'aurelia');
+    expect(lv1Mid.ignite()).toBe(true);
+    lv1Mid.setEnvironment('vacuum');
+    let rm = lv1Mid.step(0.5);
+    for (let i = 0; i < 25 && !rm.finished; i++) rm = lv1Mid.step(0.5);
+    expect(rm.outcome).toBe('completed');
+    expect(lv1Mid.buildBurnTelemetryContext().environment).toBe('sea-level');
+    expect(rm.burnEvaluation?.newlyDiscovered.map(f => f.id)).not.toContain('vacuum-valve-freeze');
+
+    // B2-R1: jet designs remain unlocked and ignitable even when rocket preview env is 'vacuum' at Lv 1
+    const jetView = evaluateTestStandArchitectureView({
+      design: DEFAULT_JET_DESIGN,
+      capabilities: BASE_CAPABILITIES,
+      selection: { injector: 'pintle', igniter: 'hypergolic-teateb', gimbalActuator: 'hydraulic-tvc', environment: 'vacuum' },
+      instrumentLevel: 1,
+    });
+    expect(jetView.vacuumCellLocked).toBe(false);
+    const jetAnalysis = analyzeForStand(DEFAULT_JET_DESIGN, BASE_CAPABILITIES, 0);
+    const jetRunner = new TestStandRunner(DEFAULT_JET_DESIGN, jetAnalysis, BASE_CAPABILITIES, 6, createEngineMaturity(DEFAULT_JET_DESIGN), 1, 'vacuum');
+    expect(jetRunner.ignite()).toBe(true);
+
+    // B2-R1: env buttons lock during active firing
+    const firingHtml = renderTestStandArchitectureHtml(evaluateTestStandArchitectureView({
+      design,
+      capabilities: BASE_CAPABILITIES,
+      selection: { injector: 'pintle', igniter: 'hypergolic-teateb', gimbalActuator: 'hydraulic-tvc', environment: 'aurelia' },
+      instrumentLevel: 1,
+    }), true);
+    expect(firingHtml).toContain('data-arch-env="vacuum" aria-pressed="false" disabled');
+
     // Summerfield flow status matches TestStandArchitecturePanel across every test environment
     for (const env of ['aurelia', 'veridis', 'kestrel', 'vacuum'] as const) {
       const standAnalysis = analyzeForStand(VACUUM_UPPER_BELL, BASE_CAPABILITIES, 0, REFERENCE_AMBIENT_PRESSURES_PA[env]);
