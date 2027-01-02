@@ -1,0 +1,209 @@
+.km-alien {
+  --al-ink: #f4efe2;
+  --al-dim: #b6bcc4;
+  --al-cyan: #7ec8e3;
+  --al-amber: #ffc477;
+  --al-green: #89e8bc;
+  --al-mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  color: var(--al-ink);
+  font: 500 12px/1.35 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.km-alien *, .km-alien *::before, .km-alien *::after {
+  box-sizing: border-box;
+}
+
+.km-alien-panel {
+  background: linear-gradient(170deg, rgb(22 28 36 / 90%), rgb(11 14 20 / 88%));
+  border: 1px solid rgb(238 220 186 / 24%);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 52%), inset 0 1px rgb(255 244 214 / 9%);
+  backdrop-filter: blur(8px);
+}
+
+.km-alien-topbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  pointer-events: auto;
+}
+
+.km-alien-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.km-alien-tag {
+  font: 700 12px var(--al-mono);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--al-amber);
+}
+
+.km-alien-sub {
+  font: 600 11px var(--al-mono);
+  color: var(--al-dim);
+  padding-left: 10px;
+  border-left: 1px solid rgb(238 220 186 / 22%);
+}
+
+.km-alien-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.km-alien-nav a {
+  text-decoration: none;
+  color: var(--al-ink);
+  font: 500 12px/1.2 system-ui, sans-serif;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.km-alien-nav a:hover {
+  background: rgb(126 200 227 / 14%);
+  border-color: rgb(126 200 227 / 42%);
+  color: var(--al-cyan);
+}
+
+.km-alien-nav a[aria-current="page"] {
+  background: rgb(255 196 119 / 16%);
+  border-color: rgb(255 196 119 / 52%);
+  color: var(--al-amber);
+}
+
+.km-alien-switcher {
+  position: absolute;
+  top: 72px;
+  left: 14px;
+  width: 326px;
+  padding: 12px 14px;
+  pointer-events: auto;
+}
+
+.km-alien-eyebrow {
+  display: block;
+  font: 700 10px var(--al-mono);
+  letter-spacing: 0.11em;
+  color: var(--al-cyan);
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.km-alien-switcher h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--al-ink);
+}
+
+.km-alien-world-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.km-alien-world-btns button {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgb(238 220 186 / 26%);
+  border-radius: 6px;
+  background: rgb(255 246 227 / 6%);
+  color: var(--al-ink);
+  font: 600 12px/1.25 var(--al-mono);
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.km-alien-world-btns button:hover {
+  background: rgb(126 200 227 / 16%);
+  border-color: rgb(126 200 227 / 55%);
+  color: var(--al-cyan);
+}
+
+.km-alien-world-btns button[aria-pressed="true"] {
+  background: rgb(255 196 119 / 18%);
+  border-color: rgb(255 196 119 / 68%);
+  color: var(--al-amber);
+}
+
+.km-alien-summary {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--al-dim);
+}
+
+.km-alien-craft {
+  margin: 0;
+  padding-top: 7px;
+  border-top: 1px solid rgb(238 220 186 / 16%);
+  font: 600 11px var(--al-mono);
+  color: var(--al-green);
+}
+
+.km-alien-bottom {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  pointer-events: auto;
+}
+
+.km-alien-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 0;
+  flex-wrap: nowrap;
+}
+
+.km-alien-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 98px;
+}
+
+.km-alien-cell dt {
+  font: 600 9.5px var(--al-mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--al-dim);
+}
+
+.km-alien-cell dd {
+  margin: 2px 0 0;
+  font: 700 14px var(--al-mono);
+  color: var(--al-ink);
+  white-space: nowrap;
+}
+
+.km-alien-hint {
+  font: 600 11px var(--al-mono);
+  color: var(--al-dim);
+  white-space: nowrap;
+}

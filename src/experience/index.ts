@@ -1,11 +1,50 @@
 import type { PerspectiveCamera, Vector3 } from 'three/webgpu';
 import type { SceneRoute } from '../contracts/scenes.ts';
+import type { SavedComponentEntry } from '../contracts/session.ts';
 import type { AvionicsTier, GuidanceMode, SimSnapshot } from '../contracts/sim.ts';
 import { KarmanAudioEngine } from './audio.ts';
 import { FlightCameraController } from './camera.ts';
+import {
+  CockpitIvaOverlay,
+  createCockpitIvaOverlay,
+  type CockpitIvaExtra,
+  type CockpitPanelEra,
+} from './cockpitIva.ts';
 import type { CrewPortraitProfile } from './crewPortrait.ts';
 import { FlightHud } from './hud.ts';
 import { FlightInputController } from './input.ts';
+
+export {
+  CockpitIvaOverlay,
+  createCockpitIvaOverlay,
+  type CockpitIvaExtra,
+  type CockpitPanelEra,
+};
+
+const PANEL_MIN_TIER: Readonly<Record<CockpitPanelEra, number>> = {
+  analog: 1,
+  digital: 3,
+  glass: 4,
+};
+
+/** Strictly hardware/tech-limited cockpit panel era resolution with Workbench component override when tier-permitted. */
+export function resolveCockpitPanelEra(
+  avionicsTier: number,
+  savedComponents?: readonly SavedComponentEntry[],
+): CockpitPanelEra {
+  const tier = Number.isFinite(avionicsTier) ? avionicsTier : 1;
+  if (savedComponents && savedComponents.length > 0) {
+    for (let i = savedComponents.length - 1; i >= 0; i--) {
+      const spec = savedComponents[i]!.design.spec;
+      if (spec.kind !== 'cockpit' && spec.kind !== 'capsule') continue;
+      const panel = spec.panel;
+      if (panel !== 'none' && PANEL_MIN_TIER[panel] <= tier) return panel;
+    }
+  }
+  if (tier >= 4) return 'glass';
+  if (tier >= 3) return 'digital';
+  return 'analog';
+}
 
 export interface ExperienceOptions {
   readonly root: HTMLElement;
@@ -14,6 +53,7 @@ export interface ExperienceOptions {
   readonly route: SceneRoute;
   readonly onRecover?: () => void;
   readonly onToggleMap?: () => void;
+  readonly onToggleIva?: () => void;
   readonly crew?: CrewPortraitProfile;
   readonly avionicsTier?: AvionicsTier;
 }
@@ -29,7 +69,7 @@ export class ExperienceController {
     const { root, canvas, camera, route } = options;
     this.camera = new FlightCameraController(camera, canvas, route);
     if (route.scene === 'flight') {
-      this.input = new FlightInputController(window, options.onToggleMap);
+      this.input = new FlightInputController(window, options.onToggleMap, options.onToggleIva);
       this.audio = new KarmanAudioEngine();
     }
     this.hud = new FlightHud(
@@ -39,6 +79,7 @@ export class ExperienceController {
         onMute: muted => this.audio?.setMuted(muted),
         onRecover: options.onRecover,
         onToggleMap: options.onToggleMap,
+        onToggleIva: options.onToggleIva,
         onSelectGuidance: (mode: GuidanceMode) => {
           const target = mode === 'orbital-pvg' || mode === 'pitch-program'
             ? { orbitAltitudeM: 220_000, headingDeg: 90 }
@@ -74,6 +115,10 @@ export class ExperienceController {
 
   setMapActive(active: boolean): void {
     this.hud.setMapActive(active);
+  }
+
+  setIvaActive(active: boolean): void {
+    this.hud.setIvaActive(active);
   }
 
   recenter(): void {

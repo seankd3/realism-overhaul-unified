@@ -50,6 +50,10 @@
 .km-hud .km-map-toggle { color: #8ad8ff; font-weight: 600; }
 .km-hud .km-map-toggle[aria-pressed="true"] { background: rgb(92 225 255 / 20%); color: #b9f1ff; }
 .km-hud .km-map-toggle kbd { margin-left: 4px; font-size: 10px; opacity: 0.85; }
+.km-hud .km-iva-toggle { color: var(--green); font-weight: 600; }
+.km-hud .km-iva-toggle[aria-pressed="true"] { background: rgb(137 232 188 / 20%); color: #c8ffdf; }
+.km-hud .km-iva-toggle kbd { margin-left: 4px; font-size: 10px; opacity: 0.85; }
+.km-hud[data-iva="true"], .km-hud[hidden] { display: none; }
 .km-hud summary::before { content: '+ '; color: var(--amber); }
 .km-hud details[open] summary::before { content: '− '; }
 .km-hud [aria-current] { color: var(--green); box-shadow: inset 0 -2px currentColor; }

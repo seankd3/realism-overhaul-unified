@@ -128,6 +128,7 @@ export interface FlightHudCallbacks {
   readonly onRecover?: () => void;
   readonly onSelectGuidance?: (mode: GuidanceMode) => void;
   readonly onToggleMap?: () => void;
+  readonly onToggleIva?: () => void;
 }
 
 export class FlightHud {
@@ -138,6 +139,7 @@ export class FlightHud {
   private readonly throttle: HTMLElement | null;
   private readonly mute: HTMLButtonElement | null;
   private readonly mapBtn: HTMLButtonElement | null;
+  private readonly ivaBtn: HTMLButtonElement | null;
   private readonly stageEl: HTMLElement | null;
   private readonly apEl: HTMLElement | null;
   private readonly peEl: HTMLElement | null;
@@ -152,7 +154,9 @@ export class FlightHud {
     avionicsTier: AvionicsTier = 3,
   ) {
     const flight = route.scene === 'flight';
-    const keys = flight ? [...flightHelp, ...cameraHelp] : cameraHelp;
+    const keys = flight
+      ? [...flightHelp, ...(callbacks.onToggleIva ? [['C', 'Toggle Cockpit IVA']] : []), ...cameraHelp]
+      : cameraHelp;
     this.element.className = 'km-hud';
     this.element.innerHTML = `
       <nav class="km-panel" aria-label="Scenes and lighting">${routes(route)}</nav>
@@ -161,6 +165,7 @@ export class FlightHud {
           <dl class="km-panel">${keys.map(([key, action]) =>
             `<div><dt><kbd>${key}</kbd></dt><dd>${action}</dd></div>`).join('')}</dl>
         </details>
+        ${flight && callbacks.onToggleIva ? '<button type="button" class="km-iva-toggle" data-action="iva" aria-pressed="false" title="Toggle Cockpit IVA View (C)">Cockpit <kbd>C</kbd></button>' : ''}
         ${flight && callbacks.onToggleMap ? '<button type="button" class="km-map-toggle" data-action="map" aria-pressed="false" title="Toggle 3D Orbital Map View (M)">Map <kbd>M</kbd></button>' : ''}
         ${flight ? '<button type="button" data-action="mute" aria-pressed="false">Mute</button>' : ''}
         ${flight && callbacks.onRecover ? '<button type="button" class="km-recover" data-action="recover">Recover / Debrief</button>' : ''}
@@ -171,6 +176,7 @@ export class FlightHud {
     this.throttle = this.element.querySelector('.km-throttle b');
     this.mute = this.element.querySelector('button[data-action="mute"]');
     this.mapBtn = this.element.querySelector('button[data-action="map"]');
+    this.ivaBtn = this.element.querySelector('button[data-action="iva"]');
     this.stageEl = this.element.querySelector('[data-fc="stage"]');
     this.apEl = this.element.querySelector('[data-fc="ap"]');
     this.peEl = this.element.querySelector('[data-fc="pe"]');
@@ -181,6 +187,7 @@ export class FlightHud {
       callbacks.onMute(muted);
       this.setMuted(muted);
     });
+    this.ivaBtn?.addEventListener('click', () => callbacks.onToggleIva?.());
     this.mapBtn?.addEventListener('click', () => callbacks.onToggleMap?.());
     this.element.querySelector('button[data-action="recover"]')?.addEventListener('click', () => callbacks.onRecover?.());
     this.guidanceBtns.forEach(btn => {
@@ -217,6 +224,14 @@ export class FlightHud {
     if (!this.mapBtn) return;
     this.mapBtn.setAttribute('aria-pressed', String(active));
     this.mapBtn.innerHTML = active ? 'Vessel <kbd>M</kbd>' : 'Map <kbd>M</kbd>';
+  }
+
+  setIvaActive(active: boolean): void {
+    this.element.dataset.iva = String(active);
+    this.element.hidden = active;
+    if (!this.ivaBtn) return;
+    this.ivaBtn.setAttribute('aria-pressed', String(active));
+    this.ivaBtn.innerHTML = active ? 'External <kbd>C</kbd>' : 'Cockpit <kbd>C</kbd>';
   }
 
   update(s: SimSnapshot, throttle = s.throttle): void {

@@ -1,9 +1,14 @@
+import { Vector3 } from 'three/webgpu';
 import type {
   AvionicsTier, FlightDebriefSummary, FlightReply,
 } from '../contracts/index.ts';
 import { isCrewedBlueprint, partStage, stageCount } from '../contracts/hardware.ts';
 import { FlightDebriefOverlay, FlightRecordTracker } from '../experience/debrief.ts';
-import { ExperienceController } from '../experience/index.ts';
+import {
+  createCockpitIvaOverlay,
+  ExperienceController,
+  resolveCockpitPanelEra,
+} from '../experience/index.ts';
 import { buildGalleryStage, buildVesselMesh } from '../hardware/index.ts';
 import { getPayloadContract, withActivePayload } from '../program/payloads.ts';
 import { createWorldScene } from '../world/index.ts';
@@ -46,6 +51,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
 
   const recover = () => {
     if (!tracker || !debrief || !blueprint) return;
+    if (ivaActive) setIvaActive(false);
     if (!recordedDebrief) {
       const rec = tracker.getRecord();
       const activeSession = getSession();
@@ -75,10 +81,72 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
   const mapController = isFlight ? new FlightMapController(scene, root, canvas) : null;
   const heritage = session.getHeritage();
   const assigned = heritage.roster.find(a => heritage.assignedCrewIds.includes(a.id));
-  const showCrew = Boolean(isFlight && blueprint && isCrewedBlueprint(blueprint) && assigned);
+  const crewed = Boolean(isFlight && flightBlueprint && isCrewedBlueprint(flightBlueprint));
+  const showCrew = Boolean(crewed && assigned);
+  const savedComponents = isFlight ? session.getSavedComponents() : [];
+  const ivaEra = crewed ? resolveCockpitPanelEra(avionicsTier, savedComponents) : null;
+  const ivaSafetyRules = crewed
+    ? [...savedComponents].reverse().find(c => c.design.spec.kind === 'cockpit' || c.design.spec.kind === 'capsule')?.design.rules
+    : undefined;
+  const cockpitPart = flightBlueprint?.parts.find(p => p.kind === 'cockpit' || p.kind === 'capsule');
+  const ivaEyeLocal = cockpitPart
+    ? new Vector3(cockpitPart.offsetBodyM[0], cockpitPart.offsetBodyM[1] + 0.38, cockpitPart.offsetBodyM[2] + 0.5)
+    : new Vector3(0, 0.45, 3.4);
+  const ivaEyeWorld = new Vector3();
+  const ivaForwardWorld = new Vector3();
+  const ivaLookTarget = new Vector3();
+  const ivaUpWorld = new Vector3();
+  let ivaActive = false;
+
+  const syncIvaCamera = () => {
+    const q = world.craftFrame.quaternion;
+    ivaEyeWorld.copy(ivaEyeLocal).applyQuaternion(q);
+    ivaForwardWorld.set(0, 0, 1).applyQuaternion(q);
+    ivaUpWorld.set(0, 1, 0).applyQuaternion(q);
+    ivaLookTarget.copy(ivaEyeWorld).addScaledVector(ivaForwardWorld, 100);
+    camera.position.copy(ivaEyeWorld);
+    camera.up.copy(ivaUpWorld);
+    camera.lookAt(ivaLookTarget);
+  };
+
+  const setIvaActive = (next: boolean): boolean => {
+    if (!crewed || !ivaOverlay) return false;
+    if (next && mapController?.isActive()) {
+      mapController.setActive(false);
+      world.root.visible = true;
+      experience.setMapActive(false);
+    }
+    ivaActive = next;
+    ivaOverlay.setVisible(ivaActive);
+    experience.setIvaActive(ivaActive);
+    if (vessel) vessel.visible = !ivaActive;
+    experience.setCameraEnabled(!ivaActive && !(mapController?.isActive() ?? false));
+    if (ivaActive) {
+      if (rendered?.snapshot) {
+        ivaOverlay.update(rendered.snapshot, ivaSafetyRules ? { safetyRules: ivaSafetyRules } : undefined);
+      }
+      syncIvaCamera();
+    } else if (rendered?.snapshot) {
+      experience.update(rendered.snapshot, 0);
+    }
+    return ivaActive;
+  };
+
+  const toggleIva = (): boolean => setIvaActive(!ivaActive);
+
+  const ivaOverlay = crewed && ivaEra
+    ? createCockpitIvaOverlay({
+        root,
+        panelEra: ivaEra,
+        craftName: flightBlueprint?.name,
+        visible: false,
+        onClose: () => { setIvaActive(false); },
+      })
+    : null;
 
   const toggleMap = () => {
     if (!mapController) return;
+    if (ivaActive) setIvaActive(false);
     const active = mapController.toggle();
     world.root.visible = !active;
     experience.setCameraEnabled(!active);
@@ -92,6 +160,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
     route,
     avionicsTier,
     ...(isFlight ? { onRecover: recover, onToggleMap: toggleMap } : {}),
+    ...(crewed ? { onToggleIva: toggleIva } : {}),
     ...(showCrew && assigned ? {
       crew: {
         name: assigned.name,
@@ -147,6 +216,9 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
           isDebriefVisible: () => debrief?.isVisible() ?? false,
           isMapActive: () => mapController?.isActive() ?? false,
           toggleMap,
+          isIvaActive: () => ivaActive,
+          toggleIva,
+          getIvaEra: () => ivaEra,
         }
       : { scene: 'gallery' },
     update(dtSec: number) {
@@ -181,6 +253,10 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
       }
       if (!flight || snapshot) {
         experience.update(snapshot, dtSec);
+        if (ivaActive && snapshot && ivaOverlay) {
+          ivaOverlay.update(snapshot, ivaSafetyRules ? { safetyRules: ivaSafetyRules } : undefined);
+          syncIvaCamera();
+        }
         if (mapController?.isActive()) {
           mapController.update(snapshot, dtSec, camera);
         }
@@ -196,6 +272,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
     dispose() {
       flight?.dispose();
       debrief?.dispose();
+      ivaOverlay?.dispose();
       mapController?.dispose();
       experience.dispose();
       world.dispose();

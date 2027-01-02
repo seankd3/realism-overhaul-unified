@@ -79,6 +79,9 @@ export function routeForScene(scene: SceneId, current: SceneRoute, session: Game
   if (scene === 'vab') {
     return { ...base, mode: session.getActiveCraft().mode };
   }
+  if (scene === 'alien') {
+    return { ...base, world: current.world ?? 'veridis' };
+  }
   if (scene === 'flight') {
     const active = session.getActiveCraft();
     const isOrbiter = active.id === 'orbiter-1' || active.blueprint.id === 'orbiter-1' || stageCount(active.blueprint) > 1;

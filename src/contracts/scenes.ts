@@ -13,11 +13,15 @@ export type SceneId =
   | 'heritage'
   | 'contracts'
   | 'frontier'
-  | 'lunar';
+  | 'lunar'
+  | 'reentry'
+  | 'alien';
 
 export type VabMode = 'hangar' | 'vab';
 
 export type TimeOfDay = 'day' | 'twilight';
+
+export type AlienWorldRouteId = 'veridis' | 'kestrel';
 
 export interface SceneRoute {
   readonly scene: SceneId;
@@ -28,6 +32,7 @@ export interface SceneRoute {
   readonly mode?: VabMode;
   readonly customCraftId?: string;
   readonly fresh?: boolean;
+  readonly world?: AlienWorldRouteId;
 }
 
 function isSceneId(value: string | null): value is SceneId {
@@ -43,8 +48,14 @@ function isSceneId(value: string | null): value is SceneId {
     value === 'heritage' ||
     value === 'contracts' ||
     value === 'frontier' ||
-    value === 'lunar'
+    value === 'lunar' ||
+    value === 'reentry' ||
+    value === 'alien'
   );
+}
+
+function isAlienWorldRouteId(value: string | null): value is AlienWorldRouteId {
+  return value === 'veridis' || value === 'kestrel';
 }
 
 function isVabMode(value: string | null): value is VabMode {
@@ -77,6 +88,7 @@ export function parseSceneRoute(search: string): SceneRoute {
   const rawMode = params.get('mode');
   const rawCustom = params.get('custom');
   const rawFresh = params.get('fresh');
+  const rawWorld = params.get('world');
 
   const scene: SceneId = isSceneId(rawScene) ? rawScene : 'flight';
 
@@ -102,6 +114,9 @@ export function parseSceneRoute(search: string): SceneRoute {
   const mode = isVabMode(rawMode) ? rawMode : undefined;
   const customCraftId = rawCustom ? rawCustom.trim() || undefined : undefined;
   const fresh = parseBoolFlag(rawFresh) ? true : undefined;
+  const world: AlienWorldRouteId | undefined = scene === 'alien'
+    ? (isAlienWorldRouteId(rawWorld) ? rawWorld : 'veridis')
+    : undefined;
 
   return {
     scene,
@@ -112,6 +127,7 @@ export function parseSceneRoute(search: string): SceneRoute {
     ...(mode ? { mode } : {}),
     ...(customCraftId ? { customCraftId } : {}),
     ...(fresh ? { fresh } : {}),
+    ...(world ? { world } : {}),
   };
 }
 
@@ -125,6 +141,9 @@ export function formatSceneRoute(route: SceneRoute): string {
   }
   if (route.scene === 'vab' && route.mode) {
     params.set('mode', route.mode);
+  }
+  if (route.scene === 'alien') {
+    params.set('world', route.world ?? 'veridis');
   }
   params.set('time', route.time);
   if (route.autostart) {

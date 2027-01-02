@@ -165,11 +165,22 @@ export function resolveOrbitalPadRoute(time: TimeOfDay): SceneRoute {
   return { scene: 'flight', site: 'cape', craft: 'orbiter-1', time, autostart: false };
 }
 
-export type SpaceCenterSlice2Scene = 'spaceport' | 'workbench' | 'heritage' | 'contracts' | 'frontier' | 'lunar';
+export type SpaceCenterSlice2Scene =
+  | 'spaceport'
+  | 'workbench'
+  | 'heritage'
+  | 'contracts'
+  | 'frontier'
+  | 'lunar'
+  | 'reentry'
+  | 'alien';
 
 export function resolveSlice2Route(scene: SpaceCenterSlice2Scene, time: TimeOfDay): SceneRoute {
-  if (scene === 'contracts' || scene === 'lunar') {
+  if (scene === 'contracts' || scene === 'lunar' || scene === 'reentry') {
     return { scene, site: 'cape', craft: 'orbiter-1', time, autostart: false };
+  }
+  if (scene === 'alien') {
+    return { scene, site: 'desert', craft: 'xplane-0', time, autostart: false, world: 'veridis' };
   }
   return {
     scene,
