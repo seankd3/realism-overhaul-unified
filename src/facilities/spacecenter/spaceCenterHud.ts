@@ -34,6 +34,7 @@ export class SpaceCenterHud {
   private readonly fundsEl: HTMLElement;
   private readonly prestigeEl: HTMLElement;
   private readonly enginesEl: HTMLElement;
+  private readonly fleetPadEl: HTMLElement;
   private readonly tooltipEl: HTMLElement;
   private readonly tooltipTagEl: HTMLElement;
   private readonly tooltipTitleEl: HTMLElement;
@@ -58,7 +59,8 @@ export class SpaceCenterHud {
         <dl class="km-sc-metrics">
           <div class="km-sc-metric"><dt>Funds</dt><dd data-field="funds" data-tone="green">$0</dd></div>
           <div class="km-sc-metric"><dt>Prestige</dt><dd data-field="prestige">0</dd></div>
-          <div class="km-sc-metric"><dt>Certified Engines</dt><dd data-field="engines">0</dd></div>
+          <div class="km-sc-metric"><dt>Engines</dt><dd data-field="engines">0</dd></div>
+          <div class="km-sc-metric km-sc-metric-pill"><dt>Readiness</dt><dd data-field="fleet-pad" data-tone="green">Fleet: 3 Ready · Pad 100%</dd></div>
         </dl>
         <div class="km-sc-actions">
           <button type="button" data-action="toggle-time" aria-label="Switch lighting to ${otherTime}">${timeLabel}</button>
@@ -77,26 +79,33 @@ export class SpaceCenterHud {
       </aside>
 
       <nav class="km-sc-dock km-sc-panel" aria-label="Space Center Facilities">
-        ${FACILITY_IDS.map(id =>
-          `<button type="button" data-facility="${id}">${FACILITIES[id].shortLabel}</button>`,
-        ).join('')}
-        <span class="km-sc-dock-sep" aria-hidden="true"></span>
-        <button type="button" data-facility="ops">Ops Globe</button>
-        <button type="button" data-facility="docking">Orbital Docking</button>
-        <button type="button" data-facility="frontier">Frontier</button>
-        <button type="button" data-facility="reentry">Reentry</button>
-        <button type="button" data-facility="recovery">Booster Recovery</button>
-        <button type="button" data-facility="lunar">Cinder Moon</button>
-        <button type="button" data-facility="alien">Alien Worlds</button>
-        <span class="km-sc-dock-sep" aria-hidden="true"></span>
-        <button type="button" data-facility="orbital-pad">Orbital Pad</button>
-        <button type="button" data-facility="contracts">Contracts</button>
-        <span class="km-sc-dock-sep" aria-hidden="true"></span>
-        <button type="button" data-facility="gallery">Showroom</button>
-        <span class="km-sc-dock-sep" aria-hidden="true"></span>
-        <button type="button" data-facility="spaceport">Spaceport</button>
-        <button type="button" data-facility="workbench">Workbench</button>
-        <button type="button" data-facility="heritage">Heritage</button>
+        <div class="km-sc-dock-group" data-dock-group="build" role="group" aria-label="Build facilities">
+          <span class="km-sc-dock-label">BUILD</span>
+          <button type="button" data-facility="teststand">${FACILITIES.teststand.shortLabel}</button>
+          <button type="button" data-facility="vab">${FACILITIES.vab.shortLabel}</button>
+          <button type="button" data-facility="lab">${FACILITIES.lab.shortLabel}</button>
+          <button type="button" data-facility="workbench">Workbench</button>
+          <button type="button" data-facility="spaceport">Spaceport</button>
+          <button type="button" data-facility="gallery">Showroom</button>
+        </div>
+        <div class="km-sc-dock-group" data-dock-group="operations" role="group" aria-label="Operations facilities">
+          <span class="km-sc-dock-label">OPERATIONS</span>
+          <button type="button" data-facility="runway">${FACILITIES.runway.shortLabel}</button>
+          <button type="button" data-facility="pad">${FACILITIES.pad.shortLabel}</button>
+          <button type="button" data-facility="orbital-pad">Orbital Pad</button>
+          <button type="button" data-facility="ops">Ops Globe</button>
+          <button type="button" data-facility="contracts">Contracts</button>
+          <button type="button" data-facility="heritage">Fleet &amp; Heritage</button>
+        </div>
+        <div class="km-sc-dock-group" data-dock-group="missions" role="group" aria-label="Mission scenes">
+          <span class="km-sc-dock-label">MISSIONS</span>
+          <button type="button" data-facility="frontier">Frontier</button>
+          <button type="button" data-facility="docking">Orbital Docking</button>
+          <button type="button" data-facility="reentry">Reentry</button>
+          <button type="button" data-facility="recovery">Booster Recovery</button>
+          <button type="button" data-facility="lunar">Cinder Moon</button>
+          <button type="button" data-facility="alien">Alien Worlds</button>
+        </div>
       </nav>
     `;
 
@@ -105,6 +114,7 @@ export class SpaceCenterHud {
     this.fundsEl = this.element.querySelector('[data-field="funds"]')!;
     this.prestigeEl = this.element.querySelector('[data-field="prestige"]')!;
     this.enginesEl = this.element.querySelector('[data-field="engines"]')!;
+    this.fleetPadEl = this.element.querySelector('[data-field="fleet-pad"]')!;
     this.tooltipEl = this.element.querySelector('.km-sc-tooltip')!;
     this.tooltipTagEl = this.element.querySelector('[data-tooltip="tag"]')!;
     this.tooltipTitleEl = this.element.querySelector('[data-tooltip="title"]')!;
@@ -175,6 +185,17 @@ export class SpaceCenterHud {
     this.fundsEl.textContent = formatFunds(snapshot.funds);
     this.prestigeEl.textContent = String(Math.round(snapshot.prestige));
     this.enginesEl.textContent = String(snapshot.certifiedEngines.length);
+    const fr = snapshot.fleetReadiness;
+    if (fr) {
+      const padLabel = fr.damagedPads > 0
+        ? `Pad ${fr.minPadIntegrityPct}% (${fr.damagedPads} DMG)`
+        : `Pad ${fr.minPadIntegrityPct}%`;
+      this.fleetPadEl.textContent = `Fleet: ${fr.readyVehicles} Ready · ${padLabel}`;
+      this.fleetPadEl.dataset.tone = fr.damagedPads > 0 ? 'red' : fr.minPadIntegrityPct < 80 ? 'amber' : 'green';
+    } else {
+      this.fleetPadEl.textContent = 'Fleet: 3 Ready · Pad 100%';
+      this.fleetPadEl.dataset.tone = 'green';
+    }
   }
 
   updateTooltip(

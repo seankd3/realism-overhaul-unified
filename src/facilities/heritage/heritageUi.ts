@@ -7,15 +7,21 @@ import type {
   MissionPatchSpec,
   RetiredCraftRecord,
 } from '../../program/crew.ts';
+import {
+  handleFleetPadAction,
+  renderFleetAndPadsWing,
+  type FleetPadCommandPort,
+} from './fleetPadPanel.ts';
 import './heritage.css';
 
-export type HeritageWingId = 'corps' | 'patches' | 'gallery';
+export type HeritageWingId = 'corps' | 'fleet' | 'patches' | 'gallery';
 
 export interface HeritageWorkspaceOptions {
   readonly root: HTMLElement;
   readonly heritageState: HeritageState;
   readonly onAssignCrew: (crewIds: readonly string[]) => void;
   readonly onNavigate: (scene: SceneId, route: SceneRoute) => void;
+  readonly fleetOps?: FleetPadCommandPort;
   readonly agencyName?: string;
   readonly calendarDate?: string;
   readonly activeSite?: SceneRoute['site'];
@@ -24,6 +30,8 @@ export interface HeritageWorkspaceOptions {
 
 export interface HeritageWorkspaceHandle {
   setHeritageState(state: HeritageState): void;
+  setActiveWing(wing: HeritageWingId): void;
+  refresh(): void;
   dispose(): void;
 }
 
@@ -174,9 +182,8 @@ function renderRetiredCraftCard(craft: RetiredCraftRecord): string {
 }
 
 export function createHeritageWorkspace(options: HeritageWorkspaceOptions): HeritageWorkspaceHandle {
-  const { root, onAssignCrew, onNavigate } = options;
+  const { root, onAssignCrew, onNavigate, fleetOps } = options;
   const agencyName = options.agencyName ?? 'Karman Aerospace';
-  const calendarDate = options.calendarDate;
   const destinations = navDestinations(options.activeSite ?? 'desert', options.activeCraft ?? 'xplane-0');
 
   const container = document.createElement('main');
@@ -185,13 +192,19 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
 
   let state = options.heritageState;
   let activeWing: HeritageWingId = 'corps';
+  let fleetNotice: string | null = null;
 
   const render = () => {
+    const calendarDate = fleetOps?.getCalendarDate() ?? options.calendarDate;
     const activeCount = state.roster.filter(a => a.status === 'active' || a.status === 'assigned').length;
     const memorialCrew = state.roster.filter(a => a.status === 'memorial');
     const assignedCallsigns = state.roster
       .filter(a => state.assignedCrewIds.includes(a.id))
       .map(a => a.callsign);
+    const fleetSnapshot = fleetOps?.getFleet();
+    const fleetReadyCount = fleetSnapshot
+      ? fleetSnapshot.vehicles.filter(v => v.status === 'hangar-ready' || v.status === 'on-pad').length
+      : 0;
 
     let wingBody = '';
     if (activeWing === 'corps') {
@@ -199,6 +212,8 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
         <section class="km-her-crew-grid" aria-label="Astronaut Corps Dossiers">
           ${state.roster.map(renderDossierCard).join('')}
         </section>`;
+    } else if (activeWing === 'fleet' && fleetOps) {
+      wingBody = renderFleetAndPadsWing(fleetOps, fleetNotice);
     } else if (activeWing === 'patches') {
       wingBody = state.patches.length > 0
         ? `<section class="km-her-patch-grid" aria-label="Mission Patch Wall">
@@ -223,12 +238,13 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
     container.innerHTML = `<div class="km-her-shell">
       <header class="km-her-panel km-her-header">
         <div>
-          <div class="km-her-eyebrow">${escapeHtml(agencyName)}${calendarDate ? ` · ${escapeHtml(calendarDate)}` : ''} · FLIGHT HERITAGE</div>
-          <h1 class="km-her-title">Spaceport Heritage Hall</h1>
+          <div class="km-her-eyebrow">${escapeHtml(agencyName)}${calendarDate ? ` · ${escapeHtml(calendarDate)}` : ''} · FLEET &amp; HERITAGE</div>
+          <h1 class="km-her-title">Fleet Continuity, Pad GSE &amp; Heritage Hall</h1>
           <p class="km-her-sub">Next Flight Crew: ${assignedCallsigns.length > 0 ? escapeHtml(assignedCallsigns.join(' · ')) : 'Unassigned (Select from Corps)'}</p>
         </div>
         <div class="km-her-kpis">
           <div class="km-her-kpi"><span>Active Corps</span><strong class="is-green">${activeCount}</strong></div>
+          ${fleetSnapshot ? `<div class="km-her-kpi"><span>Fleet Ready</span><strong class="is-green">${fleetReadyCount}/${fleetSnapshot.vehicles.length}</strong></div>` : ''}
           <div class="km-her-kpi"><span>Mission Patches</span><strong class="is-amber">${state.patches.length}</strong></div>
           <div class="km-her-kpi"><span>Retired Craft</span><strong>${state.retiredCraft.length}</strong></div>
           ${memorialCrew.length > 0 ? `<div class="km-her-kpi"><span>Memorialized</span><strong class="is-memorial">${memorialCrew.length}</strong></div>` : ''}
@@ -244,6 +260,9 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
         <button type="button" class="km-her-tab" role="tab" data-wing="corps" aria-selected="${activeWing === 'corps'}">
           Astronaut Corps Dossiers <b>${state.roster.length}</b>
         </button>
+        ${fleetOps ? `<button type="button" class="km-her-tab" role="tab" data-wing="fleet" aria-selected="${activeWing === 'fleet'}">
+          Fleet &amp; Launch Pads <b>${fleetSnapshot?.vehicles.length ?? 0}</b>
+        </button>` : ''}
         <button type="button" class="km-her-tab" role="tab" data-wing="patches" aria-selected="${activeWing === 'patches'}">
           Mission Patch Wall <b>${state.patches.length}</b>
         </button>
@@ -274,6 +293,15 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
       return;
     }
 
+    if (fleetOps) {
+      const fleetOutcome = handleFleetPadAction(target, fleetOps);
+      if (fleetOutcome.handled) {
+        fleetNotice = fleetOutcome.notice;
+        render();
+        return;
+      }
+    }
+
     const crewId = target.dataset.crewId;
     if (!crewId) return;
     if (target.dataset.action === 'assign') {
@@ -290,6 +318,13 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
   return {
     setHeritageState(nextState: HeritageState) {
       state = nextState;
+      render();
+    },
+    setActiveWing(wing: HeritageWingId) {
+      activeWing = wing;
+      render();
+    },
+    refresh() {
       render();
     },
     dispose() {

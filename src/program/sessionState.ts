@@ -16,7 +16,10 @@ import {
   createInitialHeritageState, deserializeHeritageState, recordCrewFlightOutcome,
   type HeritageState,
 } from './crew.ts';
-import { masteryPoints, type Anomaly, type ProgramState } from './progression.ts';
+import {
+  masteryPoints, recordDiscovery, recordFlight, scientificDiscovery,
+  type Anomaly, type ProgramState,
+} from './progression.ts';
 import {
   createInitialKnowledgeState, migrateKnowledgeState, recordFlightExposure, recordFlightKnowledge,
   type KnowledgeState,
@@ -347,6 +350,33 @@ export function evaluateContractForDebrief(
     };
   }
   return { delivery, activeContractId: null, completedContractIds: completed, milestone: null };
+}
+
+export function applyFlightTelemetryAndMilestones(
+  before: ProgramState,
+  achievedMilestones: Set<string>,
+  input: FlightDebriefInput,
+): { readonly nextState: ProgramState; readonly milestonesHit: string[]; readonly prestige: number; readonly grant: number } {
+  let next = before;
+  const anomaly = input.anomalyCause?.trim() ? classifyAnomaly(input.anomalyCause, 'recovery') : undefined;
+  const samples = input.telemetrySamples ?? [];
+  let attached = false;
+  for (const s of samples) {
+    const fail = anomaly && !attached && isAirborneSample(s) ? anomaly : undefined;
+    if (fail) attached = true;
+    next = recordFlight(next, s, fail);
+  }
+  if (samples.some((s) => isAirborneSample(s) && s.altitudeM >= 15_000) || hitAtmoMach(samples, 1)) next = recordDiscovery(next, 'earth', 'atmosphere');
+  if (samples.some((s) => isAirborneSample(s) && s.altitudeM >= 100_000)) next = recordDiscovery(next, 'earth', 'radiation');
+  const milestonesHit: string[] = [];
+  let prestige = 0, grant = 0;
+  for (const m of MILESTONES) {
+    if (m.check(samples) && !achievedMilestones.has(m.label)) {
+      achievedMilestones.add(m.label); milestonesHit.push(m.label);
+      prestige += m.prestige; grant += m.grantFunds;
+    }
+  }
+  return { nextState: next, milestonesHit, prestige, grant: Math.round(grant * scientificDiscovery(next, 'earth').budgetMultiplier) };
 }
 
 export {

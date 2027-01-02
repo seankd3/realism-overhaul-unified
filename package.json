@@ -16,7 +16,8 @@
     "playtest:slice5": "node tests/playtest/slice5.mjs",
     "playtest:slice6": "node tests/playtest/slice6.mjs",
     "playtest:slice7": "node tests/playtest/slice7.mjs",
-    "playtest:slice8": "node tests/playtest/slice8.mjs"
+    "playtest:slice8": "node tests/playtest/slice8.mjs",
+    "playtest:slice9": "node tests/playtest/slice9.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

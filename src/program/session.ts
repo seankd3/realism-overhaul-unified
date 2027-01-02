@@ -10,12 +10,10 @@ import { DISCIPLINES, type ProgramCapabilities } from '../data/tech.ts';
 import { analyzeEngine, designKey } from './engineArchitect.ts';
 import { assignCrewToMission, type HeritageState, type RetireCraftInput } from './crew.ts';
 import {
-  createInitialProgramState, investigateAnomaly, masteryPoints,
-  resolveCapabilities,
+  createInitialProgramState, investigateAnomaly, masteryPoints, resolveCapabilities,
   type Anomaly, type ProgramState, type StaticFireRecord,
 } from './progression.ts';
-import type { KnowledgeState } from './simFidelity.ts';
-import { migrateKnowledgeState } from './simFidelity.ts';
+import { migrateKnowledgeState, type KnowledgeState } from './simFidelity.ts';
 import {
   advanceSpaceport, createStarterCapeSpaceport, facilityCostFunds, placeFacility, purchasePropellant,
   type Facility, type GroundFluid, type SpaceportState,
@@ -55,13 +53,23 @@ import {
   type FactoryState, type FactoryToolingId, type FactoryUpgradeResult, type MaterialRecipe,
   type TestStandInstrumentLevel, type Wave8SessionState,
 } from './sessionWave8.ts';
+import { advanceFleetDays, type FleetContinuityState, type RetrievalAssetKind } from './fleetContinuity.ts';
+import {
+  advancePadNetworkDays, syncPadNetworkWithSpaceport,
+  type PadNetworkState, type PadRepairStartResult, type PadUpgradeKind, type PadUpgradeResult, type PadUpgradeTierMap,
+} from './padInfrastructure.ts';
+import {
+  applyDebriefWave11Updates, applyDispatchFleetRetrieval, applyRetireFleetVehicle, applyRolloutFleetVehicle,
+  applySessionPadRepair, applySessionPadUpgrade, createInitialWave11State, migrateWave11State, summarizeFleetPadReadiness,
+  type FleetRetireResult, type FleetRetrievalResult, type FleetRolloutResult,
+} from './sessionWave11.ts';
 
 export {
   engineDesignToSpec, STARTER_ENGINES,
-  type FlightDebriefInput, type StarterEnginePreset, type TechUnlockResult,
-  type TestStandOutcome, type TestStandRunResult,
+  type FlightDebriefInput, type StarterEnginePreset, type TechUnlockResult, type TestStandOutcome, type TestStandRunResult,
 } from './sessionState.ts';
 export type { ControlCenterUpgradeResult } from './sessionWave8.ts';
+export type { FleetRetireResult, FleetRetrievalResult, FleetRolloutResult } from './sessionWave11.ts';
 
 export class GameSession {
   private programState: ProgramState;
@@ -81,8 +89,12 @@ export class GameSession {
   private engineMaturities: Record<string, EngineMaturity> = {};
   private wave8: Wave8SessionState = createInitialWave8State();
   private factory: FactoryState = createInitialFactoryState();
+  private fleet: FleetContinuityState;
+  private pads: PadNetworkState;
 
   constructor(agencyName = 'Karman Aerospace') {
+    const wave11 = createInitialWave11State(this.spaceport);
+    this.fleet = wave11.fleet; this.pads = wave11.pads;
     this.programState = createInitialProgramState(agencyName);
     this.engineMaturities = seedStarterEngineMaturities();
     this.certifiedEngines = STARTER_ENGINES.map((p) => {
@@ -104,6 +116,8 @@ export class GameSession {
     this.spaceport = advanceSpaceport(this.spaceport, days);
     const out = advanceFactoryStateDays(this.factory, days);
     this.factory = out.state;
+    this.fleet = advanceFleetDays(this.fleet, days);
+    this.pads = syncPadNetworkWithSpaceport(advancePadNetworkDays(this.pads, days), this.spaceport);
     return out;
   }
   getProgramState(): ProgramState { return this.programState; }
@@ -125,6 +139,28 @@ export class GameSession {
   getFactory(): FactoryState { return structuredClone(this.factory); }
   getProvenLaunchCount(familyId: string): number { return getProvenLaunchFamilyCount(this.wave8.provenLaunchFamilies, familyId); }
   getProvenManualDockings(): number { return this.wave8.provenManualDockings; }
+  getFleet(): FleetContinuityState { return structuredClone(this.fleet); }
+  getPads(): PadNetworkState { return structuredClone(this.pads); }
+
+  rolloutFleetVehicle(serialId: string, padId: string): FleetRolloutResult {
+    const out = applyRolloutFleetVehicle(this.fleet, this.pads, serialId, padId); this.fleet = out.fleet; return out.result;
+  }
+  dispatchFleetRetrieval(serialId: string, assetKind: RetrievalAssetKind, automated = false): FleetRetrievalResult {
+    const out = applyDispatchFleetRetrieval(this.fleet, this.programState, serialId, assetKind, automated);
+    this.fleet = out.fleet; this.programState = out.programState; return out.result;
+  }
+  retireFleetVehicle(serialId: string): FleetRetireResult {
+    const out = applyRetireFleetVehicle(this.fleet, this.heritage, serialId, formatDate(this.programState.epochSec));
+    this.fleet = out.fleet; this.heritage = out.heritage; return out.result;
+  }
+  upgradePadGse<K extends PadUpgradeKind>(padId: string, upgradeKind: K, targetTier: PadUpgradeTierMap[K]): PadUpgradeResult {
+    const out = applySessionPadUpgrade(this.pads, this.programState, padId, upgradeKind, targetTier);
+    this.pads = out.pads; this.programState = out.programState; return out.result;
+  }
+  repairPad(padId: string): PadRepairStartResult {
+    const out = applySessionPadRepair(this.pads, this.programState, padId);
+    this.pads = out.pads; this.programState = out.programState; return out.result;
+  }
 
   unlockFactoryTooling(toolingId: FactoryToolingId): FactoryUpgradeResult {
     const out = applyFactoryToolingUnlock(this.factory, this.programState, toolingId);
@@ -152,25 +188,16 @@ export class GameSession {
 
   upgradeControlCenter(targetLevel: ControlCenterLevel): ControlCenterUpgradeResult {
     const out = applyControlCenterUpgrade(this.wave8, this.programState, targetLevel);
-    this.wave8 = out.wave8; this.programState = out.programState;
-    return out.result;
+    this.wave8 = out.wave8; this.programState = out.programState; return out.result;
   }
   revealExplorationByFlight(worldId: ExplorationWorldId, latDeg: number, lonDeg: number, radiusKm: number): ExplorationFogState {
-    this.wave8 = applyRevealExplorationByFlight(this.wave8, worldId, latDeg, lonDeg, radiusKm);
-    return this.getExploration();
+    this.wave8 = applyRevealExplorationByFlight(this.wave8, worldId, latDeg, lonDeg, radiusKm); return this.getExploration();
   }
   recordSatelliteScan(worldId: ExplorationWorldId, inclinationDeg: number, swathWidthKm: number, role: SatelliteRole): ExplorationFogState {
-    this.wave8 = applySatelliteScanWithFrontier(this.wave8, this.frontier, worldId, inclinationDeg, swathWidthKm, role);
-    return this.getExploration();
+    this.wave8 = applySatelliteScanWithFrontier(this.wave8, this.frontier, worldId, inclinationDeg, swathWidthKm, role); return this.getExploration();
   }
-  recordProvenLaunch(familyId: string): number {
-    const out = applyRecordProvenLaunch(this.wave8, familyId);
-    this.wave8 = out.wave8; return out.count;
-  }
-  recordManualDocking(): number {
-    const out = applyRecordManualDocking(this.wave8);
-    this.wave8 = out.wave8; return out.count;
-  }
+  recordProvenLaunch(familyId: string): number { const out = applyRecordProvenLaunch(this.wave8, familyId); this.wave8 = out.wave8; return out.count; }
+  recordManualDocking(): number { const out = applyRecordManualDocking(this.wave8); this.wave8 = out.wave8; return out.count; }
 
   proveFrontierRoute(report: FrontierFlightReport, aircraftSpec?: AircraftPerformanceSpec): ProveFrontierRouteResult {
     const spec = aircraftSpec ?? resolveCraftAircraftSpec(this.savedCraft, report.aircraftBlueprintId);
@@ -221,21 +248,21 @@ export class GameSession {
       certifiedEngines: structuredClone(this.certifiedEngines), savedCraft: structuredClone(this.savedCraft),
       activeCraftId: this.activeCraftId, lastDebrief: this.lastDebrief ? structuredClone(this.lastDebrief) : null,
       activeContractId: this.activeContractId, completedContractIds: [...this.completedContractIds],
+      fleetReadiness: summarizeFleetPadReadiness(this.fleet, this.pads),
     };
   }
 
   updateSpaceport(site: SpaceportState): SpaceportState {
     if (!isValidSpaceportState(site)) throw new RangeError('Invalid spaceport state');
-    this.spaceport = structuredClone(site); return this.getSpaceport();
+    this.spaceport = structuredClone(site); this.pads = syncPadNetworkWithSpaceport(this.pads, this.spaceport);
+    return this.getSpaceport();
   }
-  private spaceportCommandResult() {
-    return { site: this.getSpaceport(), funds: this.programState.funds, calendarDate: formatDate(this.programState.epochSec) };
-  }
+  private spaceportCommandResult() { return { site: this.getSpaceport(), funds: this.programState.funds, calendarDate: formatDate(this.programState.epochSec) }; }
   buildSpaceportFacility(facility: Facility, costFunds?: number): { site: SpaceportState; funds: number; calendarDate: string } {
     const cost = costFunds ?? facilityCostFunds(facility.type, 'class' in facility ? facility.class : undefined);
     if (!Number.isFinite(cost) || cost < 0) throw new RangeError('Invalid facility cost');
     if (this.programState.funds < cost) throw new RangeError(`Insufficient funds: requires $${cost.toLocaleString()}`);
-    this.spaceport = placeFacility(this.spaceport, facility);
+    this.spaceport = placeFacility(this.spaceport, facility); this.pads = syncPadNetworkWithSpaceport(this.pads, this.spaceport);
     this.programState = { ...this.programState, funds: this.programState.funds - cost };
     return this.spaceportCommandResult();
   }
@@ -245,9 +272,7 @@ export class GameSession {
     return this.spaceportCommandResult();
   }
   waitDays(days: number) { this.advanceDays(days); return this.spaceportCommandResult(); }
-  assignCrew(crewIds: readonly string[]): HeritageState {
-    this.heritage = assignCrewToMission(this.heritage, crewIds); return this.getHeritage();
-  }
+  assignCrew(crewIds: readonly string[]): HeritageState { this.heritage = assignCrewToMission(this.heritage, crewIds); return this.getHeritage(); }
 
   retireActiveCraft(overrides: Partial<RetireCraftInput> = {}): HeritageState {
     this.heritage = applyRetireActiveCraft(
@@ -320,6 +345,8 @@ export class GameSession {
     );
     this.knowledge = slice2.knowledge; this.heritage = slice2.heritage;
     this.wave8 = applyDebriefWave8Updates(this.wave8, input);
+    const wave11Debrief = applyDebriefWave11Updates(this.fleet, this.pads, input, this.programState.epochSec);
+    this.fleet = wave11Debrief.fleet; this.pads = wave11Debrief.pads;
     this.lastDebrief = {
       id: `flight-${this.flightCount}`, craftName: input.craftName, siteId: input.siteId,
       durationSec: input.durationSec, peakAltitudeM: input.peakAltitudeM, peakMach: input.peakMach,
@@ -333,12 +360,10 @@ export class GameSession {
   }
 
   unlockTech(nodeId: string): TechUnlockResult {
-    const out = evaluateSessionTechUnlock(this.programState, nodeId);
-    this.programState = out.programState;
+    const out = evaluateSessionTechUnlock(this.programState, nodeId); this.programState = out.programState;
     if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
     return out.result;
   }
-
   investigatePendingAnomaly(anomaly: Anomaly): boolean {
     const next = investigateAnomaly(this.programState, anomaly);
     if (next === this.programState) return false;
@@ -350,12 +375,11 @@ export class GameSession {
       version: SCHEMA_VERSION, programState: this.programState, certifiedEngines: this.certifiedEngines,
       savedCraft: this.savedCraft, activeCraftId: this.activeCraftId, lastDebrief: this.lastDebrief,
       achievedMilestones: [...this.achievedMilestones], flightCount: this.flightCount,
-      spaceport: this.spaceport, knowledge: this.knowledge, heritage: this.heritage,
-      savedComponents: this.savedComponents,
+      spaceport: this.spaceport, knowledge: this.knowledge, heritage: this.heritage, savedComponents: this.savedComponents,
       activeContractId: this.activeContractId, completedContractIds: this.completedContractIds,
-      frontier: this.frontier, engineMaturities: this.engineMaturities,
-      exploration: this.wave8.exploration, provenLaunchFamilies: this.wave8.provenLaunchFamilies,
-      provenManualDockings: this.wave8.provenManualDockings, factory: this.factory,
+      frontier: this.frontier, engineMaturities: this.engineMaturities, exploration: this.wave8.exploration,
+      provenLaunchFamilies: this.wave8.provenLaunchFamilies, provenManualDockings: this.wave8.provenManualDockings,
+      factory: this.factory, fleet: this.fleet, pads: this.pads,
     });
   }
 
@@ -367,8 +391,7 @@ export class GameSession {
     s.programState = programState; s.certifiedEngines = certifiedEngines; s.savedCraft = savedCraft;
     const rawActive = typeof p.activeCraftId === 'string' ? p.activeCraftId : '';
     s.activeCraftId = s.savedCraft.some((c) => c.id === rawActive) ? rawActive : s.savedCraft[0]!.id;
-    s.lastDebrief = isObj(p.lastDebrief) && typeof p.lastDebrief.id === 'string'
-      ? structuredClone(p.lastDebrief as unknown as FlightDebriefSummary) : null;
+    s.lastDebrief = isObj(p.lastDebrief) && typeof p.lastDebrief.id === 'string' ? structuredClone(p.lastDebrief as unknown as FlightDebriefSummary) : null;
     s.achievedMilestones = new Set(Array.isArray(p.achievedMilestones) ? p.achievedMilestones.filter((m): m is string => typeof m === 'string') : []);
     s.flightCount = typeof p.flightCount === 'number' && Number.isInteger(p.flightCount) && p.flightCount >= 0 ? p.flightCount : 0;
     s.spaceport = isValidSpaceportState(p.spaceport) ? structuredClone(p.spaceport) : createStarterCapeSpaceport();
@@ -380,6 +403,7 @@ export class GameSession {
     s.engineMaturities = { ...seedStarterEngineMaturities(), ...migrateEngineMaturities(p.engineMaturities) };
     s.wave8 = migrateWave8State(p, s.frontier);
     s.factory = migrateFactoryState(p.factory);
+    const wave11 = migrateWave11State(p, s.spaceport); s.fleet = wave11.fleet; s.pads = wave11.pads;
     return s;
   }
 }

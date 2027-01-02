@@ -238,6 +238,50 @@ export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
     calendarDate: snap.calendarDate,
     activeSite: route.site,
     activeCraft: route.craft,
+    fleetOps: {
+      getFleet: () => getSession().getFleet(),
+      getPads: () => getSession().getPads(),
+      getFunds: () => getSession().getSnapshot().funds,
+      getCalendarDate: () => getSession().getSnapshot().calendarDate,
+      rolloutVehicle(serialId, padId) {
+        const active = getSession();
+        const res = active.rolloutFleetVehicle(serialId, padId);
+        if (res.ok) saveSession(active);
+        return res;
+      },
+      dispatchRetrieval(serialId, assetKind, automated) {
+        const active = getSession();
+        const res = active.dispatchFleetRetrieval(serialId, assetKind, automated);
+        if (res.ok) saveSession(active);
+        return res;
+      },
+      retireVehicle(serialId) {
+        const active = getSession();
+        const res = active.retireFleetVehicle(serialId);
+        if (res.ok) {
+          saveSession(active);
+          workspace.setHeritageState(active.getHeritage());
+        }
+        return res;
+      },
+      upgradePadGse(padId, kind, targetTier) {
+        const active = getSession();
+        const res = active.upgradePadGse(padId, kind, targetTier);
+        if (res.ok) saveSession(active);
+        return res;
+      },
+      repairPad(padId) {
+        const active = getSession();
+        const res = active.repairPad(padId);
+        if (res.ok) saveSession(active);
+        return res;
+      },
+      advanceDays(days) {
+        const active = getSession();
+        active.waitDays(days);
+        saveSession(active);
+      },
+    },
     onAssignCrew(crewIds) {
       const active = getSession();
       active.assignCrew(crewIds);

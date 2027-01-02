@@ -57,6 +57,13 @@ export interface SavedComponentEntry {
   readonly design: WorkbenchDesign;
 }
 
+export interface FleetPadReadinessSummary {
+  readonly readyVehicles: number;
+  readonly activeVehicles: number;
+  readonly minPadIntegrityPct: number;
+  readonly damagedPads: number;
+}
+
 export interface GameSessionSnapshot {
   readonly agencyName: string;
   readonly calendarDate: string;
@@ -70,4 +77,5 @@ export interface GameSessionSnapshot {
   readonly lastDebrief: FlightDebriefSummary | null;
   readonly activeContractId?: string | null;
   readonly completedContractIds?: readonly string[];
+  readonly fleetReadiness?: FleetPadReadinessSummary;
 }

@@ -185,7 +185,72 @@
 .km-her-empty h3 { font-size: 15px; color: var(--amber); }
 .km-her-empty p { max-width: 520px; font-size: 12.5px; color: var(--dim); }
 
+.km-her-fleet-wrap { display: flex; flex-direction: column; gap: 18px; }
+.km-her-ops-bar {
+  padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  border-left: 3px solid var(--green);
+}
+.km-her-ops-metrics { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--dim); }
+.km-her-ops-metrics strong { font-family: var(--mono); color: var(--ink); margin-left: 4px; }
+.km-her-ops-metrics strong.is-green { color: var(--green); }
+.km-her-ops-metrics strong.is-amber { color: var(--amber); }
+.km-her-ops-metrics strong.is-memorial { color: var(--red); }
+.km-her-ops-notice {
+  padding: 10px 14px; font: 600 12px/1.35 var(--mono); color: var(--amber);
+  border-color: rgb(255 196 119 / 45%); background: rgb(42 36 25 / 92%);
+}
+.km-her-section-title {
+  font: 700 11.5px/1.2 var(--mono); letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--amber); margin-bottom: 10px;
+}
+.km-her-fleet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+.km-her-pad-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
+.km-her-fleet-card, .km-her-pad-card {
+  padding: 15px; display: flex; flex-direction: column; gap: 11px; border-top: 2px solid var(--brass);
+}
+.km-her-fleet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.km-her-fleet-head h3 { font-size: 15.5px; color: var(--ink); margin-top: 3px; }
+.km-her-serial-pill {
+  display: inline-block; padding: 2px 7px; margin-right: 6px; border-radius: 4px;
+  font: 700 11px/1.2 var(--mono); color: #141719; background: var(--amber);
+}
+.km-her-vstatus, .km-her-pstatus {
+  padding: 3px 9px; border-radius: 999px; font: 700 10px/1.2 var(--mono);
+  letter-spacing: 0.06em; white-space: nowrap; border: 1px solid #eee1bb33;
+  background: rgb(255 246 227 / 8%); color: var(--dim);
+}
+.km-her-vstatus.is-hangar-ready, .km-her-vstatus.is-on-pad, .km-her-pstatus.is-ready {
+  color: var(--green); border-color: rgb(137 232 188 / 50%); background: rgb(137 232 188 / 15%);
+}
+.km-her-vstatus.is-rolling-out, .km-her-vstatus.is-in-transit, .km-her-vstatus.is-refurbishing,
+.km-her-pstatus.is-refurbishing, .km-her-pstatus.is-repairing {
+  color: var(--amber); border-color: rgb(255 196 119 / 50%); background: rgb(255 196 119 / 15%);
+}
+.km-her-vstatus.is-awaiting-retrieval, .km-her-vstatus.is-lost, .km-her-pstatus.is-damaged {
+  color: var(--red); border-color: rgb(255 133 132 / 55%); background: rgb(255 133 132 / 16%);
+}
+.km-her-fleet-actions { flex-wrap: wrap; }
+.km-her-step-note { font: 600 11.5px/1.2 var(--mono); color: var(--cyan); }
+.km-her-retrieval-box { display: flex; flex-direction: column; gap: 8px; }
+.km-her-retrieval-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.km-her-r12-badge {
+  padding: 2px 7px; border-radius: 4px; font: 700 10px/1.2 var(--mono); letter-spacing: 0.05em;
+}
+.km-her-r12-badge.is-manual { background: rgb(255 196 119 / 16%); color: var(--amber); border: 1px solid rgb(255 196 119 / 45%); }
+.km-her-r12-badge.is-auto { background: rgb(137 232 188 / 16%); color: var(--green); border: 1px solid rgb(137 232 188 / 45%); }
+.km-her-integrity { display: flex; flex-direction: column; gap: 4px; }
+.km-her-integrity-bar { height: 8px; border-radius: 999px; background: rgb(255 246 227 / 9%); overflow: hidden; }
+.km-her-integrity-bar i { display: block; height: 100%; border-radius: 999px; background: var(--green); }
+.km-her-integrity-bar.is-worn i { background: var(--amber); }
+.km-her-integrity-bar.is-critical i { background: var(--red); }
+.km-her-gse-actions { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
+.km-her-gse-btn { text-align: left; font-size: 11.5px; padding: 7px 10px; }
+.km-her-repair-btn { border-color: var(--red); background: rgb(255 133 132 / 18%); }
+.km-her-repair-btn:hover:not(:disabled) { background: rgb(255 133 132 / 30%); }
+.km-her-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+
 @media (max-width: 760px) {
   .km-her-shell { padding: 12px 12px 28px; }
   .km-her-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .km-her-pad-grid, .km-her-fleet-grid { grid-template-columns: 1fr; }
 }
