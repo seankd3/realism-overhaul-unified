@@ -1,9 +1,10 @@
 import { Color, MathUtils, Vector3 } from 'three/webgpu';
 import { formatSceneRoute, type SceneId } from '../contracts/scenes.ts';
-import { PLASMA_BLACKOUT_FLUX_WM2, ReentrySim, type ReentryState } from '../sim/reentry.ts';
+import { ReentrySim, type ReentryState } from '../sim/reentry.ts';
 import { createReentryStage } from './reentryStage.ts';
 import type { MountedScene, SceneMountContext } from './scenes.ts';
 import { navigate, routeForScene } from './sessionHost.ts';
+import { createStageOrbitCamera } from './stageUtils.ts';
 import './reentryScene.css';
 
 const NAV_ITEMS: readonly { readonly label: string; readonly scene: SceneId }[] = [
@@ -62,34 +63,17 @@ export function mountReentryScene(ctx: SceneMountContext): MountedScene {
   const stage = createReentryStage();
   scene.add(stage.root);
 
-  const orbit = { yaw: 0.54, elevation: 0.14, distance: 17.5 };
-  const desired = { yaw: 0.54, elevation: 0.14, distance: 17.5 };
-  const camOffset = new Vector3();
+  const originPos = new Vector3();
+  const lookTarget = new Vector3();
   const events = new AbortController();
   const sig = { signal: events.signal };
-  let drag: { pointerId: number; x: number; y: number } | undefined;
-
-  const prevTouchAction = canvas.style.touchAction;
-  canvas.style.touchAction = 'none';
-  canvas.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || drag) return;
-    canvas.setPointerCapture?.(e.pointerId);
-    drag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
-  }, sig);
-  canvas.addEventListener('pointermove', e => {
-    if (drag?.pointerId !== e.pointerId) return;
-    desired.yaw -= (e.clientX - drag.x) * 0.005;
-    desired.elevation = MathUtils.clamp(desired.elevation + (e.clientY - drag.y) * 0.005, -0.8, 1.2);
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-  }, sig);
-  canvas.addEventListener('pointerup', e => { if (drag?.pointerId === e.pointerId) drag = undefined; }, sig);
-  canvas.addEventListener('lostpointercapture', e => { if (drag?.pointerId === e.pointerId) drag = undefined; }, sig);
-  canvas.addEventListener('wheel', e => {
-    e.preventDefault();
-    desired.distance = MathUtils.clamp(desired.distance * Math.exp(MathUtils.clamp(e.deltaY * 0.001, -0.6, 0.6)), 8, 52);
-  }, { ...sig, passive: false });
-  canvas.addEventListener('dblclick', () => { desired.yaw = 0.54; desired.elevation = 0.14; desired.distance = 17.5; }, sig);
+  const orbit = createStageOrbitCamera(canvas, camera, {
+    initial: { yaw: 0.54, elevation: 0.14, distance: 17.5 },
+    minElevation: -0.8,
+    maxElevation: 1.2,
+    minDistance: 8,
+    maxDistance: 52,
+  });
 
   const hud = document.createElement('section');
   hud.className = 'km-reentry';
@@ -166,15 +150,25 @@ export function mountReentryScene(ctx: SceneMountContext): MountedScene {
   };
 
   const syncHud = () => {
-    phaseEl.textContent = state.phase.toUpperCase();
-    phaseEl.dataset.phase = state.phase;
+    const failedOutcome = state.outcome === 'over-g' || state.outcome === 'burned-through' || state.outcome === 'hard-impact';
+    phaseEl.textContent = state.outcome === 'over-g' ? 'OVER-G'
+      : state.outcome === 'burned-through' ? 'BURN-THROUGH'
+      : state.outcome === 'hard-impact' ? 'HARD IMPACT'
+      : state.phase.toUpperCase();
+    phaseEl.dataset.phase = failedOutcome ? 'failed' : state.phase;
     altEl.textContent = (state.altitudeM / 1000).toFixed(1);
     machEl.textContent = state.mach.toFixed(1);
     fluxEl.textContent = (state.heatFluxWM2 / 1_000_000).toFixed(2);
     shieldEl.textContent = state.heatshieldRemainingMm.toFixed(1);
     gEl.textContent = state.gLoad.toFixed(2);
     chuteEl.textContent = state.chuteState.toUpperCase();
-    blackoutEl.hidden = !(state.commsBlackout || state.heatFluxWM2 > PLASMA_BLACKOUT_FLUX_WM2);
+    const alertLabel = state.outcome === 'over-g' ? 'OVER-G FAILURE'
+      : state.outcome === 'burned-through' ? 'HEATSHIELD BURN-THROUGH'
+      : state.outcome === 'hard-impact' ? 'HARD IMPACT'
+      : state.commsBlackout ? 'COMMS BLACKOUT'
+      : '';
+    blackoutEl.hidden = !alertLabel;
+    if (alertLabel) blackoutEl.textContent = alertLabel;
     bankValEl.textContent = `${Math.round(bankDeg)}°`;
     crossEl.textContent = `${(state.crossRangeM / 1000).toFixed(1)} km`;
     downEl.textContent = `${Math.round(state.downrangeM / 1000)} km`;
@@ -182,14 +176,8 @@ export function mountReentryScene(ctx: SceneMountContext): MountedScene {
 
   const syncVisuals = (dtSec: number) => {
     const chuteBlend = stage.update(state, dtSec);
-    const response = dtSec > 0 ? 1 - Math.exp(-7 * dtSec) : 1;
-    orbit.yaw = MathUtils.lerp(orbit.yaw, desired.yaw, response);
-    orbit.elevation = MathUtils.lerp(orbit.elevation, desired.elevation, response);
-    orbit.distance = MathUtils.lerp(orbit.distance, desired.distance, response);
-    camOffset.setFromSphericalCoords(orbit.distance, Math.PI / 2 - orbit.elevation, orbit.yaw);
-    camera.position.copy(camOffset);
-    camera.up.set(0, 1, 0);
-    camera.lookAt(0, chuteBlend * 2.5, 0);
+    lookTarget.set(0, chuteBlend * 2.5, 0);
+    orbit.update(dtSec, originPos, lookTarget);
   };
 
   const setBankAngleDeg = (deg: number) => {
@@ -302,7 +290,7 @@ export function mountReentryScene(ctx: SceneMountContext): MountedScene {
       if (disposed) return;
       disposed = true;
       events.abort();
-      canvas.style.touchAction = prevTouchAction;
+      orbit.dispose();
       hud.remove();
       camera.far = prevCameraFar;
       camera.updateProjectionMatrix();

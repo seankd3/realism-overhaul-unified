@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BufferGeometry, LineSegments, Material, Mesh, Scene } from 'three';
+import { BufferGeometry, LineSegments, Material, Mesh, Scene } from 'three/webgpu';
 import {
   DEFAULT_REENTRY_CAPSULE,
   DROGUE_MAX_ALT_M,
@@ -119,7 +119,7 @@ describe('Atmospheric Reentry Physics & Recovery (ReentrySim)', () => {
 
     const liftDown = new ReentrySim({
       initialState: new Float64Array(initial),
-      spec: { ...DEFAULT_REENTRY_CAPSULE, liftToDrag: 0.35, heatshieldMm: 60 },
+      spec: { ...DEFAULT_REENTRY_CAPSULE, liftToDrag: 0.35, heatshieldMm: 60, maxGLoad: 40 },
       bankAngleRad: Math.PI,
     }).runUntilComplete();
 
@@ -171,6 +171,40 @@ describe('Atmospheric Reentry Physics & Recovery (ReentrySim)', () => {
     const after = sim.step(10);
     expect(after.simTimeSec).toBe(result.simTimeSec);
     expect(after.outcome).toBe('burned-through');
+  });
+
+  it('fails immediately on Dive 180° over-G at default maxGLoad = 12', () => {
+    const sim = new ReentrySim({
+      deorbit: { apoapsisAltM: 220_000, periapsisAltM: 45_000 },
+      spec: { ...DEFAULT_REENTRY_CAPSULE, liftToDrag: 0.35, heatshieldMm: 60 },
+      bankAngleRad: Math.PI,
+    });
+
+    const result = sim.runUntilComplete();
+    expectAllFinite(result);
+    expect(result.overG).toBe(true);
+    expect(result.peakGLoad).toBeGreaterThan(DEFAULT_REENTRY_CAPSULE.maxGLoad);
+    expect(result.outcome).toBe('over-g');
+    expect(result.phase).toBe('failed');
+
+    const after = sim.step(10);
+    expect(after.simTimeSec).toBe(result.simTimeSec);
+    expect(after.outcome).toBe('over-g');
+  });
+
+  it('fails with burn-through when heatshieldMm is 0 instead of reaching safe-touchdown', () => {
+    const sim = new ReentrySim({
+      deorbit: { apoapsisAltM: 220_000, periapsisAltM: 45_000 },
+      spec: { ...DEFAULT_REENTRY_CAPSULE, liftToDrag: 0.35, heatshieldMm: 0 },
+      bankAngleRad: 0,
+    });
+
+    const result = sim.runUntilComplete();
+    expectAllFinite(result);
+    expect(result.burnedThrough).toBe(true);
+    expect(result.heatshieldRemainingMm).toBe(0);
+    expect(result.outcome).toBe('burned-through');
+    expect(result.phase).toBe('failed');
   });
 
   it('rejects commanded chute deployment outside safe Mach/altitude/Q envelopes', () => {

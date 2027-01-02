@@ -1,6 +1,4 @@
-import {
-  Group, InstancedMesh, Material, MathUtils, Mesh, Quaternion, Vector3,
-} from 'three/webgpu';
+import { Group, Quaternion, Vector3 } from 'three/webgpu';
 import { formatSceneRoute, type SceneId } from '../contracts/scenes.ts';
 import type { AtmosphereSample } from '../contracts/world.ts';
 import {
@@ -9,12 +7,11 @@ import {
 } from '../data/alienWorlds.ts';
 import { XPLANE_0 } from '../data/craft.ts';
 import { CINDER_LANDER_1 } from '../data/lunarCraft.ts';
-import { MATERIAL_IDS } from '../data/materials.ts';
-import { getMaterial } from '../hardware/materials.ts';
-import { buildVesselMesh } from '../hardware/vesselBuilder.ts';
+import { buildVesselMesh, type VesselMesh } from '../hardware/vesselBuilder.ts';
 import { createAlienSurfaceScene, type AlienSurfaceScene } from '../world/alienSurface.ts';
 import type { MountedScene, SceneMountContext } from './scenes.ts';
 import { navigate, routeForScene } from './sessionHost.ts';
+import { createStageOrbitCamera, disposeOwnedTree } from './stageUtils.ts';
 import './alienScene.css';
 
 const ENU_TO_VIEW = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
@@ -40,31 +37,11 @@ export interface AlienWorkspaceHandle {
   getSiteElevationM(): number;
 }
 
-function sharedMaterialSet(): Set<Material> {
-  const set = new Set<Material>();
-  for (const id of MATERIAL_IDS) set.add(getMaterial(id));
-  return set;
-}
-
-function disposeOwnedTree(root: Group, keepMaterials: Set<Material>): void {
-  const toDispose = new Set<Material>();
-  root.traverse(node => {
-    if (node instanceof InstancedMesh) node.dispose();
-    if (node instanceof Mesh) {
-      node.geometry.dispose();
-      for (const mat of [node.material].flat()) {
-        if (mat && !keepMaterials.has(mat)) toDispose.add(mat);
-      }
-    }
-  });
-  for (const mat of toDispose) mat.dispose();
-}
-
 export function mountAlienScene(ctx: SceneMountContext): MountedScene {
   const { route, root, canvas, scene, camera, getSession } = ctx;
-  const sharedMaterials = sharedMaterialSet();
   let worldId: AlienWorldId = route.world ?? 'veridis';
   let surface: AlienSurfaceScene | null = null;
+  let activeVessel: VesselMesh | null = null;
   let craftY = 0;
   let siteElevationM = 0;
   let atmo: AtmosphereSample = alienAtmosphereAt(worldId, 0);
@@ -78,35 +55,17 @@ export function mountAlienScene(ctx: SceneMountContext): MountedScene {
   camera.far = 70_000;
   camera.updateProjectionMatrix();
 
-  const orbit = { ...CAMERA_PRESETS[worldId] };
-  const desired = { ...CAMERA_PRESETS[worldId] };
   const targetPos = new Vector3();
-  const camOffset = new Vector3();
   const events = new AbortController();
   const sig = { signal: events.signal };
-  let drag: { pointerId: number; x: number; y: number } | undefined;
-
-  const prevTouchAction = canvas.style.touchAction;
-  canvas.style.touchAction = 'none';
-  canvas.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || drag) return;
-    canvas.setPointerCapture?.(e.pointerId);
-    drag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
-  }, sig);
-  canvas.addEventListener('pointermove', e => {
-    if (drag?.pointerId !== e.pointerId) return;
-    desired.yaw -= (e.clientX - drag.x) * 0.005;
-    desired.elevation = MathUtils.clamp(desired.elevation + (e.clientY - drag.y) * 0.005, -0.05, 1.15);
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-  }, sig);
-  canvas.addEventListener('pointerup', e => { if (drag?.pointerId === e.pointerId) drag = undefined; }, sig);
-  canvas.addEventListener('lostpointercapture', e => { if (drag?.pointerId === e.pointerId) drag = undefined; }, sig);
-  canvas.addEventListener('wheel', e => {
-    e.preventDefault();
-    desired.distance = MathUtils.clamp(desired.distance * Math.exp(MathUtils.clamp(e.deltaY * 0.001, -0.6, 0.6)), 10, 90);
-  }, { ...sig, passive: false });
-  canvas.addEventListener('dblclick', () => { Object.assign(desired, CAMERA_PRESETS[worldId]); }, sig);
+  const orbit = createStageOrbitCamera(canvas, camera, {
+    initial: CAMERA_PRESETS[worldId],
+    minElevation: -0.05,
+    maxElevation: 1.15,
+    minDistance: 10,
+    maxDistance: 90,
+    minYAt: (x, z) => alienElevationM(worldId, x, -z) + 1.5,
+  });
 
   const hud = document.createElement('section');
   hud.className = 'km-alien';
@@ -164,18 +123,8 @@ export function mountAlienScene(ctx: SceneMountContext): MountedScene {
   const worldBtns = Array.from(hud.querySelectorAll<HTMLButtonElement>('[data-alien-world]'));
 
   const syncCamera = (dtSec: number) => {
-    const response = dtSec > 0 ? 1 - Math.exp(-7 * dtSec) : 1;
-    orbit.yaw = MathUtils.lerp(orbit.yaw, desired.yaw, response);
-    orbit.elevation = MathUtils.lerp(orbit.elevation, desired.elevation, response);
-    orbit.distance = MathUtils.lerp(orbit.distance, desired.distance, response);
-
     targetPos.set(0, craftY + 1.4, 0);
-    camOffset.setFromSphericalCoords(orbit.distance, Math.PI / 2 - orbit.elevation, orbit.yaw);
-    camera.position.copy(targetPos).add(camOffset);
-    const camGround = alienElevationM(worldId, camera.position.x, -camera.position.z);
-    if (camera.position.y < camGround + 1.5) camera.position.y = camGround + 1.5;
-    camera.up.set(0, 1, 0);
-    camera.lookAt(targetPos);
+    orbit.update(dtSec, targetPos);
     surface?.update(camera.position, dtSec);
   };
 
@@ -205,31 +154,31 @@ export function mountAlienScene(ctx: SceneMountContext): MountedScene {
       surface.dispose();
       surface = null;
     }
-    disposeOwnedTree(craftFrame, sharedMaterials);
+    disposeOwnedTree(craftFrame);
     craftFrame.clear();
+    activeVessel = null;
 
     worldId = nextWorld;
     surface = createAlienSurfaceScene(scene, worldId);
 
+    craftFrame.position.set(0, 0, 0);
+    const vessel = buildVesselMesh(worldId === 'veridis' ? XPLANE_0 : CINDER_LANDER_1);
     if (worldId === 'veridis') {
-      const vessel = buildVesselMesh(XPLANE_0);
       vessel.setGearDeployment(1);
-      craftFrame.add(vessel);
       craftFrame.quaternion.copy(RUNWAY_EAST);
       siteElevationM = veridisElevationM(0, 0);
-      craftY = siteElevationM + XPLANE_0.gearHeightM;
     } else {
-      const vessel = buildVesselMesh(CINDER_LANDER_1);
-      craftFrame.add(vessel);
       craftFrame.quaternion.copy(ENU_TO_VIEW);
       siteElevationM = kestrelElevationM(0, 0);
-      craftY = siteElevationM + CINDER_LANDER_1.gearHeightM;
     }
+    craftFrame.add(vessel);
+    activeVessel = vessel;
+    const groundOffsetM = Math.max(0, -vessel.minimumWorldY());
+    craftY = siteElevationM + groundOffsetM;
     craftFrame.position.set(0, craftY, 0);
     atmo = alienAtmosphereAt(worldId, siteElevationM);
 
-    Object.assign(orbit, CAMERA_PRESETS[worldId]);
-    Object.assign(desired, CAMERA_PRESETS[worldId]);
+    orbit.reset(CAMERA_PRESETS[worldId], true);
     syncCamera(0);
     syncHud();
   };
@@ -280,18 +229,19 @@ export function mountAlienScene(ctx: SceneMountContext): MountedScene {
     },
     getSnapshot: () => null,
     getWorkerFrame: () => null,
-    minimumClearanceM: () => 0,
+    minimumClearanceM: () => (activeVessel ? activeVessel.minimumWorldY() - siteElevationM : NaN),
     dispose() {
       if (disposed) return;
       disposed = true;
       events.abort();
-      canvas.style.touchAction = prevTouchAction;
+      orbit.dispose();
       hud.remove();
       camera.far = prevCameraFar;
       camera.updateProjectionMatrix();
       surface?.dispose();
       surface = null;
-      disposeOwnedTree(craftFrame, sharedMaterials);
+      disposeOwnedTree(craftFrame);
+      activeVessel = null;
       craftFrame.removeFromParent();
       craftFrame.clear();
     },

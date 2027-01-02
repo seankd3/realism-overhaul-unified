@@ -3,8 +3,6 @@ import { PerspectiveCamera, Scene } from 'three/webgpu';
 import { formatSceneRoute, parseSceneRoute } from '../../src/contracts/scenes.ts';
 import type { SavedComponentEntry } from '../../src/contracts/session.ts';
 import { kestrelElevationM, veridisElevationM } from '../../src/data/alienWorlds.ts';
-import { XPLANE_0 } from '../../src/data/craft.ts';
-import { CINDER_LANDER_1 } from '../../src/data/lunarCraft.ts';
 import { MATERIAL_IDS } from '../../src/data/materials.ts';
 import { resolveCockpitPanelEra } from '../../src/experience/index.ts';
 import { FlightInputController } from '../../src/experience/input.ts';
@@ -290,6 +288,18 @@ describe('Wave 7 routing, Cockpit IVA tier gating & live scene wiring', () => {
     expect(landed.touchdownSpeedMS).toBeLessThan(7.0);
     expect(landed.chuteState).toBe('main');
 
+    // Dive 180° exceeds structural maxGLoad and surfaces OVER-G FAILURE in crimson HUD pill/phase
+    workspace.setBankAngleDeg(180);
+    workspace.reset();
+    const overG = workspace.stepToTouchdown();
+    expect(overG.outcome).toBe('over-g');
+    expect(overG.phase).toBe('failed');
+    const hudEl = root.children[0]!;
+    expect(hudEl.querySelector('[data-reentry="blackout"]')!.hidden).toBe(false);
+    expect(hudEl.querySelector('[data-reentry="blackout"]')!.textContent).toBe('OVER-G FAILURE');
+    expect(hudEl.querySelector('[data-reentry="phase"]')!.textContent).toBe('OVER-G');
+    expect(hudEl.querySelector('[data-reentry="phase"]')!.dataset.phase).toBe('failed');
+
     mounted.dispose();
     expect(scene.children).toHaveLength(0);
     expect(root.children).toHaveLength(0);
@@ -320,15 +330,19 @@ describe('Wave 7 routing, Cockpit IVA tier gating & live scene wiring', () => {
     expect(workspace.getSiteElevationM()).toBe(veridisElevationM(0, 0));
     expect(workspace.getAtmosphere().pressurePa / 101_325).toBeCloseTo(2.4, 1);
 
-    const veridisFrame = scene.getObjectByName('AlienSurfaceCraftFrame')!;
-    expect(veridisFrame.position.y).toBeCloseTo(veridisElevationM(0, 0) + XPLANE_0.gearHeightM, 4);
+    const craftFrame = scene.getObjectByName('AlienSurfaceCraftFrame')!;
+    expect(craftFrame.position.y).toBeGreaterThan(veridisElevationM(0, 0));
+    expect(mounted.minimumClearanceM()).toBeCloseTo(0, 3);
+    expect(Math.abs(mounted.minimumClearanceM())).toBeLessThan(1e-3);
 
     // Live switch to Kestrel
     workspace.setWorld('kestrel');
     expect(workspace.getWorldId()).toBe('kestrel');
     expect(workspace.getSiteElevationM()).toBe(kestrelElevationM(0, 0));
     expect(workspace.getAtmosphere().pressurePa / 101_325).toBeLessThan(0.05);
-    expect(veridisFrame.position.y).toBeCloseTo(kestrelElevationM(0, 0) + CINDER_LANDER_1.gearHeightM, 4);
+    expect(craftFrame.position.y).toBeGreaterThan(kestrelElevationM(0, 0));
+    expect(mounted.minimumClearanceM()).toBeCloseTo(0, 3);
+    expect(Math.abs(mounted.minimumClearanceM())).toBeLessThan(1e-3);
 
     mounted.dispose();
     expect(scene.children).toHaveLength(0);

@@ -1,12 +1,8 @@
-import {
-  Group, InstancedMesh, Material, MathUtils, Mesh, Quaternion, Vector3,
-} from 'three/webgpu';
+import { Group, Quaternion, Vector3 } from 'three/webgpu';
 import { formatSceneRoute, type SceneId } from '../contracts/scenes.ts';
 import {
   CINDER_BODY, CINDER_DESCENT_ENGINE, CINDER_LANDER_1, cinderElevationM, computeLanderDeltaV,
 } from '../data/lunarCraft.ts';
-import { MATERIAL_IDS } from '../data/materials.ts';
-import { getMaterial } from '../hardware/materials.ts';
 import { buildVesselMesh } from '../hardware/vesselBuilder.ts';
 import {
   LunarDescentSim, planLunarTransfer, type LunarDescentSnapshot, type LunarTransferPlan,
@@ -16,6 +12,7 @@ import { ExhaustPlume } from '../world/plume.ts';
 import { adaptPlumeWebGL } from '../world/webgl.ts';
 import type { MountedScene, SceneMountContext } from './scenes.ts';
 import { navigate, routeForScene } from './sessionHost.ts';
+import { createStageOrbitCamera, disposeOwnedTree } from './stageUtils.ts';
 import './lunarScene.css';
 
 const ENU_TO_VIEW = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -Math.PI / 2);
@@ -41,26 +38,6 @@ function formatAltitude(aglM: number): string {
   if (aglM >= 10_000) return `${(aglM / 1000).toFixed(2)} km`;
   if (aglM >= 1_000) return `${(aglM / 1000).toFixed(2)} km`;
   return `${aglM.toFixed(1)} m`;
-}
-
-function sharedMaterialSet(): Set<Material> {
-  const set = new Set<Material>();
-  for (const id of MATERIAL_IDS) set.add(getMaterial(id));
-  return set;
-}
-
-function disposeOwnedTree(root: Group, keepMaterials: Set<Material>): void {
-  const toDispose = new Set<Material>();
-  root.traverse((node) => {
-    if (node instanceof InstancedMesh) node.dispose();
-    if (node instanceof Mesh) {
-      node.geometry.dispose();
-      for (const mat of [node.material].flat()) {
-        if (mat && !keepMaterials.has(mat)) toDispose.add(mat);
-      }
-    }
-  });
-  for (const mat of toDispose) mat.dispose();
 }
 
 export function mountLunarScene(ctx: SceneMountContext): MountedScene {
@@ -93,45 +70,19 @@ export function mountLunarScene(ctx: SceneMountContext): MountedScene {
   camera.far = 120_000;
   camera.updateProjectionMatrix();
 
-  const orbit = { yaw: 0.56, elevation: 0.08, distance: 20.5 };
-  const desired = { yaw: 0.56, elevation: 0.08, distance: 20.5 };
   const targetPos = new Vector3();
-  const camOffset = new Vector3();
+  const lookTarget = new Vector3();
   const sunAnchor = new Vector3();
   const events = new AbortController();
-  let drag: { pointerId: number; x: number; y: number } | undefined;
-
-  const prevTouchAction = canvas.style.touchAction;
-  canvas.style.touchAction = 'none';
   const sig = { signal: events.signal };
-  canvas.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || drag) return;
-    canvas.setPointerCapture?.(e.pointerId);
-    drag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
-  }, sig);
-  canvas.addEventListener('pointermove', (e) => {
-    if (drag?.pointerId !== e.pointerId) return;
-    desired.yaw -= (e.clientX - drag.x) * 0.005;
-    desired.elevation = MathUtils.clamp(desired.elevation + (e.clientY - drag.y) * 0.005, -0.08, 1.15);
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-  }, sig);
-  canvas.addEventListener('pointerup', (e) => {
-    if (drag?.pointerId === e.pointerId) drag = undefined;
-  }, sig);
-  canvas.addEventListener('lostpointercapture', (e) => {
-    if (drag?.pointerId === e.pointerId) drag = undefined;
-  }, sig);
-  canvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    const scale = Math.exp(MathUtils.clamp(e.deltaY * 0.001, -0.6, 0.6));
-    desired.distance = MathUtils.clamp(desired.distance * scale, 10, 65);
-  }, { ...sig, passive: false });
-  canvas.addEventListener('dblclick', () => {
-    desired.yaw = 0.56;
-    desired.elevation = 0.08;
-    desired.distance = 20.5;
-  }, sig);
+  const orbit = createStageOrbitCamera(canvas, camera, {
+    initial: { yaw: 0.56, elevation: 0.08, distance: 20.5 },
+    minElevation: -0.08,
+    maxElevation: 1.15,
+    minDistance: 10,
+    maxDistance: 65,
+    minYAt: (x, z) => cinderElevationM(x, -z) + 1.5,
+  });
 
   const hud = document.createElement('section');
   hud.className = 'km-lunar';
@@ -239,17 +190,9 @@ export function mountLunarScene(ctx: SceneMountContext): MountedScene {
     updatePlumeWebGL?.(snapshot.simTimeSec);
     vessel.setEngineVisual(snapshot.thrustN > 0 ? snapshot.throttle : 0, snapshot.throttle * 0.65);
 
-    const response = dtSec > 0 ? 1 - Math.exp(-7 * dtSec) : 1;
-    orbit.yaw = MathUtils.lerp(orbit.yaw, desired.yaw, response);
-    orbit.elevation = MathUtils.lerp(orbit.elevation, desired.elevation, response);
-    orbit.distance = MathUtils.lerp(orbit.distance, desired.distance, response);
-
     targetPos.set(visEast, landerY + 0.9, -visNorth);
-    camOffset.setFromSphericalCoords(orbit.distance, Math.PI / 2 - orbit.elevation, orbit.yaw);
-    camera.position.copy(targetPos).add(camOffset);
-    const camGround = cinderElevationM(camera.position.x, -camera.position.z);
-    if (camera.position.y < camGround + 1.5) camera.position.y = camGround + 1.5;
-    camera.lookAt(visEast, landerY + 1.5, -visNorth);
+    lookTarget.set(visEast, landerY + 1.5, -visNorth);
+    orbit.update(dtSec, targetPos, lookTarget);
   };
 
   const workspace: LunarWorkspaceHandle = {
@@ -317,14 +260,14 @@ export function mountLunarScene(ctx: SceneMountContext): MountedScene {
       if (disposed) return;
       disposed = true;
       events.abort();
-      canvas.style.touchAction = prevTouchAction;
+      orbit.dispose();
       hud.remove();
       camera.far = prevCameraFar;
       camera.updateProjectionMatrix();
       plume.removeFromParent();
       plume.geometry.dispose();
       plume.material.dispose();
-      disposeOwnedTree(craftFrame, sharedMaterialSet());
+      disposeOwnedTree(craftFrame);
       surface.dispose();
       rootGroup.removeFromParent();
       rootGroup.clear();

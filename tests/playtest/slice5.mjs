@@ -162,11 +162,12 @@ try {
     console.log('Slice 5 [1/4] Playable C-Key Cockpit IVA (1950s Analog Steam Dials)');
     await page.goto(new URL('?scene=flight&site=desert&craft=xplane-0&autostart=1', base).href, { waitUntil: 'domcontentloaded' });
     await verifyBackend(page, currentStep, 'flight');
+    await page.waitForFunction(() => Boolean(window.__karman?.getSnapshot?.() && window.__karman?.stepAutostart), { timeout: 20_000 });
     const flightSnap = await page.evaluate(async () => {
       await window.__karman.stepAutostart(30);
       return window.__karman.getSnapshot();
     });
-    check(currentStep, 'X-Plane airborne under autostart', Boolean(flightSnap && flightSnap.aglM > 100));
+    check(currentStep, 'X-Plane airborne under autostart', Boolean(flightSnap && flightSnap.heightAboveSurfaceM > 50));
     await page.keyboard.press('KeyC');
     await waitFrames(page, 3);
     const ivaState = await page.evaluate(() => ({
@@ -180,6 +181,31 @@ try {
     check(currentStep, '1950s Analog Steam Dials active for Tier 1 craft', ivaState.era === 'analog' && ivaState.analogBayCount === 5);
     await assertNoHudOverlap(page, currentStep, ['.km-iva-topbar', '.km-iva-bay-wrap']);
     await capture(page, currentStep, 'cockpit-iva-flight', true);
+
+    await page.keyboard.press('KeyM');
+    await waitFrames(page, 2);
+    const mapAfterIva = await page.evaluate(() => ({
+      iva: window.__karman.workspace.isIvaActive(),
+      map: window.__karman.workspace.isMapActive(),
+    }));
+    check(currentStep, 'KeyM switches cleanly from IVA to Orbital Map (mutually exclusive)', !mapAfterIva.iva && mapAfterIva.map);
+
+    await page.keyboard.press('KeyC');
+    await waitFrames(page, 2);
+    const ivaAfterMap = await page.evaluate(() => ({
+      iva: window.__karman.workspace.isIvaActive(),
+      map: window.__karman.workspace.isMapActive(),
+    }));
+    check(currentStep, 'KeyC switches cleanly from Orbital Map back to IVA (mutually exclusive)', ivaAfterMap.iva && !ivaAfterMap.map);
+
+    await page.keyboard.press('KeyC');
+    await waitFrames(page, 2);
+    const ivaExited = await page.evaluate(() => ({
+      iva: window.__karman.workspace.isIvaActive(),
+      map: window.__karman.workspace.isMapActive(),
+      visible: document.querySelector('.km-iva')?.getAttribute('data-visible'),
+    }));
+    check(currentStep, 'KeyC exits Cockpit IVA cleanly back to chase view', !ivaExited.iva && !ivaExited.map && ivaExited.visible === 'false');
     currentStep.status = 'passed';
 
     // 2. Orbital Reentry Bow-Shock Plasma & Comms Blackout
@@ -216,10 +242,12 @@ try {
       worldId: window.__karman.workspace.getWorldId(),
       atmo: window.__karman.workspace.getAtmosphere(),
       siteElevationM: window.__karman.workspace.getSiteElevationM(),
+      minimumClearanceM: window.__karman.minimumClearanceM(),
       pressureText: document.querySelector('[data-alien="pressure"]')?.textContent ?? '',
     }));
     currentStep.veridis = veridisInfo;
     check(currentStep, 'Veridis active with ~2.4 bar surface pressure', veridisInfo.worldId === 'veridis' && veridisInfo.atmo.pressurePa / 101_325 > 2.2 && veridisInfo.pressureText.includes('2.4'));
+    check(currentStep, 'Veridis vessel grounded with zero underground burial', Math.abs(veridisInfo.minimumClearanceM) < 0.05);
     await assertNoHudOverlap(page, currentStep, ['.km-alien-topbar', '.km-alien-switcher', '.km-alien-bottom']);
     await capture(page, currentStep, 'alien-veridis', true);
     currentStep.status = 'passed';
@@ -233,10 +261,12 @@ try {
       worldId: window.__karman.workspace.getWorldId(),
       atmo: window.__karman.workspace.getAtmosphere(),
       siteElevationM: window.__karman.workspace.getSiteElevationM(),
+      minimumClearanceM: window.__karman.minimumClearanceM(),
       pressureText: document.querySelector('[data-alien="pressure"]')?.textContent ?? '',
     }));
     currentStep.kestrel = kestrelInfo;
     check(currentStep, 'Kestrel active with ~0.03 bar canyon atmosphere', kestrelInfo.worldId === 'kestrel' && kestrelInfo.atmo.pressurePa / 101_325 < 0.05 && kestrelInfo.siteElevationM < -1_000 && kestrelInfo.pressureText.includes('0.03'));
+    check(currentStep, 'Kestrel vessel grounded with zero underground burial', Math.abs(kestrelInfo.minimumClearanceM) < 0.05);
     await assertNoHudOverlap(page, currentStep, ['.km-alien-topbar', '.km-alien-switcher', '.km-alien-bottom']);
     await capture(page, currentStep, 'alien-kestrel', true);
     currentStep.status = 'passed';

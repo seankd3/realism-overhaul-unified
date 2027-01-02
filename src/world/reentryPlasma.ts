@@ -2,7 +2,7 @@ import {
   AdditiveBlending, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group,
   LatheGeometry, LineBasicMaterial, LineSegments, Material, Mesh, MeshBasicMaterial,
   MeshStandardMaterial, PointLight, Vector2,
-} from 'three';
+} from 'three/webgpu';
 
 export const PLASMA_ONSET_FLUX_WM2 = 80_000;
 export const PLASMA_SATURATION_FLUX_WM2 = 1_800_000;

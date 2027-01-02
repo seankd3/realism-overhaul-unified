@@ -9,7 +9,7 @@ import {
   Scene,
   ShaderMaterial,
   Vector3,
-} from 'three';
+} from 'three/webgpu';
 import { WORLD_PACKS, packBody, surfaceGravityMS2 } from '../../src/data/karmanSystem.ts';
 import {
   ALIEN_WORLD_IDS,
@@ -222,6 +222,14 @@ describe('AlienSurfaceScene (WebGPU & WebGL2 compatible)', () => {
     const spec = getAlienWorldSpec(worldId);
 
     surface.update(new Vector3(500, spec.datumElevationM + 20, -300), 0.5);
+    const sunDist = surface.sunLight.position.distanceTo(surface.sunLight.target.position);
+    const shadowCam = surface.sunLight.shadow.camera;
+    expect(shadowCam.near).toBeLessThan(sunDist);
+    expect(shadowCam.far).toBeGreaterThan(sunDist + 100);
+    expect(shadowCam.right - shadowCam.left).toBeGreaterThanOrEqual(200);
+    expect(shadowCam.top - shadowCam.bottom).toBeGreaterThanOrEqual(200);
+    expect(surface.sunLight.shadow.normalBias).toBeGreaterThan(0);
+
     const lowAmbient = surface.ambientLight.intensity;
     surface.update(new Vector3(500, spec.body.atmosphereHeightM + 5_000, -300), 0.5);
     expect(surface.ambientLight.intensity).toBeLessThan(lowAmbient);

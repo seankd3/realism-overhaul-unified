@@ -3,7 +3,7 @@ import {
   DirectionalLight, DodecahedronGeometry, Euler, Float32BufferAttribute, Group, HemisphereLight,
   InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, Quaternion,
   SphereGeometry, Vector3, type Scene, type Vector3Like,
-} from 'three';
+} from 'three/webgpu';
 import {
   KESTREL_CANYON_FLOOR_M, VERIDIS_ATOLL_ELEVATION_M, alienAtmosphereAt, alienElevationM,
   getAlienWorldSpec, kestrelElevationM, veridisElevationM, type AlienWorldId,
@@ -15,7 +15,7 @@ export const KESTREL_BOULDER_COUNT = 180;
 export const KESTREL_BOULDER_EMBED_FRACTION = 0.35;
 
 const SKY_DOME_RADIUS_M = 28_000;
-const SUN_LIGHT_DISTANCE_M = 2_400;
+const SUN_LIGHT_DISTANCE_M = 360;
 
 type RGB = readonly [number, number, number];
 type Disposable = { dispose(): void };
@@ -313,7 +313,12 @@ export class AlienSurfaceScene {
     this.sunLight = this.own(new DirectionalLight(this.palette.sunColor, this.palette.sunIntensity));
     this.sunLight.position.copy(this.palette.sunDirection).multiplyScalar(SUN_LIGHT_DISTANCE_M);
     this.sunLight.castShadow = true;
+    Object.assign(this.sunLight.shadow.camera, {
+      left: -160, right: 160, top: 160, bottom: -160, near: 10, far: 900,
+    });
+    this.sunLight.shadow.camera.updateProjectionMatrix();
     this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.normalBias = 0.08;
     this.ambientLight = this.own(new HemisphereLight(
       this.palette.skyLightColor, this.palette.groundLightColor, this.palette.ambientIntensity,
     ));
@@ -352,6 +357,7 @@ export class AlienSurfaceScene {
 
     this.skyRig.position.set(cx, cy, cz);
     this.sunLight.target.position.set(cx, cy, cz);
+    this.sunLight.target.updateMatrixWorld();
     this.sunLight.position.set(
       cx + this.palette.sunDirection.x * SUN_LIGHT_DISTANCE_M,
       cy + this.palette.sunDirection.y * SUN_LIGHT_DISTANCE_M,

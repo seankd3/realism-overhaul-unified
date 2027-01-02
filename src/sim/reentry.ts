@@ -286,7 +286,6 @@ export class ReentrySim {
     if (aero.totalWM2 > this.peaks.flux) this.peaks.flux = aero.totalWM2;
     if (aero.gLoad > this.peaks.g) this.peaks.g = aero.gLoad;
     if (aero.qPa > this.peaks.q) this.peaks.q = aero.qPa;
-    if (aero.gLoad > this.spec.maxGLoad) this.peaks.overG = true;
 
     this.thermal.heatLoadJM2 += aero.totalWM2 * dtSec;
     const eqT = aero.totalWM2 > 1
@@ -294,19 +293,25 @@ export class ReentrySim {
       : Math.max(200, aero.tempK || 240);
     this.thermal.surfaceTempK += (eqT - this.thermal.surfaceTempK) * Math.min(1, dtSec * 0.45);
 
-    if (aero.totalWM2 > ABLATOR.onsetFluxWM2 && this.thermal.shieldMm > 0) {
-      const qAblate = (aero.totalWM2 - ABLATOR.onsetFluxWM2) * ABLATOR.absorbFrac;
-      const dhMm = ((qAblate * dtSec) / (ABLATOR.heatOfAblationJKg * ABLATOR.densityKgM3)) * 1_000;
-      const actualDhMm = Math.min(this.thermal.shieldMm, dhMm);
-      this.thermal.shieldMm -= actualDhMm;
-      this.thermal.ablatedKg += actualDhMm * 1e-3 * ABLATOR.densityKgM3 * this.shieldAreaM2;
+    this.radio.blackout = aero.totalWM2 > PLASMA_BLACKOUT_FLUX_WM2;
+    if (this.radio.blackout) { this.radio.hadBlackout = true; this.radio.durationSec += dtSec; }
+
+    if (aero.totalWM2 > ABLATOR.onsetFluxWM2) {
+      if (this.thermal.shieldMm > 0) {
+        const qAblate = (aero.totalWM2 - ABLATOR.onsetFluxWM2) * ABLATOR.absorbFrac;
+        const dhMm = ((qAblate * dtSec) / (ABLATOR.heatOfAblationJKg * ABLATOR.densityKgM3)) * 1_000;
+        const actualDhMm = Math.min(this.thermal.shieldMm, dhMm);
+        this.thermal.shieldMm -= actualDhMm;
+        this.thermal.ablatedKg += actualDhMm * 1e-3 * ABLATOR.densityKgM3 * this.shieldAreaM2;
+      }
       if (this.thermal.shieldMm <= 1e-6) {
         this.thermal.shieldMm = 0; this.thermal.burnedThrough = true; this.outcome = 'burned-through'; return;
       }
     }
 
-    this.radio.blackout = aero.totalWM2 > PLASMA_BLACKOUT_FLUX_WM2;
-    if (this.radio.blackout) { this.radio.hadBlackout = true; this.radio.durationSec += dtSec; }
+    if (aero.gLoad > this.spec.maxGLoad) {
+      this.peaks.overG = true; this.outcome = 'over-g'; return;
+    }
 
     if (this.autoChutes) {
       if (!this.chutes.drogueCmd && aero.mach < DROGUE_MAX_MACH && aero.altM < DROGUE_MAX_ALT_M) this.deployDrogue();
