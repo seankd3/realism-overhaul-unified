@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three/webgpu';
+import { partStage, stageCount } from '../../src/contracts/hardware.ts';
 import type { EngineDesign } from '../../src/contracts/engine.ts';
 import type { CertifiedEngineEntry } from '../../src/contracts/session.ts';
-import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
+import { ORBITER_1, SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
 import { MATERIAL_IDS } from '../../src/data/materials.ts';
 import { BASE_CAPABILITIES, type ProgramCapabilities } from '../../src/data/tech.ts';
 import { getMaterial } from '../../src/hardware/materials.ts';
 import { analyzeJet, analyzeRocket } from '../../src/program/engineArchitect.ts';
+import { isOrbitalCapable, totalDeltaVVac } from '../../src/sim/staging.ts';
 import { evaluateWindTunnel } from '../../src/facilities/vab/windTunnel.ts';
 import { maxTankPropellantKg, VabEditor } from '../../src/facilities/vab/vabEditor.ts';
 import { VabScene } from '../../src/facilities/vab/vabScene.ts';
@@ -280,6 +282,122 @@ describe('VAB / Hangar Headless Blueprint Editor', () => {
     for (const spy of sharedSpies) expect(spy).not.toHaveBeenCalled();
 
     vabScene.dispose();
+  });
+
+  it('loads ORBITER_1 as a 2-stage orbital-capable launcher matching src/sim/staging.ts', () => {
+    const editor = new VabEditor({ initialCraft: SOUNDING_0, mode: 'vab', capabilities: ADVANCED_CAPS });
+    editor.loadTemplate('orbiter-1');
+
+    const bp = editor.getBlueprint();
+    const summary = editor.getSummary();
+
+    expect(bp.id).toBe('orbiter-1');
+    expect(editor.getMode()).toBe('vab');
+    expect(stageCount(bp)).toBe(2);
+    expect(summary.stageCount).toBe(2);
+    expect(summary.stages).toHaveLength(2);
+    expect(summary.orbitalCapable).toBe(true);
+    expect(isOrbitalCapable(bp)).toBe(true);
+    expect(summary.deltaVMS).toBeGreaterThan(9_200);
+    expect(summary.deltaVMS).toBeCloseTo(totalDeltaVVac(bp), 4);
+    expect(summary.stages[0]!.twrSL).toBeGreaterThan(1.2);
+    expect(summary.stages[1]!.twrVac).toBeGreaterThan(0.8);
+    expect(summary.stages[0]!.deltaVVacMS + summary.stages[1]!.deltaVVacMS).toBeCloseTo(summary.deltaVMS!, 4);
+    expect(editor.getFlightIssues()).toEqual([]);
+  });
+
+  it('reassigns part stages with setPartStage, updates per-stage Delta-V immediately, and supports Undo/Redo', () => {
+    const editor = new VabEditor({ initialCraft: ORBITER_1, mode: 'vab', capabilities: ADVANCED_CAPS });
+    const initialSummary = editor.getSummary();
+    const s2TankIdx = editor.getBlueprint().parts.findIndex(p => p.id === 'o1-s2-tank');
+    const fairingIdx = editor.getBlueprint().parts.findIndex(p => p.id === 'o1-fairing');
+
+    // Move payload fairing onto Stage 3 -> creates 3-stage stack while keeping S1 and S2 intact
+    expect(editor.setPartStage(fairingIdx, 3)).toBe(true);
+    expect(editor.getSummary().stageCount).toBe(3);
+    expect(partStage(editor.getBlueprint().parts[fairingIdx]!, 3)).toBe(3);
+    expect(partStage(editor.getBlueprint().parts[s2TankIdx]!, 3)).toBe(2);
+
+    // Move S2 tank into Stage 1 -> per-stage Delta-V shifts immediately
+    expect(editor.setPartStage(s2TankIdx, 1)).toBe(true);
+    const shifted = editor.getSummary();
+    expect(shifted.stages[0]!.deltaVVacMS).toBeGreaterThan(initialSummary.stages[0]!.deltaVVacMS);
+    expect(shifted.stages[1]!.deltaVVacMS).toBe(0);
+    expect(shifted.deltaVMS).toBeCloseTo(totalDeltaVVac(editor.getBlueprint()), 4);
+
+    // Undo restores S2 tank to Stage 2, then restores 2-stage stack cleanly
+    expect(editor.undo()).toBe(true);
+    expect(partStage(editor.getBlueprint().parts[s2TankIdx]!, 3)).toBe(2);
+    expect(editor.undo()).toBe(true);
+    expect(editor.getSummary().stageCount).toBe(2);
+    expect(editor.getSummary().deltaVMS).toBeCloseTo(initialSummary.deltaVMS!, 4);
+
+    // Redo re-applies Stage 3 fairing assignment cleanly
+    expect(editor.redo()).toBe(true);
+    expect(editor.getSummary().stageCount).toBe(3);
+
+    // Assigning a part on a 1-stage rocket to Stage 2 keeps remaining parts on Stage 1 (no stage-jumping)
+    const single = new VabEditor({ initialCraft: SOUNDING_0, mode: 'vab', capabilities: ADVANCED_CAPS });
+    expect(single.setPartStage(0, 2)).toBe(true);
+    expect(single.getSummary().stageCount).toBe(2);
+    expect(partStage(single.getBlueprint().parts[0]!, 2)).toBe(2);
+    expect(partStage(single.getBlueprint().parts.find(p => p.id === 'sr-engine')!, 2)).toBe(1);
+    expect(single.undo()).toBe(true);
+    expect(single.getSummary().stageCount).toBe(1);
+  });
+
+  it('swaps a certified engine onto Stage 2 while leaving Stage 1 booster engine intact', () => {
+    const editor = new VabEditor({ initialCraft: ORBITER_1, mode: 'vab', capabilities: ADVANCED_CAPS });
+    const cert = makeCertifiedRocketEntry();
+    const s1Before = editor.getBlueprint().parts.find(p => p.id === 'o1-s1-engine')!;
+    const s2Before = editor.getBlueprint().parts.find(p => p.id === 'o1-s2-engine')!;
+
+    // Select a Stage 2 part (tank) and install certified engine -> targets Stage 2's engine
+    editor.selectPart('o1-s2-tank');
+    expect(editor.swapEngine(cert)).toBe(true);
+
+    const bp = editor.getBlueprint();
+    const s1After = bp.parts.find(p => p.id === 'o1-s1-engine')!;
+    const s2After = bp.parts.find(p => p.id === 'o1-s2-engine')!;
+
+    expect(s1After.engine?.id).toBe(s1Before.engine?.id);
+    expect(s1After.dryMassKg).toBe(s1Before.dryMassKg);
+    expect(s1After.offsetBodyM).toEqual(s1Before.offsetBodyM);
+    expect(s2After.engine?.id).toBe(cert.spec.id);
+    expect(s2After.engineDesign).toEqual(cert.design);
+    expect(s2After.stage).toBe(2);
+    expect(editor.getSummary().stages[0]!.thrustSLN).toBeCloseTo(s1Before.engine!.maxThrustSLN, 1);
+    expect(editor.getSummary().stages[1]!.thrustVacN).toBeCloseTo(cert.spec.maxThrustVacN, 1);
+
+    // Undo restores original Stage 2 vacuum engine
+    expect(editor.undo()).toBe(true);
+    expect(editor.getBlueprint().parts.find(p => p.id === 'o1-s2-engine')!.engine?.id).toBe(s2Before.engine?.id);
+  });
+
+  it('snaps an Interstage Decoupler cleanly ahead of the aftmost engine without disturbing upper stages', () => {
+    const day1 = new VabEditor({ initialCraft: SOUNDING_0, mode: 'vab', capabilities: BASE_CAPABILITIES });
+    const addedDay1 = day1.addPart('interstage');
+    expect(addedDay1).toHaveLength(1);
+    expect(addedDay1[0]!.kind).toBe('interstage');
+    expect(BASE_CAPABILITIES.materials).toContain(addedDay1[0]!.materialId);
+
+    const orbiter = new VabEditor({ initialCraft: ORBITER_1, mode: 'vab', capabilities: ADVANCED_CAPS });
+    const s1EngineBefore = orbiter.getBlueprint().parts.find(p => p.id === 'o1-s1-engine')!.offsetBodyM[2];
+    const s2EngineBefore = orbiter.getBlueprint().parts.find(p => p.id === 'o1-s2-engine')!.offsetBodyM[2];
+
+    const added = orbiter.addPart('interstage');
+    expect(added).toHaveLength(1);
+    expect(added[0]!.kind).toBe('interstage');
+    expect(added[0]!.stage).toBe(1);
+
+    const s1EngineAfter = orbiter.getBlueprint().parts.find(p => p.id === 'o1-s1-engine')!;
+    const s2EngineAfter = orbiter.getBlueprint().parts.find(p => p.id === 'o1-s2-engine')!;
+    expect(s1EngineAfter.offsetBodyM[2]).toBeLessThan(s1EngineBefore);
+    expect(s1EngineAfter.attachTo).toBe(added[0]!.id);
+    expect(s2EngineAfter.offsetBodyM[2]).toBe(s2EngineBefore);
+
+    expect(orbiter.undo()).toBe(true);
+    expect(orbiter.getBlueprint().parts.find(p => p.id === 'o1-s1-engine')!.offsetBodyM[2]).toBe(s1EngineBefore);
   });
 });
 

@@ -2,9 +2,11 @@ import type { EngineAnalysis, EngineDesign, LiquidPropellantId } from '../../con
 import type { TechDisciplineId } from '../../contracts/program.ts';
 import type { SceneId, TimeOfDay } from '../../contracts/scenes.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
+import type { EngineFaultState, EngineMaturity, HardwareFaultId } from '../../program/hardwareFaults.ts';
 import { TestStandStripCharts } from './testStandCharts.ts';
 import { DEFAULT_JET_DESIGN, DEFAULT_ROCKET_DESIGN } from './testStandConfig.ts';
 import { renderJetFields, renderRocketFields, renderSpecGrid } from './testStandDeck.ts';
+import { TestStandFaultPanel } from './testStandFaultUi.ts';
 import type { TestStandRunnerSnapshot } from './testStandRunner.ts';
 import './testStand.css';
 
@@ -24,6 +26,7 @@ export interface TestStandUiCallbacks {
   readonly onThrottle: (throttle01: number) => void;
   readonly onToggleSpeed: () => void;
   readonly onCertify: () => void;
+  readonly onApplyFaultFix?: (faultId: HardwareFaultId) => void;
   readonly onToggleMute: () => boolean;
   readonly onNavigate?: (scene: SceneId) => void;
 }
@@ -65,6 +68,7 @@ export class TestStandUi {
   private readonly certifiedPill: HTMLElement;
   private readonly bannerEl: HTMLElement;
   private readonly muteBtn: HTMLButtonElement;
+  private readonly faultPanel: TestStandFaultPanel;
 
   private design: EngineDesign;
   private lastRocket: Extract<EngineDesign, { kind: 'rocket' }> = DEFAULT_ROCKET_DESIGN;
@@ -73,6 +77,7 @@ export class TestStandUi {
   private engineName: string;
   private canCertify = false;
   private alreadyCertified = false;
+  private lastActiveFaults: readonly EngineFaultState[] = [];
 
   constructor(
     container: HTMLElement,
@@ -115,9 +120,12 @@ export class TestStandUi {
         </div>
         <div class="ts-deck-fields"></div>
         <div class="ts-lock-note" hidden></div>
+        <div class="ts-maturity" data-maturity-badge></div>
         <div class="ts-specs"></div>
       </aside>
       <section class="ts-console-wrap">
+        <div class="ts-panel ts-fault-alert" data-fault-alert hidden></div>
+        <div class="ts-fault-cards" data-fault-cards hidden></div>
         <div class="ts-panel ts-banner" hidden></div>
         <div class="ts-panel ts-console">
           <div class="ts-console-top">
@@ -160,6 +168,12 @@ export class TestStandUi {
     this.certifiedPill = this.root.querySelector<HTMLElement>('[data-certified-pill]')!;
     this.bannerEl = this.root.querySelector<HTMLElement>('.ts-banner')!;
     this.muteBtn = this.root.querySelector<HTMLButtonElement>('[data-mute]')!;
+    this.faultPanel = new TestStandFaultPanel(
+      this.root.querySelector<HTMLElement>('[data-maturity-badge]')!,
+      this.root.querySelector<HTMLElement>('[data-fault-alert]')!,
+      this.root.querySelector<HTMLElement>('[data-fault-cards]')!,
+      (faultId) => this.cb.onApplyFaultFix?.(faultId),
+    );
 
     this.bindStaticEvents();
     this.rebuildDeckControls();
@@ -236,11 +250,18 @@ export class TestStandUi {
     this.rebuildDeckControls();
   }
 
-  updateAnalysis(analysis: EngineAnalysis, canCertify: boolean, alreadyCertified: boolean, certifiedCount: number): void {
+  updateAnalysis(
+    analysis: EngineAnalysis,
+    canCertify: boolean,
+    alreadyCertified: boolean,
+    certifiedCount: number,
+    maturity?: EngineMaturity,
+  ): void {
     this.canCertify = canCertify;
     this.alreadyCertified = alreadyCertified;
     this.certifiedPill.textContent = `Certified: ${certifiedCount}`;
-    renderSpecGrid(this.specsEl, analysis);
+    renderSpecGrid(this.specsEl, analysis, maturity);
+    if (maturity) this.faultPanel.update(maturity, this.lastActiveFaults);
     this.lockNoteEl.hidden = analysis.unlocked;
     if (!analysis.unlocked) {
       this.lockNoteEl.textContent = 'Design uses locked hardware — select unlocked options or research in Engineering Lab.';
@@ -250,6 +271,7 @@ export class TestStandUi {
 
   updateTelemetry(state: TestStandRunnerSnapshot, unlocked: boolean): void {
     const active = state.state === 'igniting' || state.state === 'firing';
+    this.lastActiveFaults = state.activeFaults;
     this.lampEl.textContent = STATE_LABELS[state.state];
     this.lampEl.dataset.state = state.state;
     this.clockEl.textContent = `T+ ${state.burnSec.toFixed(1).padStart(4, '0')} / ${state.targetBurnSec.toFixed(0)} s`;
@@ -259,6 +281,7 @@ export class TestStandUi {
     this.speedBtn.setAttribute('aria-pressed', String(state.speedMultiplier === 4));
     this.speedBtn.textContent = state.speedMultiplier === 4 ? '4x SPEED' : '1x SPEED';
     this.charts.update(state);
+    this.faultPanel.update(state.maturity, state.activeFaults);
     this.syncCertifyButton();
   }
 

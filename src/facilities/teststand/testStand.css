@@ -165,6 +165,67 @@
 .ts-btn-speed[aria-pressed="true"] { background: rgb(255 196 119 / 22%); border-color: var(--amber); color: var(--amber); }
 .ts-btn-certify { background: linear-gradient(180deg, #b87e28, #8c5c19); border-color: #ffc477aa; color: #fff8e7; }
 
+.ts-maturity {
+  background: rgb(12 15 17 / 72%); border: 1px solid #eee1bb2e; border-radius: 6px;
+  padding: 6px 8px; display: flex; flex-direction: column; gap: 4px;
+}
+.ts-maturity[data-tier="PROTOTYPE"] { border-color: rgb(255 196 119 / 45%); }
+.ts-maturity[data-tier="TESTED"] { border-color: rgb(140 212 255 / 42%); }
+.ts-maturity[data-tier="FLIGHT-PROVEN"] { border-color: rgb(137 232 188 / 48%); }
+.ts-maturity-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ts-maturity-tier {
+  font: 700 10px var(--mono); letter-spacing: 0.08em; padding: 2px 6px; border-radius: 4px;
+  background: rgb(255 196 119 / 18%); color: var(--amber);
+}
+.ts-maturity-tier[data-tier="TESTED"] { background: rgb(140 212 255 / 16%); color: #9ad8ff; }
+.ts-maturity-tier[data-tier="FLIGHT-PROVEN"] { background: rgb(137 232 188 / 18%); color: var(--green); }
+.ts-maturity-meta { font: 500 10px var(--mono); color: var(--dim); }
+.ts-maturity-bands { font: 500 10.5px var(--mono); color: var(--dim); }
+.ts-maturity-bands strong { color: var(--ink); font-weight: 700; }
+
+.ts-fault-alert {
+  padding: 8px 12px; border-left: 4px solid var(--amber);
+  background: linear-gradient(170deg, rgb(64 42 22 / 94%), rgb(34 22 14 / 94%));
+  animation: ts-fault-pulse 1.4s ease-in-out infinite;
+}
+.ts-fault-alert[data-severity="crimson"] {
+  border-left-color: var(--red);
+  background: linear-gradient(170deg, rgb(76 26 26 / 95%), rgb(38 14 14 / 95%));
+}
+.ts-fault-alert[hidden], .ts-fault-cards[hidden] { display: none; }
+.ts-fault-alert-title { font: 700 11.5px var(--mono); letter-spacing: 0.06em; color: var(--amber); }
+.ts-fault-alert[data-severity="crimson"] .ts-fault-alert-title { color: #ff9c97; }
+.ts-fault-alert-sub { font-size: 11.5px; color: var(--ink); margin-top: 2px; }
+@keyframes ts-fault-pulse {
+  0%, 100% { box-shadow: 0 6px 20px rgb(8 7 5 / 45%), 0 0 0 rgb(255 123 118 / 0%); }
+  50% { box-shadow: 0 6px 20px rgb(8 7 5 / 45%), 0 0 16px rgb(255 123 118 / 38%); }
+}
+
+.ts-fault-cards { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.ts-fault-card {
+  padding: 9px 11px; border-left: 4px solid var(--amber);
+  display: flex; flex-direction: column; gap: 4px;
+}
+.ts-fault-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ts-fault-card-head strong { font: 700 12px var(--mono); color: var(--ink); }
+.ts-fault-tag {
+  font: 700 9.5px var(--mono); letter-spacing: 0.07em; padding: 2px 6px; border-radius: 4px;
+  background: rgb(255 123 118 / 20%); border: 1px solid rgb(255 123 118 / 45%); color: var(--red);
+}
+.ts-fault-regime { font: 600 10.5px var(--mono); color: var(--amber); }
+.ts-fault-copy { font-size: 11.5px; color: var(--dim); line-height: 1.35; }
+.ts-fault-copy span { color: var(--ink); font-weight: 600; }
+.ts-fault-actions { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 6px; }
+.ts-btn-fix {
+  background: linear-gradient(180deg, #2b7b9e, #1d5772); border-color: #8fd4f588;
+  color: #f3fbff; padding: 6px 11px; font-size: 11px;
+}
+.ts-fault-resolved-row { display: flex; flex-wrap: wrap; gap: 6px; pointer-events: auto; }
+.ts-fault-resolved {
+  font: 600 10.5px var(--mono); padding: 3px 8px; border-radius: 4px;
+  background: rgb(137 232 188 / 15%); border: 1px solid rgb(137 232 188 / 42%); color: var(--green);
+}
+
 @media (max-width: 960px) {
   .ts-deck { width: 256px; }
   .ts-console-wrap { left: calc(256px + var(--edge) * 2); }

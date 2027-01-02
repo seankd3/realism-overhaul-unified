@@ -1,9 +1,11 @@
-import type {
-  AeroSurfaceSpec,
-  MaterialId,
-  PartBlueprint,
-  PropellantType,
-  VesselBlueprint,
+import {
+  partStage,
+  stageCount,
+  type AeroSurfaceSpec,
+  type MaterialId,
+  type PartBlueprint,
+  type PropellantType,
+  type VesselBlueprint,
 } from '../../contracts/hardware.ts';
 import type { VabMode } from '../../contracts/scenes.ts';
 import type { Vec3Tuple } from '../../contracts/world.ts';
@@ -30,7 +32,7 @@ export const STAGE_FINISHES: readonly { readonly id: StageFinishId; readonly lab
   { id: 'carbon', label: 'Carbon' },
 ];
 
-export type VabPartPresetKind = 'nose' | 'cockpit' | 'tank' | 'wing' | 'fin' | 'gear';
+export type VabPartPresetKind = 'nose' | 'cockpit' | 'tank' | 'interstage' | 'wing' | 'fin' | 'gear';
 
 export const BODY_KINDS = new Set<PartBlueprint['kind']>([
   'nose', 'cockpit', 'tank', 'fuselage', 'interstage', 'engine',
@@ -48,6 +50,7 @@ export function clamp(v: number, min: number, max: number): number {
 export function cloneBlueprint(bp: VesselBlueprint): VesselBlueprint {
   return {
     ...bp,
+    ...(bp.stages ? { stages: bp.stages.map(s => ({ ...s })) } : {}),
     parts: bp.parts.map(p => ({
       ...p,
       offsetBodyM: [...p.offsetBodyM] as Vec3Tuple,
@@ -181,11 +184,30 @@ export function createSnappedPresetParts(
   let updatedExisting = [...bp.parts];
   let gearHeightM = bp.gearHeightM;
 
+  const totalStages = stageCount(bp);
+  const multiStage = totalStages > 1;
+  const aftStage = aftBody ? partStage(aftBody, totalStages) : 1;
+  const coreStage = core ? partStage(core, totalStages) : 1;
+  const stageField = (stage: number) => (multiStage ? { stage } : {});
+  const aftEngine = updatedExisting.find(p => p.kind === 'engine' && aftBody && p.attachTo === aftBody.id)
+    ?? updatedExisting.filter(p => p.kind === 'engine').reduce<PartBlueprint | undefined>(
+      (low, p) => (!low || p.offsetBodyM[2] < low.offsetBodyM[2] ? p : low),
+      undefined,
+    );
+  const shiftAftEngine = (newParentId: string, addedLen: number) => {
+    if (!aftEngine) return;
+    updatedExisting = updatedExisting.map(p =>
+      p.id === aftEngine.id
+        ? { ...p, attachTo: newParentId, offsetBodyM: [p.offsetBodyM[0], p.offsetBodyM[1], aftEdgeZ - addedLen - p.lengthM / 2] }
+        : p,
+    );
+  };
+
   if (preset === 'nose') {
     const part: PartBlueprint = {
       id: uid, name: 'Ogive Nose Cone', kind: 'nose', materialId: 'paint-white', dryMassKg: 0,
       propellantCapacityKg: 0, propellantType: 'none', lengthM: 2.2, radiusM: baseRadius,
-      offsetBodyM: [0, 0, maxForeZ + 1.1],
+      offsetBodyM: [0, 0, maxForeZ + 1.1], ...stageField(totalStages),
     };
     return { added: [{ ...part, dryMassKg: computeStructuralDryMassKg(part, caps) }], updatedExisting, gearHeightM };
   }
@@ -194,10 +216,22 @@ export function createSnappedPresetParts(
       added: [{
         id: uid, name: 'Pressurized Test Cockpit', kind: 'cockpit', materialId: 'glass', dryMassKg: 740,
         propellantCapacityKg: 0, propellantType: 'none', lengthM: 2.2, radiusM: baseRadius,
-        offsetBodyM: [0, 0.14, maxForeZ + 1.1],
+        offsetBodyM: [0, 0.14, maxForeZ + 1.1], ...stageField(totalStages),
       }],
       updatedExisting, gearHeightM,
     };
+  }
+  if (preset === 'interstage') {
+    const len = 1.8;
+    const part: PartBlueprint = {
+      id: uid, name: 'Interstage Decoupler', kind: 'interstage',
+      materialId: pickUnlockedMaterial(caps, 'carbon', 'paint-black'),
+      dryMassKg: 0, propellantCapacityKg: 0, propellantType: 'none',
+      lengthM: len, radiusM: baseRadius, offsetBodyM: [0, 0, aftEdgeZ - len / 2],
+      ...(aftBody ? { attachTo: aftBody.id } : {}), ...stageField(aftStage),
+    };
+    shiftAftEngine(uid, len);
+    return { added: [{ ...part, dryMassKg: computeStructuralDryMassKg(part, caps) }], updatedExisting, gearHeightM };
   }
   if (preset === 'tank') {
     const len = isHangar ? 4.0 : 5.2;
@@ -211,12 +245,9 @@ export function createSnappedPresetParts(
       propellantCapacityKg: Math.round(maxTankPropellantKg(baseRadius, len, prop) * 0.72),
       propellantType: prop, lengthM: len, radiusM: baseRadius,
       offsetBodyM: [0, 0, aftEdgeZ - len / 2], ...(aftBody ? { attachTo: aftBody.id } : {}),
+      ...stageField(aftStage),
     };
-    updatedExisting = updatedExisting.map(p =>
-      p.kind === 'engine'
-        ? { ...p, attachTo: uid, offsetBodyM: [p.offsetBodyM[0], p.offsetBodyM[1], aftEdgeZ - len - p.lengthM / 2] }
-        : p,
-    );
+    shiftAftEngine(uid, len);
     return { added: [{ ...part, dryMassKg: computeStructuralDryMassKg(part, caps) }], updatedExisting, gearHeightM };
   }
   if (preset === 'wing') {
@@ -227,7 +258,7 @@ export function createSnappedPresetParts(
     const base = {
       kind: 'wing' as const, materialId: 'stainless' as MaterialId, propellantCapacityKg: 0,
       propellantType: 'none' as PropellantType, lengthM: aero.rootChordM, radiusM: 0.12, aeroSurface: aero,
-      ...(core ? { attachTo: core.id } : {}),
+      ...(core ? { attachTo: core.id } : {}), ...stageField(coreStage),
     };
     const mass = computeStructuralDryMassKg(base, caps);
     const xLat = baseRadius + aero.spanM * 0.5;
@@ -249,7 +280,7 @@ export function createSnappedPresetParts(
       id: uid, name: isHangar ? 'Tail Stabilator' : 'Cruciform Stabilizer Fins',
       kind: 'fin', materialId: pickUnlockedMaterial(caps, 'carbon', 'paint-black'), dryMassKg: 0, propellantCapacityKg: 0, propellantType: 'none',
       lengthM: aero.rootChordM, radiusM: 0.07, offsetBodyM: [0, 0, aftEdgeZ + aero.rootChordM * 0.35],
-      ...(aftBody ? { attachTo: aftBody.id } : {}), aeroSurface: aero,
+      ...(aftBody ? { attachTo: aftBody.id } : {}), ...stageField(aftStage), aeroSurface: aero,
     };
     return { added: [{ ...part, dryMassKg: computeStructuralDryMassKg(part, caps) }], updatedExisting, gearHeightM };
   }
@@ -258,7 +289,8 @@ export function createSnappedPresetParts(
     added: [{
       id: uid, name: 'Retractable Tricycle Gear', kind: 'gear', materialId: 'stainless', dryMassKg: 220,
       propellantCapacityKg: 0, propellantType: 'none', lengthM: 1.5, radiusM: 0.25,
-      offsetBodyM: [0, -1.2, core ? core.offsetBodyM[2] + 0.5 : -0.5], ...(core ? { attachTo: core.id } : {}),
+      offsetBodyM: [0, -1.2, core ? core.offsetBodyM[2] + 0.5 : -0.5],
+      ...(core ? { attachTo: core.id } : {}), ...stageField(coreStage),
     }],
     updatedExisting, gearHeightM,
   };

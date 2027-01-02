@@ -4,6 +4,9 @@ import type {
   AtmosphereSample, BodyId, CelestialBodyDef, IWorldQuery, LaunchSiteDef, SiteId, TerrainSample,
 } from '../../contracts/world.ts';
 import {
+  getEngineSimUncertainty, type EngineMaturity, type EngineSimUncertainty,
+} from '../../program/hardwareFaults.ts';
+import {
   classifyRegimeStatus, computeSimPerturbations, SCIENCE_REGIME_META,
   type KnowledgeState, type RegimeStatus, type ScienceRegimeId,
   type SimPerturbationEnvelope, type SimPerturbationSet,
@@ -11,76 +14,56 @@ import {
 import { compileAeroModel, FarAeroSolver, scenarioCommand, SimWorld, WorldQuery } from '../../sim/index.ts';
 
 export interface SimTrackSample {
-  readonly timeSec: number;
-  readonly altitudeM: number;
-  readonly velocityMS: number;
-  readonly mach: number;
-  readonly dynamicPressurePa: number;
-  readonly heatingWM2: number;
+  readonly timeSec: number; readonly altitudeM: number; readonly velocityMS: number;
+  readonly mach: number; readonly dynamicPressurePa: number; readonly heatingWM2: number;
 }
 
 export interface SimEnvelopeTrack {
   readonly label: 'nominal' | 'optimistic' | 'pessimistic';
   readonly samples: readonly SimTrackSample[];
-  readonly apogeeM: number;
-  readonly peakVelocityMS: number;
-  readonly peakMach: number;
-  readonly peakDynamicPressurePa: number;
-  readonly peakHeatingWM2: number;
-  readonly reachedKarmanLine: boolean;
-  readonly finalPhase: FlightPhase;
-  readonly durationSec: number;
+  readonly apogeeM: number; readonly peakVelocityMS: number; readonly peakMach: number;
+  readonly peakDynamicPressurePa: number; readonly peakHeatingWM2: number;
+  readonly reachedKarmanLine: boolean; readonly finalPhase: FlightPhase; readonly durationSec: number;
 }
 
 export interface ConfidenceBand {
-  readonly min: number;
-  readonly nominal: number;
-  readonly max: number;
-  readonly spread: number;
-  readonly spreadPct: number;
+  readonly min: number; readonly nominal: number; readonly max: number;
+  readonly spread: number; readonly spreadPct: number;
 }
 
 export type SimOutcomeVerdict = 'NOMINAL' | 'MARGINAL' | 'HIGH UNCERTAINTY' | 'LIKELY FAILURE';
 
 export interface DominantUncertaintySource {
-  readonly regimeId: ScienceRegimeId;
-  readonly name: string;
-  readonly uncertaintyPct: number;
-  readonly contributionPct: number;
-  readonly status: RegimeStatus;
-  readonly advice: string;
+  readonly regimeId: ScienceRegimeId; readonly name: string; readonly uncertaintyPct: number;
+  readonly contributionPct: number; readonly status: RegimeStatus; readonly advice: string;
 }
 
 export interface BlueprintSimReport {
-  readonly blueprintId: VesselBlueprint['id'];
-  readonly blueprintName: string;
-  readonly siteId: SiteId;
-  readonly nominal: SimEnvelopeTrack;
-  readonly optimistic: SimEnvelopeTrack;
-  readonly pessimistic: SimEnvelopeTrack;
+  readonly blueprintId: VesselBlueprint['id']; readonly blueprintName: string; readonly siteId: SiteId;
+  readonly nominal: SimEnvelopeTrack; readonly optimistic: SimEnvelopeTrack; readonly pessimistic: SimEnvelopeTrack;
   readonly perturbations: SimPerturbationSet;
-  readonly apogeeBand: ConfidenceBand;
-  readonly minApogeeM: number;
-  readonly maxApogeeM: number;
-  readonly peakQBand: ConfidenceBand;
-  readonly peakHeatingBand: ConfidenceBand;
+  readonly engineUncertainty?: EngineSimUncertainty;
+  readonly apogeeBand: ConfidenceBand; readonly minApogeeM: number; readonly maxApogeeM: number;
+  readonly peakQBand: ConfidenceBand; readonly peakHeatingBand: ConfidenceBand;
   readonly dominantUncertaintySources: readonly DominantUncertaintySource[];
-  readonly verdict: SimOutcomeVerdict;
-  readonly recommendation: string;
+  readonly verdict: SimOutcomeVerdict; readonly recommendation: string;
 }
 
 export interface BlueprintSimOptions {
-  readonly maxDurationSec?: number;
-  readonly controlDtSec?: number;
-  readonly sampleIntervalSec?: number;
+  readonly maxDurationSec?: number; readonly controlDtSec?: number;
+  readonly sampleIntervalSec?: number; readonly engineMaturity?: EngineMaturity;
+}
+
+interface ResolvedSimTiming {
+  readonly maxDurationSec: number; readonly controlDtSec: number; readonly sampleIntervalSec: number;
 }
 
 const KARMAN_LINE_M = 100_000;
-
-function smoothstep(lo: number, hi: number, x: number): number {
+const round4 = (v: number): number => Math.round(v * 10_000) / 10_000;
+const smoothstep = (lo: number, hi: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)));
   return t * t * (3 - 2 * t);
-}
+};
 
 /** Wraps WorldQuery to apply altitude-regime atmosphere uncertainty cleanly inside SimWorld. */
 export class PerturbedWorldQuery implements IWorldQuery {
@@ -102,6 +85,12 @@ export class PerturbedWorldQuery implements IWorldQuery {
   sampleTerrain(bodyId: BodyId, latRad: number, lonRad: number): TerrainSample {
     return this.base.sampleTerrain(bodyId, latRad, lonRad);
   }
+  getBodyPositionEci(bodyId: BodyId, epochSec: number): [number, number, number] {
+    return this.base.getBodyPositionEci(bodyId, epochSec);
+  }
+  computeGravityAccel(posEciM: readonly [number, number, number], epochSec: number): [number, number, number] {
+    return this.base.computeGravityAccel(posEciM, epochSec);
+  }
 
   sampleAtmosphere(bodyId: BodyId, altM: number): AtmosphereSample {
     const sample = this.base.sampleAtmosphere(bodyId, altM);
@@ -109,14 +98,6 @@ export class PerturbedWorldQuery implements IWorldQuery {
     const blend = smoothstep(28_000, 42_000, altM);
     const scale = this.lowerScale + (this.upperScale - this.lowerScale) * blend;
     return { ...sample, densityKgM3: sample.densityKgM3 * scale, pressurePa: sample.pressurePa * scale };
-  }
-
-  getBodyPositionEci(bodyId: BodyId, epochSec: number): [number, number, number] {
-    return this.base.getBodyPositionEci(bodyId, epochSec);
-  }
-
-  computeGravityAccel(posEciM: readonly [number, number, number], epochSec: number): [number, number, number] {
-    return this.base.computeGravityAccel(posEciM, epochSec);
   }
 }
 
@@ -142,16 +123,16 @@ export class PerturbedAeroSolver implements IAeroSolver {
     const cd = cdParasitic + cdInduced + cdWave;
     const dragRatio = raw.cd > 1e-9 ? cd / raw.cd : this.dragScale;
     return {
-      ...raw,
-      dragN: raw.dragN * dragRatio,
-      cd, cdParasitic, cdInduced, cdWave,
+      ...raw, dragN: raw.dragN * dragRatio, cd, cdParasitic, cdInduced, cdWave,
       stagnationHeatFluxWM2: raw.stagnationHeatFluxWM2 * this.heatingScale,
     };
   }
 }
 
-function perturbBlueprintPropulsion(blueprint: VesselBlueprint, thrustScale: number): VesselBlueprint {
-  if (Math.abs(thrustScale - 1) < 1e-6) return blueprint;
+function perturbBlueprintPropulsion(
+  blueprint: VesselBlueprint, thrustScale: number, ispScale = thrustScale,
+): VesselBlueprint {
+  if (Math.abs(thrustScale - 1) < 1e-6 && Math.abs(ispScale - 1) < 1e-6) return blueprint;
   return {
     ...blueprint,
     parts: blueprint.parts.map((part) => (!part.engine ? part : {
@@ -160,70 +141,72 @@ function perturbBlueprintPropulsion(blueprint: VesselBlueprint, thrustScale: num
         ...part.engine,
         maxThrustVacN: part.engine.maxThrustVacN * thrustScale,
         maxThrustSLN: part.engine.maxThrustSLN * thrustScale,
-        ispVacS: part.engine.ispVacS * thrustScale,
-        ispSLS: part.engine.ispSLS * thrustScale,
+        ispVacS: part.engine.ispVacS * ispScale,
+        ispSLS: part.engine.ispSLS * ispScale,
       },
     })),
   };
 }
 
+function combineEnginePerturbations(base: SimPerturbationSet, u: EngineSimUncertainty) {
+  const optimistic: SimPerturbationEnvelope = {
+    ...base.optimistic,
+    thrustScale: round4(base.optimistic.thrustScale * (1 + u.thrustSpreadFrac)),
+    heatingScale: round4(Math.max(0.25, base.optimistic.heatingScale * (1 - u.thermalSpreadFrac))),
+  };
+  const pessimistic: SimPerturbationEnvelope = {
+    ...base.pessimistic,
+    thrustScale: round4(Math.max(0.5, base.pessimistic.thrustScale * (1 - u.thrustSpreadFrac))),
+    heatingScale: round4(base.pessimistic.heatingScale * (1 + u.thermalSpreadFrac)),
+  };
+  return {
+    perturbations: { ...base, optimistic, pessimistic },
+    optIspScale: round4(base.optimistic.thrustScale * (1 + u.ispSpreadFrac)),
+    pessIspScale: round4(Math.max(0.5, base.pessimistic.thrustScale * (1 - u.ispSpreadFrac))),
+  };
+}
+
 /** For air-breathing jets, denser cool air improves climb/thrust whereas thinner hot air degrades it. */
 function alignAtmoEnvelopeForCraft(
-  blueprint: VesselBlueprint,
-  envelope: SimPerturbationEnvelope,
+  blueprint: VesselBlueprint, envelope: SimPerturbationEnvelope,
 ): SimPerturbationEnvelope {
-  const isJet = blueprint.parts.some((p) => p.engine?.kind === 'jet');
-  if (!isJet) return envelope;
-  const invertedLower = Math.max(0.6, 2 - envelope.lowerAtmoDensityScale);
-  return { ...envelope, lowerAtmoDensityScale: invertedLower };
+  if (!blueprint.parts.some((p) => p.engine?.kind === 'jet')) return envelope;
+  return { ...envelope, lowerAtmoDensityScale: Math.max(0.6, 2 - envelope.lowerAtmoDensityScale) };
 }
 
 function runEnvelope(
-  label: SimEnvelopeTrack['label'],
-  blueprint: VesselBlueprint,
-  siteId: SiteId,
-  rawEnvelope: SimPerturbationEnvelope,
-  options: Required<BlueprintSimOptions>,
+  label: SimEnvelopeTrack['label'], blueprint: VesselBlueprint, siteId: SiteId,
+  rawEnvelope: SimPerturbationEnvelope, timing: ResolvedSimTiming, ispScale = rawEnvelope.thrustScale,
 ): SimEnvelopeTrack {
   const envelope = alignAtmoEnvelopeForCraft(blueprint, rawEnvelope);
-  const perturbedBlueprint = perturbBlueprintPropulsion(blueprint, envelope.thrustScale);
+  const perturbedBlueprint = perturbBlueprintPropulsion(blueprint, envelope.thrustScale, ispScale);
   const sim = new SimWorld({
-    craftId: blueprint.id,
-    blueprint: perturbedBlueprint,
-    siteId,
+    craftId: blueprint.id, blueprint: perturbedBlueprint, siteId,
     worldQuery: new PerturbedWorldQuery(envelope),
     aeroSolver: new PerturbedAeroSolver(perturbedBlueprint, envelope),
   });
 
   const isRocket = blueprint.initialOrientation === 'vertical-pad';
   const samples: SimTrackSample[] = [];
-  let apogeeM = 0;
-  let peakVelocityMS = 0;
-  let peakMach = 0;
-  let peakDynamicPressurePa = 0;
-  let peakHeatingWM2 = 0;
-  let nextSampleSec = 0;
+  let apogeeM = 0, peakVelocityMS = 0, peakMach = 0, peakDynamicPressurePa = 0, peakHeatingWM2 = 0;
+  let nextSampleSec = timing.sampleIntervalSec;
   let apogeeReachedAtSec: number | null = null;
 
   const recordPoint = (snap: ReturnType<SimWorld['getSnapshot']>) => {
     samples.push({
-      timeSec: Math.round(snap.simTimeSec * 10) / 10,
-      altitudeM: snap.altitudeM,
-      velocityMS: snap.surfaceSpeedMS,
-      mach: snap.mach,
-      dynamicPressurePa: snap.dynamicPressurePa,
-      heatingWM2: snap.stagnationHeatFluxWM2,
+      timeSec: Math.round(snap.simTimeSec * 10) / 10, altitudeM: snap.altitudeM,
+      velocityMS: snap.surfaceSpeedMS, mach: snap.mach,
+      dynamicPressurePa: snap.dynamicPressurePa, heatingWM2: snap.stagnationHeatFluxWM2,
     });
   };
 
   let snap = sim.getSnapshot();
   recordPoint(snap);
-  nextSampleSec = options.sampleIntervalSec;
 
-  const totalSteps = Math.ceil(options.maxDurationSec / options.controlDtSec);
+  const totalSteps = Math.ceil(timing.maxDurationSec / timing.controlDtSec);
   for (let step = 0; step < totalSteps; step++) {
     sim.applyCommand(scenarioCommand(snap));
-    sim.step(options.controlDtSec);
+    sim.step(timing.controlDtSec);
     snap = sim.getSnapshot();
 
     if (snap.altitudeM > apogeeM) apogeeM = snap.altitudeM;
@@ -234,7 +217,7 @@ function runEnvelope(
 
     if (snap.simTimeSec + 1e-6 >= nextSampleSec) {
       recordPoint(snap);
-      nextSampleSec += options.sampleIntervalSec;
+      nextSampleSec += timing.sampleIntervalSec;
     }
     if (isRocket && snap.simTimeSec > 15 && snap.verticalSpeedMS < 0 && apogeeReachedAtSec === null) {
       apogeeReachedAtSec = snap.simTimeSec;
@@ -261,20 +244,18 @@ function buildBand(nominal: number, optimistic: number, pessimistic: number): Co
 }
 
 function evaluateVerdict(
-  blueprint: VesselBlueprint,
-  nominal: SimEnvelopeTrack,
-  optimistic: SimEnvelopeTrack,
-  pessimistic: SimEnvelopeTrack,
-  apogeeBand: ConfidenceBand,
-  peakQBand: ConfidenceBand,
-  peakHeatingBand: ConfidenceBand,
-  dominant: readonly DominantUncertaintySource[],
+  blueprint: VesselBlueprint, nominal: SimEnvelopeTrack, optimistic: SimEnvelopeTrack, pessimistic: SimEnvelopeTrack,
+  apogeeBand: ConfidenceBand, peakQBand: ConfidenceBand, peakHeatingBand: ConfidenceBand,
+  dominant: readonly DominantUncertaintySource[], engineUncertainty?: EngineSimUncertainty,
 ): { readonly verdict: SimOutcomeVerdict; readonly recommendation: string } {
   const isRocket = blueprint.initialOrientation === 'vertical-pad';
   const hasTps = blueprint.parts.some((p) => p.materialId === 'tps-ablative');
   const qLimitPa = isRocket ? 160_000 : 95_000;
   const heatLimitWM2 = hasTps ? 2_500_000 : 900_000;
   const topDriver = dominant[0];
+  const engineNote = engineUncertainty && (engineUncertainty.maturityLabel !== 'FLIGHT-PROVEN' || engineUncertainty.openFaultCount > 0)
+    ? ` Engine is ${engineUncertainty.maturityLabel} (±${(engineUncertainty.thrustSpreadFrac * 100).toFixed(1)}% thrust${engineUncertainty.openFaultCount > 0 ? `, ${engineUncertainty.openFaultCount} open fault${engineUncertainty.openFaultCount > 1 ? 's' : ''}` : ''}); static-fire on Test Stand to narrow dispersion.`
+    : '';
 
   if (nominal.apogeeM < 150) {
     return {
@@ -300,7 +281,7 @@ function evaluateVerdict(
       : 'Collect real flight telemetry to collapse simulator uncertainty before committing crewed hardware.';
     return {
       verdict: 'HIGH UNCERTAINTY',
-      recommendation: `Wide trajectory spread (±${(apogeeBand.spreadPct / 2).toFixed(1)}% apogee band). ${advice}`,
+      recommendation: `Wide trajectory spread (±${(apogeeBand.spreadPct / 2).toFixed(1)}% apogee band). ${advice}${engineNote}`,
     };
   }
   if (
@@ -313,24 +294,21 @@ function evaluateVerdict(
     const advice = topDriver ? topDriver.advice : 'Run an instrumented test flight to verify margins.';
     return {
       verdict: 'MARGINAL',
-      recommendation: `${karmanNote}Moderate prediction band (±${(apogeeBand.spreadPct / 2).toFixed(1)}%). ${advice}`,
+      recommendation: `${karmanNote}Moderate prediction band (±${(apogeeBand.spreadPct / 2).toFixed(1)}%). ${advice}${engineNote}`,
     };
   }
   return {
     verdict: 'NOMINAL',
-    recommendation: `Verified flight envelope: apogee predicted at ${(nominal.apogeeM / 1000).toFixed(1)} km (±${(apogeeBand.spreadPct / 2).toFixed(1)}%) with safe aerodynamic and thermal margins.`,
+    recommendation: `Verified flight envelope: apogee predicted at ${(nominal.apogeeM / 1000).toFixed(1)} km (±${(apogeeBand.spreadPct / 2).toFixed(1)}%) with safe aerodynamic and thermal margins.${engineNote}`,
   };
 }
 
 /** Runs real headless SimWorld trajectories across nominal, optimistic, and pessimistic uncertainty envelopes. */
 export function runBlueprintSim(
-  blueprint: VesselBlueprint,
-  siteId: SiteId,
-  knowledge: KnowledgeState,
-  options: BlueprintSimOptions = {},
+  blueprint: VesselBlueprint, siteId: SiteId, knowledge: KnowledgeState, options: BlueprintSimOptions = {},
 ): BlueprintSimReport {
   const isRocket = blueprint.initialOrientation === 'vertical-pad';
-  const resolved: Required<BlueprintSimOptions> = {
+  const timing: ResolvedSimTiming = {
     maxDurationSec: options.maxDurationSec ?? (isRocket ? 260 : 90),
     controlDtSec: options.controlDtSec ?? 0.1,
     sampleIntervalSec: options.sampleIntervalSec ?? 1.0,
@@ -340,18 +318,18 @@ export function runBlueprintSim(
     dragScale: 1, waveDragScale: 1, heatingScale: 1, thrustScale: 1,
   };
 
-  const nominal = runEnvelope('nominal', blueprint, siteId, identity, resolved);
-  const perturbations = computeSimPerturbations(knowledge, nominal.apogeeM, nominal.peakMach);
-  const optimistic = runEnvelope('optimistic', blueprint, siteId, perturbations.optimistic, resolved);
-  const pessimistic = runEnvelope('pessimistic', blueprint, siteId, perturbations.pessimistic, resolved);
+  const nominal = runEnvelope('nominal', blueprint, siteId, identity, timing);
+  const envPerturbations = computeSimPerturbations(knowledge, nominal.apogeeM, nominal.peakMach);
+  const engineUncertainty = options.engineMaturity ? getEngineSimUncertainty(options.engineMaturity) : undefined;
+  const { perturbations, optIspScale, pessIspScale } = engineUncertainty
+    ? combineEnginePerturbations(envPerturbations, engineUncertainty)
+    : { perturbations: envPerturbations, optIspScale: envPerturbations.optimistic.thrustScale, pessIspScale: envPerturbations.pessimistic.thrustScale };
+  const optimistic = runEnvelope('optimistic', blueprint, siteId, perturbations.optimistic, timing, optIspScale);
+  const pessimistic = runEnvelope('pessimistic', blueprint, siteId, perturbations.pessimistic, timing, pessIspScale);
 
   const apogeeBand = buildBand(nominal.apogeeM, optimistic.apogeeM, pessimistic.apogeeM);
-  const peakQBand = buildBand(
-    nominal.peakDynamicPressurePa, optimistic.peakDynamicPressurePa, pessimistic.peakDynamicPressurePa,
-  );
-  const peakHeatingBand = buildBand(
-    nominal.peakHeatingWM2, optimistic.peakHeatingWM2, pessimistic.peakHeatingWM2,
-  );
+  const peakQBand = buildBand(nominal.peakDynamicPressurePa, optimistic.peakDynamicPressurePa, pessimistic.peakDynamicPressurePa);
+  const peakHeatingBand = buildBand(nominal.peakHeatingWM2, optimistic.peakHeatingWM2, pessimistic.peakHeatingWM2);
 
   const dominantUncertaintySources: DominantUncertaintySource[] = perturbations.activeRegimes.map((r) => {
     const meta = SCIENCE_REGIME_META[r.regimeId];
@@ -359,19 +337,19 @@ export function runBlueprintSim(
     return {
       regimeId: r.regimeId, name: meta.name, uncertaintyPct: r.uncertaintyPct,
       contributionPct: r.contributionPct, status,
-      advice: status === 'VERIFIED'
-        ? `Verified (±${r.uncertaintyPct.toFixed(1)}%): flight-calibrated model.`
-        : meta.sensorAdvice,
+      advice: status === 'VERIFIED' ? `Verified (±${r.uncertaintyPct.toFixed(1)}%): flight-calibrated model.` : meta.sensorAdvice,
     };
   });
 
   const { verdict, recommendation } = evaluateVerdict(
-    blueprint, nominal, optimistic, pessimistic, apogeeBand, peakQBand, peakHeatingBand, dominantUncertaintySources,
+    blueprint, nominal, optimistic, pessimistic, apogeeBand, peakQBand, peakHeatingBand,
+    dominantUncertaintySources, engineUncertainty,
   );
 
   return {
     blueprintId: blueprint.id, blueprintName: blueprint.name, siteId,
     nominal, optimistic, pessimistic, perturbations, apogeeBand,
+    ...(engineUncertainty ? { engineUncertainty } : {}),
     minApogeeM: apogeeBand.min, maxApogeeM: apogeeBand.max,
     peakQBand, peakHeatingBand, dominantUncertaintySources, verdict, recommendation,
   };

@@ -8,14 +8,23 @@ import type { ProgramCapabilities } from '../../data/tech.ts';
 import { EARTH_BODY } from '../../data/worlds.ts';
 import { KarmanAudioEngine } from '../../experience/audio.ts';
 import { designKey } from '../../program/engineArchitect.ts';
+import {
+  createEngineMaturity,
+  getEngineMaturityMetrics,
+  type BurnEvaluationResult,
+  type EngineMaturity,
+  type HardwareFaultId,
+} from '../../program/hardwareFaults.ts';
 import type { StaticFireRecord } from '../../program/progression.ts';
 import { engineDesignToSpec } from '../../program/session.ts';
 import { DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
+import { formatMaturityBadgeText, TestStandFaultPanel } from './testStandFaultUi.ts';
 import { TestStandRunner, type TestStandRunnerSnapshot } from './testStandRunner.ts';
 import { TestStandScene } from './testStandScene.ts';
 import { TestStandUi } from './testStandUi.ts';
 
 export { DEFAULT_JET_DESIGN, DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
+export { formatMaturityBadgeText, TestStandFaultPanel };
 export {
   TestStandRunner,
   type StandFailureKind,
@@ -37,6 +46,8 @@ export interface TestStandBurnResult {
   readonly peakTempK: number;
   readonly peakPressureBar: number;
   readonly anomalyCause?: string;
+  readonly maturity?: EngineMaturity;
+  readonly burnEvaluation?: BurnEvaluationResult;
 }
 
 export interface TestStandBurnFeedback {
@@ -65,6 +76,8 @@ export interface TestStandWorkspaceOptions {
   readonly certifiedEngines: readonly CertifiedEngineEntry[];
   readonly qualifiedSeconds?: Readonly<Record<string, number>>;
   readonly initialDesign?: EngineDesign;
+  readonly getEngineMaturity?: (design: EngineDesign) => EngineMaturity | undefined;
+  readonly onMaturityChange?: (maturity: EngineMaturity) => void;
   readonly onRecordBurn?: (event: TestStandBurnResult) => TestStandBurnFeedback | void;
   readonly onCertifyEngine?: (entry: TestStandCertifyPayload) => CertifiedEngineEntry | void;
   readonly onNavigate?: (scene: SceneId) => void;
@@ -73,6 +86,8 @@ export interface TestStandWorkspaceOptions {
 export interface TestStandWorkspace {
   update(dtSec: number): void;
   getRunnerState(): TestStandRunnerSnapshot;
+  getEngineMaturity(): EngineMaturity;
+  applyFaultFix(faultId: HardwareFaultId): EngineMaturity;
   dispose(): void;
 }
 
@@ -86,6 +101,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
   let capabilities: ProgramCapabilities = options.capabilities;
   const certifiedList: CertifiedEngineEntry[] = [...options.certifiedEngines];
   const qualifiedMap = new Map<string, number>(Object.entries(options.qualifiedSeconds ?? {}));
+  const maturityMap = new Map<string, EngineMaturity>();
   const runCounts = new Map<string, number>();
   for (const entry of certifiedList) {
     runCounts.set(designKey(entry.design), entry.testRuns);
@@ -93,9 +109,26 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
 
   const currentQualifiedSec = () => qualifiedMap.get(designKey(design)) ?? 0;
   const currentRuns = () => runCounts.get(designKey(design)) ?? (currentQualifiedSec() > 0 ? 1 : 0);
+  const resolveMaturity = (target: EngineDesign): EngineMaturity => {
+    const key = designKey(target);
+    const external = options.getEngineMaturity?.(target);
+    if (external) {
+      maturityMap.set(key, external);
+      return external;
+    }
+    const cached = maturityMap.get(key);
+    if (cached) return cached;
+    const fresh = createEngineMaturity(target);
+    maturityMap.set(key, fresh);
+    return fresh;
+  };
+  const commitMaturity = (next: EngineMaturity): void => {
+    maturityMap.set(next.designKey, next);
+    options.onMaturityChange?.(next);
+  };
 
   let analysis: EngineAnalysis = analyzeForStand(design, capabilities, currentQualifiedSec());
-  const runner = new TestStandRunner(design, analysis, capabilities, 30);
+  const runner = new TestStandRunner(design, analysis, capabilities, 30, resolveMaturity(design));
   const standScene = new TestStandScene(options.scene, options.time, options.backend ?? 'webgpu', options.camera.far);
   standScene.attachCamera(options.camera, options.canvas);
   standScene.setDesign(design, analysis, engineName);
@@ -120,10 +153,11 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
         design = nextDesign;
         engineName = nextName;
         analysis = analyzeForStand(design, capabilities, currentQualifiedSec());
-        runner.configure(design, analysis, capabilities);
+        const nextMaturity = resolveMaturity(design);
+        runner.configure(design, analysis, capabilities, nextMaturity);
         standScene.setDesign(design, analysis, engineName);
         ui.showBanner(null);
-        ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length);
+        ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length, nextMaturity);
         ui.updateTelemetry(runner.getState(), analysis.unlocked);
       },
       onIgnite() {
@@ -160,7 +194,11 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
         const totalBurnSec = currentQualifiedSec();
         const runs = Math.max(1, currentRuns());
         const id = `eng-${slugify(engineName)}`;
-        const spec = engineDesignToSpec(id, engineName, design, analysis);
+        const rawSpec = engineDesignToSpec(id, engineName, design, analysis);
+        const fixMassKg = getEngineMaturityMetrics(runner.getMaturity()).addedDryMassKg;
+        const spec = fixMassKg > 0
+          ? { ...rawSpec, dryMassKg: Math.round((rawSpec.dryMassKg + fixMassKg) * 100) / 100 }
+          : rawSpec;
         const created = options.onCertifyEngine?.({
           name: engineName,
           design,
@@ -183,7 +221,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
         const idx = certifiedList.findIndex(e => e.id === entry.id);
         if (idx >= 0) certifiedList[idx] = entry;
         else certifiedList.push(entry);
-        ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length);
+        ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length, runner.getMaturity());
         ui.showBanner({
           tone: 'completed',
           title: `ENGINE CERTIFIED · ${engineName.toUpperCase()}`,
@@ -191,6 +229,9 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
           mastery: {},
           burnSec: totalBurnSec,
         });
+      },
+      onApplyFaultFix(faultId) {
+        applyFix(faultId);
       },
       onToggleMute() {
         if (!audio) return true;
@@ -201,10 +242,21 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
     },
   );
 
+  function applyFix(faultId: HardwareFaultId): EngineMaturity {
+    const updated = runner.applyFaultFix(faultId);
+    commitMaturity(updated);
+    ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length, updated);
+    ui.updateTelemetry(runner.getState(), analysis.unlocked);
+    return updated;
+  }
+
   function finalizeBurn(outcome: 'completed' | 'aborted' | 'failed'): void {
     const state = runner.getState();
     const record = runner.buildStaticFireRecord();
     const key = designKey(design);
+    const updatedMaturity = runner.getMaturity();
+    const burnEvaluation = runner.getLastBurnEvaluation();
+    commitMaturity(updatedMaturity);
     if (outcome !== 'aborted' || state.burnSec > 0) {
       runCounts.set(key, (runCounts.get(key) ?? 0) + 1);
     }
@@ -218,6 +270,8 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
       burnSec: state.burnSec,
       peakTempK: state.peakTempK,
       peakPressureBar: state.peakPressureBar,
+      maturity: updatedMaturity,
+      ...(burnEvaluation ? { burnEvaluation } : {}),
       ...(state.anomalyCause ? { anomalyCause: state.anomalyCause } : {}),
     });
 
@@ -231,7 +285,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
 
     analysis = analyzeForStand(design, capabilities, qualifiedSec);
     runner.updateCapabilities(analysis, capabilities);
-    ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length);
+    ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length, updatedMaturity);
 
     const mastery = feedback?.masteryEarned ?? {};
     const title = outcome === 'completed'
@@ -239,12 +293,16 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
       : outcome === 'aborted'
         ? 'EMERGENCY CUTOFF · TEST ARTICLE SAVED'
         : 'TEST STAND ANOMALY · HARDWARE FAILURE';
-    const detail = state.anomalyCause
-      ?? `Sustained ${state.burnSec.toFixed(1)} s burn at ${state.peakPressureBar.toFixed(1)} bar peak (max throat ${Math.round(state.peakTempK)} K).`;
+    const faultNote = burnEvaluation && burnEvaluation.newlyDiscovered.length > 0
+      ? ` Revealed fault${burnEvaluation.newlyDiscovered.length > 1 ? 's' : ''}: ${burnEvaluation.newlyDiscovered.map((f) => f.name).join(', ')}.`
+      : '';
+    const detail = (state.anomalyCause
+      ?? `Sustained ${state.burnSec.toFixed(1)} s burn at ${state.peakPressureBar.toFixed(1)} bar peak (max throat ${Math.round(state.peakTempK)} K).`)
+      + faultNote;
     ui.showBanner({ tone: outcome, title, detail, mastery, burnSec: state.burnSec });
   }
 
-  ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length);
+  ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length, runner.getMaturity());
   ui.updateTelemetry(runner.getState(), analysis.unlocked);
 
   return {
@@ -266,6 +324,12 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
     },
     getRunnerState() {
       return runner.getState();
+    },
+    getEngineMaturity() {
+      return runner.getMaturity();
+    },
+    applyFaultFix(faultId: HardwareFaultId) {
+      return applyFix(faultId);
     },
     dispose() {
       audio?.dispose();

@@ -1,15 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three/webgpu';
 import type { JetDesign, RocketDesign } from '../../src/contracts/engine.ts';
+import { SOUNDING_0 } from '../../src/data/craft.ts';
 import { MATERIAL_IDS } from '../../src/data/materials.ts';
 import { BASE_CAPABILITIES } from '../../src/data/tech.ts';
+import { runBlueprintSim } from '../../src/facilities/simulator/index.ts';
 import { getMaterial } from '../../src/hardware/materials.ts';
+import {
+  applyRootCauseFix,
+  createEngineMaturity,
+  evaluateBurnTelemetry,
+  getEngineMaturityMetrics,
+  getEngineSimUncertainty,
+  HARDWARE_FAULT_CATALOG,
+} from '../../src/program/hardwareFaults.ts';
+import { createVerifiedKnowledgeState } from '../../src/program/simFidelity.ts';
 import {
   DEFAULT_JET_DESIGN,
   DEFAULT_ROCKET_DESIGN,
   TestStandRunner,
   TestStandScene,
   analyzeForStand,
+  formatMaturityBadgeText,
 } from '../../src/facilities/teststand/index.ts';
 import { requirementForCooling, requirementForCycle } from '../../src/facilities/teststand/testStandConfig.ts';
 
@@ -315,5 +327,132 @@ describe('TestStandScene 3D assembly & geometry lifecycle', () => {
     assertNoNodeMaterials();
 
     stand.dispose();
+  });
+});
+
+describe('TestStand hardware uncertainty, live fault discovery & simulator integration', () => {
+  it('narrows dispersion on static fire, discovers regime-linked faults, applies permanent fix (+exact mass), and never re-triggers fixed fault', () => {
+    const analysis = analyzeForStand(DEFAULT_ROCKET_DESIGN, BASE_CAPABILITIES);
+    const initialMaturity = createEngineMaturity(DEFAULT_ROCKET_DESIGN);
+    const initialMetrics = getEngineMaturityMetrics(initialMaturity);
+    expect(initialMetrics.maturityLabel).toBe('PROTOTYPE');
+    expect(initialMetrics.thrustDispersionPct).toBe(8.0);
+    expect(formatMaturityBadgeText(initialMaturity)).toBe('PROTOTYPE · Thrust ±8.0% · ISP ±5.0%');
+
+    // Run a 20s full-throttle burn: crosses combustion-instability (>15s, >88%) but NOT thermal-soakback (>25s)
+    const runner = new TestStandRunner(DEFAULT_ROCKET_DESIGN, analysis, BASE_CAPABILITIES, 20, initialMaturity);
+    runner.ignite();
+
+    let sawLiveAlert = false;
+    let step = runner.step(0.5);
+    for (let i = 0; i < 60 && !step.finished; i++) {
+      step = runner.step(0.5);
+      const snap = runner.getState();
+      if (snap.state === 'firing' && snap.activeFaults.some((f) => f.id === 'combustion-instability')) {
+        sawLiveAlert = true;
+      }
+    }
+
+    expect(sawLiveAlert).toBe(true);
+    expect(step.finished).toBe(true);
+    expect(step.outcome).toBe('completed');
+    expect(step.burnEvaluation?.newlyDiscovered.map((f) => f.id)).toEqual(['combustion-instability']);
+
+    const afterBurn1 = runner.getMaturity();
+    const metrics1 = getEngineMaturityMetrics(afterBurn1);
+    expect(afterBurn1.totalBurnSec).toBeCloseTo(20, 5);
+    expect(afterBurn1.staticFireSec).toBeCloseTo(20, 5);
+    expect(afterBurn1.burnRuns).toBe(1);
+    expect(metrics1.thrustDispersionPct).toBeLessThan(initialMetrics.thrustDispersionPct);
+    expect(metrics1.ispDispersionPct).toBeLessThan(initialMetrics.ispDispersionPct);
+    expect(metrics1.openFaultCount).toBe(1);
+    expect(metrics1.maturityLabel).toBe('TESTED');
+
+    // Apply permanent root-cause fix: Injector Baffle Plate (+4 kg dry mass, +4% margin)
+    const fixedMaturity = runner.applyFaultFix('combustion-instability');
+    const fixedFault = fixedMaturity.faults.find((f) => f.id === 'combustion-instability')!;
+    expect(fixedFault.status).toBe('resolved');
+    const fixedMetrics = getEngineMaturityMetrics(fixedMaturity);
+    expect(fixedMetrics.addedDryMassKg).toBe(HARDWARE_FAULT_CATALOG['combustion-instability'].fixMassKg);
+    expect(fixedMetrics.marginBonus).toBeCloseTo(HARDWARE_FAULT_CATALOG['combustion-instability'].marginDelta, 4);
+    expect(fixedMetrics.openFaultCount).toBe(0);
+    expect(runner.getState().activeFaults).toEqual([]);
+
+    // Second static fire in the exact same 20s @ 100% regime completes cleanly without re-triggering the fixed fault
+    runner.ignite();
+    let step2 = runner.step(0.5);
+    for (let i = 0; i < 60 && !step2.finished; i++) {
+      step2 = runner.step(0.5);
+      expect(runner.getState().activeFaults).toEqual([]);
+    }
+    expect(step2.finished).toBe(true);
+    expect(step2.outcome).toBe('completed');
+    expect(step2.burnEvaluation?.newlyDiscovered).toEqual([]);
+    expect(step2.burnEvaluation?.activeFaults).toEqual([]);
+
+    const afterBurn2 = runner.getMaturity();
+    const metrics2 = getEngineMaturityMetrics(afterBurn2);
+    expect(afterBurn2.totalBurnSec).toBeCloseTo(40, 5);
+    expect(afterBurn2.burnRuns).toBe(2);
+    expect(metrics2.thrustDispersionPct).toBeLessThan(metrics1.thrustDispersionPct);
+
+    // Extending to a 30s burn still reveals the untouched thermal-soakback fault, and fixing it resolves it permanently
+    runner.setTargetBurnSec(30);
+    runner.ignite();
+    let step3 = runner.step(0.5);
+    for (let i = 0; i < 80 && !step3.finished; i++) step3 = runner.step(0.5);
+    expect(step3.burnEvaluation?.newlyDiscovered.map((f) => f.id)).toEqual(['thermal-soakback']);
+
+    const allFixed = runner.applyFaultFix('thermal-soakback');
+    expect(allFixed.faults.find((f) => f.id === 'thermal-soakback')!.status).toBe('resolved');
+    expect(getEngineMaturityMetrics(allFixed).addedDryMassKg).toBe(
+      HARDWARE_FAULT_CATALOG['combustion-instability'].fixMassKg
+      + HARDWARE_FAULT_CATALOG['thermal-soakback'].fixMassKg,
+    );
+
+    runner.ignite();
+    let step4 = runner.step(0.5);
+    for (let i = 0; i < 80 && !step4.finished; i++) step4 = runner.step(0.5);
+    expect(step4.outcome).toBe('completed');
+    expect(step4.burnEvaluation?.newlyDiscovered).toEqual([]);
+    expect(step4.burnEvaluation?.activeFaults).toEqual([]);
+  });
+
+  it('widens Blueprint Simulator trajectory spread for prototype engines and collapses it when flight-proven', () => {
+    const verifiedEnv = createVerifiedKnowledgeState();
+    const prototype = createEngineMaturity(DEFAULT_ROCKET_DESIGN);
+
+    // Static-fire into TESTED (with 120s logged, moderate throttle so no open faults)
+    let tested = prototype;
+    for (let i = 0; i < 6; i++) {
+      tested = evaluateBurnTelemetry(tested, {
+        burnDurationSec: 20, throttle: 0.75, environment: 'sea-level', source: 'test-stand',
+      }).maturity;
+    }
+
+    // Extensive static fire + permanent fix of thermal-soakback to reach FLIGHT-PROVEN (±0.5%)
+    let flightProven = tested;
+    for (let i = 0; i < 20; i++) {
+      flightProven = evaluateBurnTelemetry(flightProven, {
+        burnDurationSec: 40, throttle: 0.75, environment: 'sea-level', source: 'test-stand',
+      }).maturity;
+    }
+    flightProven = applyRootCauseFix(flightProven, 'thermal-soakback');
+    expect(getEngineSimUncertainty(prototype).maturityLabel).toBe('PROTOTYPE');
+    expect(getEngineSimUncertainty(tested).maturityLabel).toBe('TESTED');
+    expect(getEngineSimUncertainty(flightProven).maturityLabel).toBe('FLIGHT-PROVEN');
+
+    const envOnly = runBlueprintSim(SOUNDING_0, 'cape', verifiedEnv);
+    const protoReport = runBlueprintSim(SOUNDING_0, 'cape', verifiedEnv, { engineMaturity: prototype });
+    const testedReport = runBlueprintSim(SOUNDING_0, 'cape', verifiedEnv, { engineMaturity: tested });
+    const provenReport = runBlueprintSim(SOUNDING_0, 'cape', verifiedEnv, { engineMaturity: flightProven });
+
+    expect(protoReport.engineUncertainty).toEqual(getEngineSimUncertainty(prototype));
+    expect(provenReport.engineUncertainty).toEqual(getEngineSimUncertainty(flightProven));
+    expect(protoReport.apogeeBand.spread).toBeGreaterThan(envOnly.apogeeBand.spread * 3);
+    expect(protoReport.apogeeBand.spread).toBeGreaterThan(testedReport.apogeeBand.spread);
+    expect(testedReport.apogeeBand.spread).toBeGreaterThan(provenReport.apogeeBand.spread);
+    expect(protoReport.peakHeatingBand.spread).toBeGreaterThan(provenReport.peakHeatingBand.spread);
+    expect(provenReport.apogeeBand.spreadPct).toBeLessThan(6);
   });
 });

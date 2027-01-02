@@ -1,14 +1,17 @@
-import type { CraftId, MaterialId, PartBlueprint, VesselBlueprint } from '../../contracts/hardware.ts';
+import {
+  partStage, stageCount,
+  type CraftId, type MaterialId, type PartBlueprint, type VesselBlueprint,
+} from '../../contracts/hardware.ts';
 import type { SceneId, VabMode } from '../../contracts/scenes.ts';
 import type { CertifiedEngineEntry } from '../../contracts/session.ts';
 import { MATERIALS } from '../../data/materials.ts';
 import {
-  maxTankPropellantKg,
-  STAGE_FINISHES,
-  type StageFinishId,
-  type VabEditor,
-  type VabPartPresetKind,
+  maxTankPropellantKg, STAGE_FINISHES,
+  type StageFinishId, type VabEditor, type VabPartPresetKind,
 } from './vabEditor.ts';
+import {
+  createStageSelectorDom, getEffectivePartStage, renderAssemblyTreeDom, renderStageSummaryDom,
+} from './vabStaging.ts';
 import type { WindTunnelResult } from './windTunnel.ts';
 import './vab.css';
 
@@ -27,9 +30,14 @@ export interface VabUiCallbacks {
   readonly onNavigate?: (scene: SceneId) => void;
 }
 
+const TEMPLATES: readonly [CraftId, string][] = [
+  ['xplane-0', 'X-0 Dart Jet'],
+  ['sounding-0', 'Karman-0 Sounding'],
+  ['orbiter-1', 'Karman-1 Orbital (2-Stage)'],
+];
 const PART_PRESETS: readonly [VabPartPresetKind, string][] = [
   ['nose', '+ Nose Cone'], ['cockpit', '+ Cockpit'], ['tank', '+ Tank / Body'],
-  ['wing', '+ Wing Pair'], ['fin', '+ Tail / Fin'], ['gear', '+ Landing Gear'],
+  ['interstage', '+ Interstage'], ['wing', '+ Wing Pair'], ['fin', '+ Tail / Fin'], ['gear', '+ Landing Gear'],
 ];
 const INSPECTOR_MATERIALS: readonly MaterialId[] = [
   'paint-white', 'paint-black', 'al-bare', 'sofi-orange', 'stainless', 'carbon', 'tps-ablative', 'mli-gold',
@@ -42,6 +50,12 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function cardSection(title: string, ...body: Node[]): HTMLElement {
+  const card = el('section', 'km-vab-card');
+  card.append(el('h3', '', title), ...body);
+  return card;
 }
 
 export class VabUi {
@@ -57,7 +71,10 @@ export class VabUi {
   private readonly saveToast: HTMLSpanElement;
   private readonly treeList: HTMLDivElement;
   private readonly statsGrid: HTMLDivElement;
+  private readonly orbitBadge: HTMLDivElement;
+  private readonly stageStackBox: HTMLDivElement;
   private readonly mismatchWarn: HTMLDivElement;
+  private readonly installEngBtns: HTMLButtonElement[] = [];
   private readonly wtToggleBtn: HTMLButtonElement;
   private readonly machSlider: HTMLInputElement;
   private readonly machValue: HTMLElement;
@@ -88,9 +105,7 @@ export class VabUi {
     };
 
     const top = el('header', 'km-vab-top');
-    this.nameInput = el('input', 'km-vab-name');
-    this.nameInput.type = 'text';
-    this.nameInput.ariaLabel = 'Craft Name';
+    this.nameInput = Object.assign(el('input', 'km-vab-name'), { type: 'text', ariaLabel: 'Craft Name' });
     this.nameInput.addEventListener('change', () => this.editor.setCraftName(this.nameInput.value), sig);
 
     const modeSeg = el('div', 'km-vab-seg');
@@ -98,15 +113,11 @@ export class VabUi {
     this.vabBtn = mkBtn('VAB (Rocket)', () => this.editor.setMode('vab'));
     modeSeg.append(this.hangarBtn, this.vabBtn);
 
-    const templateSel = el('select');
-    templateSel.ariaLabel = 'Starter Template';
-    for (const [val, text] of [['', 'Load Template…'], ['xplane-0', 'X-0 Dart Jet'], ['sounding-0', 'Karman-0 Rocket']] as const) {
-      const opt = el('option', '', text); opt.value = val; templateSel.append(opt);
-    }
+    const templateSel = Object.assign(el('select'), { ariaLabel: 'Starter Template' });
+    templateSel.append(Object.assign(el('option', '', 'Load Template…'), { value: '' }));
+    for (const [val, text] of TEMPLATES) templateSel.append(Object.assign(el('option', '', text), { value: val }));
     templateSel.addEventListener('change', () => {
-      if (templateSel.value === 'xplane-0' || templateSel.value === 'sounding-0') {
-        this.editor.loadTemplate(templateSel.value as CraftId);
-      }
+      if (TEMPLATES.some(([id]) => id === templateSel.value)) this.editor.loadTemplate(templateSel.value as CraftId);
       templateSel.value = '';
     }, sig);
 
@@ -119,29 +130,20 @@ export class VabUi {
       setTimeout(() => { this.saveToast.textContent = ''; }, 1800);
     });
     this.launchBtn = mkBtn('LAUNCH', () => {
-      if (this.editor.getFlightIssues().length > 0) return;
-      this.callbacks.onLaunchCraft?.(this.editor.getBlueprint(), this.editor.getMode());
+      if (this.editor.getFlightIssues().length === 0) this.callbacks.onLaunchCraft?.(this.editor.getBlueprint(), this.editor.getMode());
     }, 'km-vab-launch');
     this.simBtn = mkBtn('Blueprint Sim', () => {
-      if (this.editor.getFlightIssues().length > 0) return;
-      this.callbacks.onBlueprintSim?.();
+      if (this.editor.getFlightIssues().length === 0) this.callbacks.onBlueprintSim?.();
     });
     this.simBtn.dataset.action = 'blueprint-sim';
-
     top.append(
       mkBtn('← Space Center', () => this.callbacks.onNavigate?.('spacecenter')),
       this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, this.simBtn, this.launchBtn,
     );
 
-    const left = el('aside', 'km-vab-left');
-    const partsCard = el('section', 'km-vab-card');
-    partsCard.append(el('h3', '', 'Snap-On Parts'));
     const partGrid = el('div', 'km-vab-part-grid');
     for (const [kind, label] of PART_PRESETS) partGrid.append(mkBtn(label, () => this.editor.addPart(kind)));
-    partsCard.append(partGrid);
 
-    const engCard = el('section', 'km-vab-card');
-    engCard.append(el('h3', '', 'Certified Engines'));
     const engList = el('div', 'km-vab-eng-list');
     if (this.certifiedEngines.length === 0) {
       engList.append(
@@ -155,26 +157,26 @@ export class VabUi {
         head.append(el('span', 'km-vab-eng-name', entry.name), el('span', 'km-vab-badge', entry.qualification));
         const meta = el('div', 'km-vab-eng-meta',
           `${entry.spec.kind.toUpperCase()} · ${(entry.spec.maxThrustSLN / 1000).toFixed(0)} kN · ${entry.spec.ispVacS.toFixed(0)} s`);
-        card.append(head, meta, mkBtn('Install Engine', () => this.editor.swapEngine(entry)));
+        const installBtn = mkBtn('Install Engine', () => this.editor.swapEngine(entry));
+        this.installEngBtns.push(installBtn);
+        card.append(head, meta, installBtn);
         engList.append(card);
       }
     }
-    engCard.append(engList);
 
-    const treeCard = el('section', 'km-vab-card');
-    treeCard.append(el('h3', '', 'Assembly Stack'));
     this.treeList = el('div', 'km-vab-tree');
-    treeCard.append(this.treeList);
-    left.append(partsCard, engCard, treeCard);
+    const left = el('aside', 'km-vab-left');
+    left.append(
+      cardSection('Snap-On Parts', partGrid),
+      cardSection('Certified Engines', engList),
+      cardSection('Assembly Stack', this.treeList),
+    );
 
-    const right = el('aside', 'km-vab-right');
-    const summaryCard = el('section', 'km-vab-card');
-    summaryCard.append(el('h3', '', 'Vehicle Summary'));
     this.statsGrid = el('div', 'km-vab-stats');
+    this.orbitBadge = Object.assign(el('div', 'km-vab-orbit-badge'), { hidden: true });
+    this.stageStackBox = Object.assign(el('div', 'km-vab-stage-stack'), { hidden: true });
     this.mismatchWarn = el('div', 'km-vab-warn');
-    summaryCard.append(this.statsGrid, this.mismatchWarn);
 
-    const wtCard = el('section', 'km-vab-card');
     const wtHeader = el('h3', '', 'Visual Wind Tunnel');
     this.wtToggleBtn = mkBtn('Markers: ON', () => {
       this.callbacks.onWindTunnelChange({ showWindTunnel: this.wtToggleBtn.dataset.on !== '1' });
@@ -185,12 +187,9 @@ export class VabUi {
     const machLabel = el('label');
     this.machValue = el('b', '', 'M 0.60');
     machLabel.append(el('span', '', 'Mach Scrubber'), this.machValue);
-    this.machSlider = el('input');
+    this.machSlider = Object.assign(el('input'), { type: 'range', min: '0.2', max: '3.0', step: '0.05', value: '0.6' });
     this.machSlider.dataset.windtunnel = 'mach';
-    Object.assign(this.machSlider, { type: 'range', min: '0.2', max: '3.0', step: '0.05', value: '0.6' });
-    this.machSlider.addEventListener('input', () => {
-      this.callbacks.onWindTunnelChange({ mach: Number(this.machSlider.value) });
-    }, sig);
+    this.machSlider.addEventListener('input', () => this.callbacks.onWindTunnelChange({ mach: Number(this.machSlider.value) }), sig);
     machField.append(machLabel, this.machSlider);
 
     const fuelSeg = el('div', 'km-vab-seg');
@@ -208,20 +207,18 @@ export class VabUi {
     this.wtAero = el('div', 'km-vab-eng-meta');
     this.wtAdvice = el('p', 'km-vab-advice');
     const legend = el('div', 'km-vab-legend');
-    const l1 = el('span'); l1.append(el('i', 'km-vab-dot km-vab-dot-com'), 'CoM');
-    const l2 = el('span'); l2.append(el('i', 'km-vab-dot km-vab-dot-cop'), 'CoP');
-    legend.append(l1, l2);
+    for (const [cls, txt] of [['km-vab-dot-com', 'CoM'], ['km-vab-dot-cop', 'CoP']] as const) {
+      const item = el('span'); item.append(el('i', `km-vab-dot ${cls}`), txt); legend.append(item);
+    }
+    const wtCard = el('section', 'km-vab-card');
     wtCard.append(wtHeader, machField, fuelSeg, this.wtBadge, this.wtAero, this.wtAdvice, legend);
 
-    const finishCard = el('section', 'km-vab-card');
-    finishCard.append(el('h3', '', 'Stage-Wide Finish'));
     const swatches = el('div', 'km-vab-swatches');
     const caps = this.editor.getCapabilities();
     for (const fin of STAGE_FINISHES) {
       const unlocked = caps.materials.includes(fin.id);
       const b = mkBtn('', () => this.editor.applyStageFinish(fin.id as StageFinishId), 'km-vab-swatch');
-      b.disabled = !unlocked;
-      b.dataset.material = fin.id;
+      b.disabled = !unlocked; b.dataset.material = fin.id;
       b.title = unlocked
         ? `Apply ${MATERIALS[fin.id].name} to structural/tank parts (protects glass & nozzles)`
         : `${MATERIALS[fin.id].name} — Locked (unlock in Engineering Lab)`;
@@ -229,14 +226,15 @@ export class VabUi {
       b.append(chip, unlocked ? fin.label : `${fin.label} 🔒`);
       swatches.append(b);
     }
-    finishCard.append(swatches);
 
-    const inspectCard = el('section', 'km-vab-card');
-    inspectCard.append(el('h3', '', 'Part Inspector'));
     this.inspectorBody = el('div');
-    inspectCard.append(this.inspectorBody);
-
-    right.append(summaryCard, wtCard, finishCard, inspectCard);
+    const right = el('aside', 'km-vab-right');
+    right.append(
+      cardSection('Vehicle Summary', this.statsGrid, this.orbitBadge, this.stageStackBox, this.mismatchWarn),
+      wtCard,
+      cardSection('Stage-Wide Finish', swatches),
+      cardSection('Part Inspector', this.inspectorBody),
+    );
     this.host.append(top, left, right);
 
     window.addEventListener('keydown', e => {
@@ -259,34 +257,23 @@ export class VabUi {
     this.vabBtn.classList.toggle('is-active', mode === 'vab');
     this.undoBtn.disabled = !this.editor.canUndo();
     this.redoBtn.disabled = !this.editor.canRedo();
-    this.launchBtn.disabled = flightIssues.length > 0;
-    this.launchBtn.title = flightIssues.length > 0 ? flightIssues.join(' ') : 'Launch vehicle to pad or runway';
-    this.simBtn.disabled = flightIssues.length > 0;
-    this.simBtn.title = flightIssues.length > 0 ? flightIssues.join(' ') : 'Run Blueprint Flight Simulator';
+    const blocked = flightIssues.length > 0;
+    this.launchBtn.disabled = blocked;
+    this.launchBtn.title = blocked ? flightIssues.join(' ') : 'Launch vehicle to pad or runway';
+    this.simBtn.disabled = blocked;
+    this.simBtn.title = blocked ? flightIssues.join(' ') : 'Run Blueprint Flight Simulator';
 
-    this.treeList.replaceChildren(...bp.parts.map(part => {
-      const row = el('div', 'km-vab-tree-row');
-      const btn = el('button', 'km-vab-tree-btn' + (part.id === selected?.id ? ' is-selected' : ''), part.name);
-      btn.type = 'button';
-      btn.addEventListener('click', () => this.editor.selectPart(part.id));
-      const del = el('button', 'km-vab-del', '×');
-      del.type = 'button'; del.title = 'Remove part';
-      del.addEventListener('click', () => this.editor.removePart(part.id));
-      row.append(btn, del);
-      return row;
-    }));
+    const totalStages = stageCount(bp);
+    const activeStage = getEffectivePartStage(bp, selected?.id ?? null);
+    for (const btn of this.installEngBtns) btn.textContent = totalStages > 1 ? `Install on S${activeStage}` : 'Install Engine';
 
-    const stats: [string, string][] = [
-      ['Dry / Wet', `${Math.round(summary.dryMassKg)} / ${Math.round(summary.wetMassKg)} kg`],
-      ['TWR (SL / Vac)', `${summary.twrSL.toFixed(2)} / ${summary.twrVac.toFixed(2)}`],
-      summary.deltaVMS !== null
-        ? ['Delta-V (Vac)', `${Math.round(summary.deltaVMS)} m/s`]
-        : ['Wing Loading', summary.wingLoadingKgM2 ? `${summary.wingLoadingKgM2.toFixed(0)} kg/m²` : '—'],
-      ['Thrust (SL)', `${(summary.thrustSLN / 1000).toFixed(0)} kN`],
-    ];
-    this.statsGrid.replaceChildren(...stats.map(([k, v]) => {
-      const box = el('div', 'km-vab-stat'); box.append(el('span', '', k), el('b', '', v)); return box;
-    }));
+    renderAssemblyTreeDom(this.treeList, bp, selected?.id ?? null, {
+      onCycleStage: (idx, nextStage) => this.editor.setPartStage(idx, nextStage),
+      onSelect: id => this.editor.selectPart(id),
+      onRemove: id => this.editor.removePart(id),
+    });
+
+    renderStageSummaryDom(this.statsGrid, this.stageStackBox, this.orbitBadge, summary);
     const warnings = [...flightIssues, ...(summary.propellantMismatch ? ['Warning: Tank propellant does not match engine!'] : [])];
     this.mismatchWarn.textContent = warnings.join(' ');
 
@@ -306,10 +293,12 @@ export class VabUi {
   }
 
   private renderInspector(part: PartBlueprint | null): void {
-    const key = part ? `${part.id}:${part.kind}:${part.materialId}:${part.propellantType}` : 'none';
+    const bp = this.editor.getBlueprint();
+    const currentStage = part ? partStage(part, stageCount(bp)) : 0;
+    const key = part ? `${part.id}:${part.kind}:${part.materialId}:${part.propellantType}:s${currentStage}` : 'none';
     const editingRange = document.activeElement instanceof HTMLInputElement && this.inspectorBody.contains(document.activeElement);
     if (key === this.renderedPartKey && part && this.inspectorMeta && editingRange) {
-      this.inspectorMeta.textContent = `${part.name} · ${part.kind.toUpperCase()} · ${Math.round(part.dryMassKg)} kg dry`;
+      this.inspectorMeta.textContent = `${part.name} · S${currentStage} · ${Math.round(part.dryMassKg)} kg dry`;
       return;
     }
     this.renderedPartKey = key;
@@ -322,26 +311,26 @@ export class VabUi {
 
     const caps = this.editor.getCapabilities();
     const maxR = Math.max(2.0, caps.maxTankDiameterM / 2);
-    this.inspectorMeta = el('div', 'km-vab-eng-meta', `${part.name} · ${part.kind.toUpperCase()} · ${Math.round(part.dryMassKg)} kg dry`);
-    this.inspectorBody.append(this.inspectorMeta);
+    const partIdx = bp.parts.findIndex(p => p.id === part.id);
+    this.inspectorMeta = el('div', 'km-vab-eng-meta', `${part.name} · S${currentStage} · ${Math.round(part.dryMassKg)} kg dry`);
+    this.inspectorBody.append(
+      this.inspectorMeta,
+      createStageSelectorDom(currentStage, stg => this.editor.setPartStage(partIdx, stg)),
+    );
 
     const addSlider = (label: string, min: number, max: number, step: number, value: number, unit: string, onVal: (n: number) => void) => {
-      const f = el('div', 'km-vab-field');
-      const l = el('label');
-      const valNode = el('b', '', `${value.toFixed(step >= 1 ? 0 : 2)} ${unit}`);
+      const f = el('div', 'km-vab-field'), l = el('label'), valNode = el('b', '', `${value.toFixed(step >= 1 ? 0 : 2)} ${unit}`);
       l.append(el('span', '', label), valNode);
-      const inp = el('input');
-      Object.assign(inp, { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) });
+      const inp = Object.assign(el('input'), { type: 'range', min: String(min), max: String(max), step: String(step), value: String(value) });
       inp.addEventListener('input', () => {
-        const n = Number(inp.value);
-        valNode.textContent = `${n.toFixed(step >= 1 ? 0 : 2)} ${unit}`;
-        onVal(n);
+        const n = Number(inp.value); valNode.textContent = `${n.toFixed(step >= 1 ? 0 : 2)} ${unit}`; onVal(n);
       });
-      f.append(l, inp);
-      this.inspectorBody.append(f);
+      f.append(l, inp); this.inspectorBody.append(f);
     };
 
-    addSlider('Axial Position (Z)', -12, 12, 0.1, part.offsetBodyM[2], 'm', z => {
+    const zMin = Math.min(-18, Math.floor(part.offsetBodyM[2] - 4));
+    const zMax = Math.max(18, Math.ceil(part.offsetBodyM[2] + 4));
+    addSlider('Axial Position (Z)', zMin, zMax, 0.1, part.offsetBodyM[2], 'm', z => {
       this.editor.updatePart(part.id, { offsetBodyM: [part.offsetBodyM[0], part.offsetBodyM[1], z] });
     });
 
@@ -361,8 +350,9 @@ export class VabUi {
       const sel = el('select');
       for (const id of INSPECTOR_MATERIALS) {
         const unlocked = caps.materials.includes(id) || id === part.materialId;
-        const opt = el('option', '', unlocked ? MATERIALS[id].name : `${MATERIALS[id].name} (Locked)`);
-        opt.value = id; opt.disabled = !unlocked; if (id === part.materialId) opt.selected = true;
+        const opt = Object.assign(el('option', '', unlocked ? MATERIALS[id].name : `${MATERIALS[id].name} (Locked)`), {
+          value: id, disabled: !unlocked, selected: id === part.materialId,
+        });
         sel.append(opt);
       }
       sel.addEventListener('change', () => this.editor.updatePart(part.id, { materialId: sel.value as MaterialId }));
@@ -375,8 +365,7 @@ export class VabUi {
       addSlider(`Propellant (${part.propellantType})`, 0, capMax, 50, part.propellantCapacityKg, 'kg', propellantCapacityKg => {
         this.editor.updatePart(part.id, { propellantCapacityKg });
       });
-      const matchBtn = el('button', '', '1-Click Match Attached Engine');
-      matchBtn.type = 'button';
+      const matchBtn = Object.assign(el('button', '', '1-Click Match Attached Engine'), { type: 'button' });
       matchBtn.addEventListener('click', () => this.editor.matchTankToEngine(part.id));
       this.inspectorBody.append(matchBtn);
     }

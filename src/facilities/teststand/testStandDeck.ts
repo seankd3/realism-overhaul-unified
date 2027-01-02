@@ -2,6 +2,7 @@ import type {
   Cooling, EngineAnalysis, EngineDesign, JetCycle, LiquidPropellantId, RocketCycle,
 } from '../../contracts/engine.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
+import { getEngineMaturityMetrics, type EngineMaturity } from '../../program/hardwareFaults.ts';
 import {
   COOLING_OPTIONS, JET_CYCLES, LIQUID_PROPELLANTS, NOZZLE_ALLOYS, ROCKET_CYCLES,
   jetIspS, requirementForAlloy, requirementForCooling, requirementForCycle, requirementForPropellant,
@@ -250,25 +251,39 @@ export function renderJetFields(
   host.append(titRange.wrap);
 }
 
-export function renderSpecGrid(specsEl: HTMLElement, analysis: EngineAnalysis): void {
-  const marginPct = Math.round(analysis.designMargin * 100);
-  const marginTone = analysis.designMargin < 0 ? 'critical' : analysis.designMargin < 0.12 ? 'caution' : 'normal';
-  const marginText = `${marginPct >= 0 ? '+' : ''}${marginPct}% ${analysis.designMargin < 0 ? 'OVERLIMIT' : analysis.designMargin < 0.12 ? 'TIGHT' : 'SAFE'}`;
+export function renderSpecGrid(
+  specsEl: HTMLElement,
+  analysis: EngineAnalysis,
+  maturity?: EngineMaturity,
+): void {
+  const metrics = maturity ? getEngineMaturityMetrics(maturity) : null;
+  const addedMass = metrics?.addedDryMassKg ?? 0;
+  const effectiveMargin = analysis.designMargin + (metrics?.marginBonus ?? 0);
+  const effectiveMassKg = analysis.dryMassKg + addedMass;
+  const effectiveTwr = addedMass > 0 && effectiveMassKg > 0
+    ? analysis.thrustWeightRatio * (analysis.dryMassKg / effectiveMassKg)
+    : analysis.thrustWeightRatio;
+  const marginPct = Math.round(effectiveMargin * 100);
+  const marginTone = effectiveMargin < 0 ? 'critical' : effectiveMargin < 0.12 ? 'caution' : 'normal';
+  const marginText = `${marginPct >= 0 ? '+' : ''}${marginPct}% ${effectiveMargin < 0 ? 'OVERLIMIT' : effectiveMargin < 0.12 ? 'TIGHT' : 'SAFE'}`;
+  const massText = addedMass > 0
+    ? `${Math.round(effectiveMassKg)} kg (+${addedMass})`
+    : `${Math.round(analysis.dryMassKg)} kg`;
 
   const cells: [string, string, string?][] = analysis.kind === 'rocket'
     ? [
         ['SL / Vac Thrust', `${(analysis.maxThrustSLN / 1000).toFixed(1)} / ${(analysis.maxThrustVacN / 1000).toFixed(1)} kN`],
         ['SL / Vac ISP', `${Math.round(analysis.ispSLS)} / ${Math.round(analysis.ispVacS)} s`],
-        ['SL TWR', `${analysis.thrustWeightRatio.toFixed(1)}`],
-        ['Dry Mass', `${Math.round(analysis.dryMassKg)} kg`],
+        ['SL TWR', `${effectiveTwr.toFixed(1)}`],
+        ['Dry Mass', massText],
         ['Design Margin', marginText, marginTone],
         ['Flow Status', analysis.flowSeparation ? 'SEPARATED' : 'ATTACHED', analysis.flowSeparation ? 'caution' : 'normal'],
       ]
     : [
         ['Static Thrust', `${(analysis.thrustN / 1000).toFixed(1)} kN`],
         ['Specific Impulse', `${Math.round(jetIspS(analysis))} s`],
-        ['TWR', `${analysis.thrustWeightRatio.toFixed(1)}`],
-        ['Dry Mass', `${Math.round(analysis.dryMassKg)} kg`],
+        ['TWR', `${effectiveTwr.toFixed(1)}`],
+        ['Dry Mass', massText],
         ['Design Margin', marginText, marginTone],
         ['Operability', analysis.operable ? 'NOMINAL' : 'NO-LIGHT', analysis.operable ? 'normal' : 'critical'],
       ];
