@@ -1,8 +1,8 @@
-# Kármán
+# Karman
 
 **Build the engine. Build the ship. Build the spaceport. Cross the line.**
 
-**Kármán** is a standalone, studio-grade aerospace engineering and space program simulation built from first principles. It unites the tactile snap-together joy and warmth of Kerbal Space Program with real Solar System scale, true N-body orbital mechanics, FAR-grade aerodynamics, procedural engine and spacecraft engineering, a living buildable spaceport, and prove-it-once automated fleet operations.
+**Karman** is a standalone, studio-grade aerospace engineering and space program simulation built from first principles. It unites the tactile snap-together joy and warmth of Kerbal Space Program with real Solar System scale, true N-body orbital mechanics, FAR-grade aerodynamics, procedural engine and spacecraft engineering, a living buildable spaceport, and prove-it-once automated fleet operations.
 
 ## Core Pillars
 
@@ -21,7 +21,7 @@
 
 ## Build With Us (Building in Public)
 
-**Kármán** is being built openly from day one, and we warmly welcome collaborators! Whether you are excited by 64-bit N-body astrodynamics, FAR-grade aerodynamics, WebGPU planetary and plume shaders, procedural aerospace craftsmanship, Mission Control UI/UX, sound design, or playtesting, there is a clean, self-contained place to jump in.
+**Karman** is being built openly from day one, and we warmly welcome collaborators! Whether you are excited by 64-bit N-body astrodynamics, FAR-grade aerodynamics, WebGPU planetary and plume shaders, procedural aerospace craftsmanship, Mission Control UI/UX, sound design, or playtesting, there is a clean, self-contained place to jump in.
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for how our 6-module architecture, Slice workflow, and verification gates work.
 - Start with [VISION.md](VISION.md) and [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md) to align on the big picture and quality bar.

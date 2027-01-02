@@ -1,6 +1,6 @@
-# Contributing to Kármán
+# Contributing to Karman
 
-We are building **Kármán** in public and warmly welcome contributors who love aerospace engineering, orbital mechanics, flight simulation, graphics programming, procedural art, sound design, and clean game UI.
+We are building **Karman** in public and warmly welcome contributors who love aerospace engineering, orbital mechanics, flight simulation, graphics programming, procedural art, sound design, and clean game UI.
 
 ## Start Here
 

@@ -1,4 +1,4 @@
-# Agent Instructions: Kármán
+# Agent Instructions: Karman
 
 Before planning, writing code, or reviewing PRs in `seankd3/karman`, read the binding Design Canon in full:
 1. [VISION.md](VISION.md) (North Star Constitution, 4 Unifying Engines, Scope Guardrails, Locked Tech Stack)
@@ -9,7 +9,7 @@ Before planning, writing code, or reviewing PRs in `seankd3/karman`, read the bi
 
 ## Binding Engineering Rules
 
-1. **Standalone WebGPU + TypeScript stack.** Kármán is a standalone game (TypeScript + Vite + Three.js WebGPU/WGSL/TSL + HTML/CSS UI + `Float64Array` Web Worker `SimCore` + `@dimforge/rapier3d` WASM, packaged via Tauri/Electron). Never add KSP mod hooks, Unity code, or legacy wrapper artifacts.
+1. **Standalone WebGPU + TypeScript stack.** Karman is a standalone game (TypeScript + Vite + Three.js WebGPU/WGSL/TSL + HTML/CSS UI + `Float64Array` Web Worker `SimCore` + `@dimforge/rapier3d` WASM, packaged via Tauri/Electron). Never add KSP mod hooks, Unity code, or legacy wrapper artifacts.
 2. **Respect the 6-module boundaries and frozen contracts.** All cross-module communication goes through `src/contracts/`. `src/sim/` (`SimCore`) and `src/program/` (`Program`) must have **zero Three.js or DOM imports** so they run deterministically headless in Vitest and inside Web Workers.
 3. **Stay small and token-efficient.** Keep files focused and under 400 lines whenever practical. Put content (materials, propellants, tech nodes, planets, customer payloads, facilities, reference blueprints) in strongly typed declarative data tables, not imperative code.
 4. **Support direct `?scene=` jump URLs.** Every screen, workspace, and flight test scenario must boot directly via URL query parameters so Playwright visual verification runs in seconds without clicking through menus.

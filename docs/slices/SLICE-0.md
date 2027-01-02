@@ -7,12 +7,12 @@
 
 ## 1. Objective
 
-Stand up **Kármán's** complete standalone TypeScript + Three.js WebGPU + Rapier3D WASM + Worker `SimCore` architecture from scratch, and ship a **genuinely playable, visually impressive Slice 0 Flight Sandbox** on real-scale curved Earth with zero throwaway code.
+Stand up **Karman's** complete standalone TypeScript + Three.js WebGPU + Rapier3D WASM + Worker `SimCore` architecture from scratch, and ship a **genuinely playable, visually impressive Slice 0 Flight Sandbox** on real-scale curved Earth with zero throwaway code.
 
 When Slice 0 passes, a player (and automated Playwright playtests) can boot in under 2 seconds into:
 1. **`?scene=gallery`** — Visual material & procedural-detail showcase verifying our Anti-"Temu KSP" WebGPU PBR craftsmanship under sunlit and twilight lighting.
 2. **`?scene=flight&site=desert&craft=xplane-0`** — A procedural supersonic test jet on a sunlit desert dry-lakebed runway, immediately flyable with real FAR-grade aerodynamics, takeoff, climb, transonic/supersonic flight, and clean landing.
-3. **`?scene=flight&site=cape&craft=sounding-0`** — A procedural sounding rocket on a coastal Cape launchpad (with pad clamps, cryo vapor venting, and coastal terrain/ocean horizon), firing a pressure-adaptive volumetric exhaust plume upward toward the 100 km Kármán line under true 64-bit N-body + J2 gravity.
+3. **`?scene=flight&site=cape&craft=sounding-0`** — A procedural sounding rocket on a coastal Cape launchpad (with pad clamps, cryo vapor venting, and coastal terrain/ocean horizon), firing a pressure-adaptive volumetric exhaust plume upward toward the 100 km Karman line under true 64-bit N-body + J2 gravity.
 
 ---
 
@@ -76,7 +76,7 @@ All files must target `< 400` lines. `src/sim/` and `src/program/` must have **z
 - **Procedural Geometry Kernels:** Parametric tanks (with domes, circumferential weld rings, end flanges, and cryo raceways), nose cones/fairings, swept wings with control surfaces, jet intakes/nozzles, and detailed liquid rocket engine bell + turbopump/plumbing assembly.
 - **Two Reference Craft (`src/data/craft/`):**
   - `xplane-0`: Sleek swept-wing supersonic research jet (retractable landing gear, cockpit canopy glass, afterburning turbojet, realistic mass/fuel/wing loading).
-  - `sounding-0`: Tall two-stage or single-stage high-altitude sounding rocket (aerospace white + black tracking roll stripes, bare aluminum interstage, orange cryo tank section, detailed kerolox nozzle, fins) capable of crossing the 100 km Kármán line cleanly.
+  - `sounding-0`: Tall two-stage or single-stage high-altitude sounding rocket (aerospace white + black tracking roll stripes, bare aluminum interstage, orange cryo tank section, detailed kerolox nozzle, fins) capable of crossing the 100 km Karman line cleanly.
 
 ### E. `src/experience/` (`Experience` — Tactile HUD, Camera & Web Audio)
 - **Clean Mission-Control Flight HUD (HTML/CSS/SVG):** Minimal, warm charcoal/slate aerospace aesthetic keeping 85%+ of the viewport clear:
@@ -103,7 +103,7 @@ Slice 0 is **DONE** when all four gates pass cleanly:
    - Zero uncaught `pageerror` or console errors across all routes.
    - `?scene=gallery&time=day` and `?scene=gallery&time=twilight`: renders all PBR materials cleanly; captures verified screenshots.
    - `?scene=flight&site=desert&craft=xplane-0&autostart=1`: applies throttle, rolls smoothly down runway without ground-clipping, rotates, climbs > 500 m under positive aerodynamic lift; captures in-flight screenshot.
-   - `?scene=flight&site=cape&craft=sounding-0&autostart=1`: ignites engine with visible volumetric plume, releases clamps, climbs cleanly through atmosphere (> 50 km test burn / verified > 100 km Kármán trajectory apogee); captures liftoff + high-altitude curved-Earth screenshots.
+   - `?scene=flight&site=cape&craft=sounding-0&autostart=1`: ignites engine with visible volumetric plume, releases clamps, climbs cleanly through atmosphere (> 50 km test burn / verified > 100 km Karman trajectory apogee); captures liftoff + high-altitude curved-Earth screenshots.
    - Sustained smooth frame pacing in GPU Playwright run (documented in test report).
 3. **Gate 3 — Independent First-Principles Code Review:**
    - Fresh read-only reviewer confirms adherence to `VISION.md`, `SOUL_AND_CRAFT.md`, `<400`-line module hygiene, zero band-aid hacks, and clean contracts.

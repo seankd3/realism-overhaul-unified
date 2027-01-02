@@ -1,7 +1,7 @@
-# Kármán: Authoritative Systems Design
+# Karman: Authoritative Systems Design
 
 > **Status: Binding Systems Specification.**
-> Companion to [VISION.md](VISION.md), [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md), [PARTS_AND_ART.md](PARTS_AND_ART.md), and [ROADMAP_AND_PIPELINE.md](ROADMAP_AND_PIPELINE.md). Defines all **16 core gameplay, physics, and simulation systems** of **Kármán** from first principles.
+> Companion to [VISION.md](VISION.md), [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md), [PARTS_AND_ART.md](PARTS_AND_ART.md), and [ROADMAP_AND_PIPELINE.md](ROADMAP_AND_PIPELINE.md). Defines all **16 core gameplay, physics, and simulation systems** of **Karman** from first principles.
 
 ---
 
@@ -75,7 +75,7 @@ Inside the Hangar/VAB, scrub a live **Mach slider (0.2 -> 1.0 -> 3.0 -> 10.0)** 
 
 ## 4. Component Workbench (Custom Pods, Capsules, Probes & IVA)
 
-Kármán gives you **two seamless zoom levels**:
+Karman gives you **two seamless zoom levels**:
 - **Macro (VAB & Hangar):** Fast, tactile KSP-style snap-together vehicle assembly using certified parts and parametric airframes.
 - **Micro (The Component Workbench):** Stormworks-inspired micro-engineering lab where you design reusable custom parts from scratch (or customize a Reference Blueprint):
   - **Custom Crew Capsules & Cockpits:** Sculpt outer mold line (conical, biconic, spherical, lifting-body, supersonic cockpit), shell alloy, heatshield thickness, crew seats (1-7), windows/hatches/docking collar, integrated chutes/abort motors, and **internal equipment packing** (life support, redundant triple-voting flight computers, batteries/fuel cells, thermal loops, internal RCS, **radiation & Whipple shielding**, science gear, cargo lockers).
@@ -203,4 +203,4 @@ Every node unlocks cross-cutting physical capabilities across *all* hardware, ne
 - **Calendar Time as Strategy:** Buildings, pads, tank farms, and vehicles take real calendar time, connecting construction queues directly to real orbital launch windows.
 - **Capacity-Driven Production (No Hiring-Slider Spreadsheets):** Scale throughput by building Assembly Bays, Production Lines, and Pad Infrastructure.
 - **Smart Standardization Learning Curves:** Tooling binds to **structural diameters, tank architectures, and certified component/engine families** (not brittle millimeter lengths). Serial production automatically cuts cost, build time, and defects.
-- **Native Multi-Bubble Reusability:** Because Kármán's `SimCore` natively supports multiple simultaneous physics bubbles, a separated booster autonomously flies boostback, entry burn, and pad/droneship landing simultaneously while your upper stage reaches orbit (with seamless camera switching!). Recovered hardware enters **Inspection & Refurbishment**, tracking per-airframe/per-engine flight cycles, soot/thermal wear, turnaround cost, and reuse learning curves.
+- **Native Multi-Bubble Reusability:** Because Karman's `SimCore` natively supports multiple simultaneous physics bubbles, a separated booster autonomously flies boostback, entry burn, and pad/droneship landing simultaneously while your upper stage reaches orbit (with seamless camera switching!). Recovered hardware enters **Inspection & Refurbishment**, tracking per-airframe/per-engine flight cycles, soot/thermal wear, turnaround cost, and reuse learning curves.

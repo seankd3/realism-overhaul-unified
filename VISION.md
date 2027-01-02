@@ -1,7 +1,7 @@
-# Kármán: Authoritative Vision & Architecture
+# Karman: Authoritative Vision & Architecture
 
 > **Status: Binding North Star.**
-> **Kármán** is a standalone aerospace engineering and space-program game built from first principles. This constitution works alongside four binding companions:
+> **Karman** is a standalone aerospace engineering and space-program game built from first principles. This constitution works alongside four binding companions:
 > - [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md) (our creative standard for warmth, tactile craftsmanship, audio, lighting, and crew identity)
 > - [SYSTEMS.md](SYSTEMS.md) (first-principles specification of all 16 aerospace and space-program systems)
 > - [PARTS_AND_ART.md](PARTS_AND_ART.md) (the cohesive part set, Component Workbench, procedural detail grammar, and PBR Art Bible)
@@ -17,17 +17,17 @@ Kerbal Space Program proved that letting players touch real orbital mechanics an
 
 Yet KSP 1 is permanently trapped by its 2011 single-threaded physics engine, 2.5 km physics bubble, and 75-mod glue stack, while clones like SimpleRockets / Juno feel like sterile plastic sliders ("Temu KSP") with none of the soul.
 
-**Kármán is the clean-slate successor:** a standalone, deeply loved aerospace engineering and space-program game built on modern WebGPU and 64-bit simulation. It combines KSP's warm, tactile snap-together magic with real Solar System physics, procedural engine and pod engineering, living buildable spaceports, and automated fleet logistics.
+**Karman is the clean-slate successor:** a standalone, deeply loved aerospace engineering and space-program game built on modern WebGPU and 64-bit simulation. It combines KSP's warm, tactile snap-together magic with real Solar System physics, procedural engine and pod engineering, living buildable spaceports, and automated fleet logistics.
 
-### Scope Focus Guardrail (What Kármán IS and IS NOT)
-- **Kármán IS:** The ultimate **Aerospace Engineering & Space Program** game: aircraft, supersonic X-planes, air-launch carriers, rockets, custom engines and capsules, space stations, living Earth Spaceports, and off-world Moon/Mars bases.
-- **Kármán is NOT:** A survival/hunger/crafting game, a general sea-rescue/trucking simulator, or a tedious voxel-block-by-block VAB builder. Every ground, sea, or air vehicle (cargo planes, helicopters, launch crawlers, cranes, planetary rovers, drone ships) exists strictly to serve your aerospace program, and micro-engineering lives cleanly inside the optional **Test Stand** and **Component Workbench**.
+### Scope Focus Guardrail (What Karman IS and IS NOT)
+- **Karman IS:** The ultimate **Aerospace Engineering & Space Program** game: aircraft, supersonic X-planes, air-launch carriers, rockets, custom engines and capsules, space stations, living Earth Spaceports, and off-world Moon/Mars bases.
+- **Karman is NOT:** A survival/hunger/crafting game, a general sea-rescue/trucking simulator, or a tedious voxel-block-by-block VAB builder. Every ground, sea, or air vehicle (cargo planes, helicopters, launch crawlers, cranes, planetary rovers, drone ships) exists strictly to serve your aerospace program, and micro-engineering lives cleanly inside the optional **Test Stand** and **Component Workbench**.
 
 ---
 
 ## 2. Four Unifying Engines (How This Scope Stays Clean and Buildable)
 
-Instead of 30 disconnected subsystems, Kármán collapses its entire ambition into **four clean, load-bearing engines**:
+Instead of 30 disconnected subsystems, Karman collapses its entire ambition into **four clean, load-bearing engines**:
 
 1. **One Authoritative 64-Bit Physics & Vessel Spine (`SimCore`)**
    - Rockets, X-planes, air-launch carriers, spaceplanes, space stations, planetary rotorcraft, rovers, cranes, and test articles all run on **one unified vessel graph** in native 64-bit `Float64Array` coordinates (zero floating-origin Kraken!).
@@ -54,7 +54,7 @@ Instead of 30 disconnected subsystems, Kármán collapses its entire ambition in
 
 ## 3. Locked Tech Stack & Agent-Velocity Architecture
 
-Kármán is engineered explicitly for **both high runtime performance (60-120 FPS) and maximum AI-agent build velocity and token efficiency**:
+Karman is engineered explicitly for **both high runtime performance (60-120 FPS) and maximum AI-agent build velocity and token efficiency**:
 
 | Layer | Locked Choice | Why |
 |---|---|---|

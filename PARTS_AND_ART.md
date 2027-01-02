@@ -1,13 +1,13 @@
-# Kármán: Part Set, Component Workbench & WebGPU PBR Art Bible
+# Karman: Part Set, Component Workbench & WebGPU PBR Art Bible
 
 > **Status: Binding Hardware & Visual Standard.**
-> Companion to [VISION.md](VISION.md), [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md), and [SYSTEMS.md](SYSTEMS.md). Governs `Hardware` and `World` asset cohesion so that **Kármán** looks tactile, studio-crafted, and breathtaking under WebGPU lighting while staying unmistakably joyful to build in.
+> Companion to [VISION.md](VISION.md), [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md), and [SYSTEMS.md](SYSTEMS.md). Governs `Hardware` and `World` asset cohesion so that **Karman** looks tactile, studio-crafted, and breathtaking under WebGPU lighting while staying unmistakably joyful to build in.
 
 ---
 
 ## 1. Visual Standard: Tactile Aerospace Craftsmanship
 
-Every mesh in Kármán—whether procedurally generated or sculpted—obeys one single WebGPU PBR Art Bible:
+Every mesh in Karman—whether procedurally generated or sculpted—obeys one single WebGPU PBR Art Bible:
 - **Zero blank plastic cylinders.** Procedural tanks, fuselages, fairings, interstages, and wings dynamically generate real surface architecture: circumferential weld rings, bolted adapter flanges, longitudinal stiffening stringers, external cryo raceways, access panels with fasteners, and tile seams scaled in physical meters (never UV-stretched).
 - **Dynamic wear & environment response:** Frost and drifting cryo vapor on LOX/LH2 tanks at the pad; heat-tint rainbows on stainless steel; dark charred phenolic ablators after reentry; realistic exhaust soot around engine skirts across reuse flights.
 - **Consistent human scale cues:** standardized bolts, handrails, hatches, window bezels, and ground walkways keep scale immediately legible from a 1 m probe to a 10 m heavy-lift booster.

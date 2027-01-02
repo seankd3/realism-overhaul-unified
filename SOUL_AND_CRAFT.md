@@ -1,13 +1,13 @@
-# Kármán: Soul, Craft & Anti-"Temu KSP" Charter
+# Karman: Soul, Craft & Anti-"Temu KSP" Charter
 
 > **Status: Binding Creative Standard.**
-> Technically competent spaceflight simulators fail when they feel sterile, plastic, or soulless. This charter defines the concrete craft standards that ensure **Kármán** feels deeply loved, warm, iconic, and unforgettable.
+> Technically competent spaceflight simulators fail when they feel sterile, plastic, or soulless. This charter defines the concrete craft standards that ensure **Karman** feels deeply loved, warm, iconic, and unforgettable.
 
 ---
 
 ## 1. Never Look Like Procedural Plastic
 
-SimpleRockets / Juno feels toy-like because smooth untextured cylinders and flat RGB sliders erase scale and engineering reality. In Kármán:
+SimpleRockets / Juno feels toy-like because smooth untextured cylinders and flat RGB sliders erase scale and engineering reality. In Karman:
 - **Every surface tells a physical story:** circumferential weld rings, bolted adapter flanges, longitudinal stiffening stringers, external cryo feedline raceways, access hatches with latches, stenciled station numbers, and real material grain.
 - **Materiality reacts to the world:** cryogenic LOX/LH2 tanks accumulate white frost and vent drifting vapor clouds on the pad; stainless steel picks up heat-tint rainbows after Mach 6 flights; phenolic heatshields char dark brown/black after reentry; reusable boosters accumulate authentic soot streaks near the engine bay until refurbished.
 - **Consistent scale cues:** bolts, handrails, crew hatches, window frames, and ground service walkways keep human scale unmistakable whether you are standing next to a 1.2 m sounding rocket or a 10 m super-heavy core.
@@ -25,7 +25,7 @@ You never spawn on an empty green slab inside a void:
 
 ## 3. Warmth, Personality & Iconic Astronauts
 
-Kármán does not copy trademarked green aliens, and it does not hide behind cold faceless helmets:
+Karman does not copy trademarked green aliens, and it does not hide behind cold faceless helmets:
 - **Expressive, stylized human crews:** warm, memorable character design (evoking classic aerospace illustration and *For All Mankind* optimism) with customizable agency flight suits, helmets with reflective gold visors, expressive mission-portrait reactions (calm focus, exhilaration at liftoff, grit during Max-Q, wonder on EVA), real names, biographies, and flight logs.
 - **Agency Heritage & Storytelling:** design your own agency emblem and **Mission Patches** for major programs; inspect retired scorched capsules, record-breaking X-planes, and Hall of Fame crew logs inside your Spaceport; read sharp, warm, engineering-savvy flavor descriptions that respect the player's intelligence while keeping KSP's playful spark.
 

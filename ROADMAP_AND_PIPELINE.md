@@ -1,7 +1,7 @@
-# Kármán: Incremental Playable Roadmap & Development Pipeline
+# Karman: Incremental Playable Roadmap & Development Pipeline
 
 > **Status: Binding Execution Roadmap & Pipeline Specification.**
-> Companion to [VISION.md](VISION.md), [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md), [SYSTEMS.md](SYSTEMS.md), and [PARTS_AND_ART.md](PARTS_AND_ART.md). Defines how **Kármán** is built in standalone playable slices and how the **Design Thread** and **Execution Thread** work together deterministically with maximum token efficiency.
+> Companion to [VISION.md](VISION.md), [SOUL_AND_CRAFT.md](SOUL_AND_CRAFT.md), [SYSTEMS.md](SYSTEMS.md), and [PARTS_AND_ART.md](PARTS_AND_ART.md). Defines how **Karman** is built in standalone playable slices and how the **Design Thread** and **Execution Thread** work together deterministically with maximum token efficiency.
 
 ---
 
@@ -68,7 +68,7 @@ karman/
 Every slice delivers a **complete, standalone fun playable build** with zero throwaway prototypes:
 
 ### Slice 0: The Clean Spine (Foundation & Playable Flight Sandbox)
-- **Standalone Fun Loop:** Boot directly into a sunlit coastal Cape pad or desert dry-lakebed runway on a real-scale curved WebGPU Earth; fly a sleek procedural test jet through real FAR aerodynamics or fire a test rocket upward toward the Kármán line with real N-body physics and crisp telemetry.
+- **Standalone Fun Loop:** Boot directly into a sunlit coastal Cape pad or desert dry-lakebed runway on a real-scale curved WebGPU Earth; fly a sleek procedural test jet through real FAR aerodynamics or fire a test rocket upward toward the Karman line with real N-body physics and crisp telemetry.
 - **Core Systems Proved:** Full TS + Vite + Three.js WebGPU + Rapier3D WASM + Worker `SimCore` scaffold; `?scene=` router; streamed Earth LOD + Rayleigh/Mie atmosphere + ocean + volumetric plume shader v1; unified PBR material shader v1 with real aerospace seams/welds; 64-bit N-body propagator spine; FAR voxel aero spine; Vitest + Playwright GPU CI green.
 - **Full Executable Spec:** [docs/slices/SLICE-0.md](docs/slices/SLICE-0.md).
 
