@@ -183,8 +183,9 @@ try {
     channel: process.env.CHROME_PATH ? undefined : 'chromium',
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
     args: [
-      '--enable-features=Vulkan', '--enable-unsafe-webgpu',
-      '--ignore-gpu-blocklist', '--no-sandbox',
+      '--use-gl=angle', '--use-angle=vulkan',
+      '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE',
+      '--enable-unsafe-webgpu', '--ignore-gpu-blocklist', '--no-sandbox',
     ],
   });
   report.chromium = browser.version();
