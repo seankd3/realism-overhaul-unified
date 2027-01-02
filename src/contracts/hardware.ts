@@ -49,6 +49,7 @@ export type CraftId = 'xplane-0' | 'sounding-0';
 export type PartKind =
   | 'nose'
   | 'cockpit'
+  | 'capsule'
   | 'tank'
   | 'fuselage'
   | 'interstage'
@@ -56,6 +57,10 @@ export type PartKind =
   | 'fin'
   | 'engine'
   | 'gear';
+
+export function isCrewedBlueprint(blueprint: VesselBlueprint): boolean {
+  return blueprint.parts.some((part) => part.kind === 'cockpit' || part.kind === 'capsule');
+}
 
 export type PropellantType = 'kerolox' | 'jet-a' | 'none';
 

@@ -1,19 +1,23 @@
 import type { PerspectiveCamera, Scene } from 'three/webgpu';
 import type { SceneId } from '../../contracts/scenes.ts';
 import { BASE_CAPABILITIES, type ProgramCapabilities } from '../../data/tech.ts';
+import type { SavedComponentEntry } from '../../contracts/session.ts';
 import {
   addModuleToRail,
+  cloneWorkbenchDesign,
   createWorkbenchDesign,
+  deriveRailBase,
   evaluateWorkbenchDesign,
+  mintSavedComponentId,
   moveSlotToRail,
   removeSlot,
   sanitizeWorkbenchSpec,
+  syncSpecFromSlots,
   toggleSafetyRule,
   updateSlotOffset,
   type HullViewMode,
   type RailId,
   type WorkbenchDesign,
-  type WorkbenchDesignEvaluation,
 } from './workbenchModel.ts';
 import { WorkbenchScene } from './workbenchScene.ts';
 import { WorkbenchUi } from './workbenchUi.ts';
@@ -29,19 +33,22 @@ export interface WorkbenchWorkspaceOptions {
   readonly canvas: HTMLElement;
   readonly capabilities?: ProgramCapabilities;
   readonly initialDesign?: WorkbenchDesign;
-  readonly onSaveComponent?: (design: WorkbenchDesign, evaluation: WorkbenchDesignEvaluation) => void;
+  readonly savedComponents?: readonly SavedComponentEntry[];
+  readonly onSaveComponent?: (design: WorkbenchDesign) => void;
   readonly onNavigate?: (scene: SceneId) => void;
 }
 
 export interface WorkbenchWorkspace {
   update(dtSec: number): void;
   getDesign(): WorkbenchDesign;
+  setSavedComponents(entries: readonly SavedComponentEntry[]): void;
   dispose(): void;
 }
 
 export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): WorkbenchWorkspace {
   const capabilities = options.capabilities ?? BASE_CAPABILITIES;
   let design: WorkbenchDesign = options.initialDesign ?? createWorkbenchDesign('mercury-capsule');
+  let savedComponents = [...(options.savedComponents ?? [])];
   let viewMode: HullViewMode = 'cutaway';
   let selectedSlotId: string | null = design.slots[0]?.slotId ?? null;
   let activeRail: RailId = 'ventral';
@@ -63,7 +70,7 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
   const sync = () => {
     const evaluation = evaluateWorkbenchDesign(design, capabilities);
     wbScene.setDesign(design, evaluation, viewMode, selectedSlotId);
-    wbUi.render({ design, evaluation, viewMode, selectedSlotId, activeRail, capabilities });
+    wbUi.render({ design, evaluation, viewMode, selectedSlotId, activeRail, capabilities, savedComponents });
   };
 
   const wbUi = new WorkbenchUi(options.root, {
@@ -76,12 +83,20 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
       selectedSlotId = design.slots[0]?.slotId ?? null;
       sync();
     },
+    onLoadSaved: id => {
+      const saved = savedComponents.find(entry => entry.id === id);
+      if (!saved) return;
+      design = cloneWorkbenchDesign(saved.design);
+      selectedSlotId = design.slots[0]?.slotId ?? null;
+      sync();
+    },
     onViewModeChange: mode => {
       viewMode = mode;
       sync();
     },
     onUpdateSpec: patch => {
-      design = { ...design, spec: sanitizeWorkbenchSpec({ ...design.spec, ...patch }) };
+      const spec = sanitizeWorkbenchSpec({ ...design.spec, ...patch });
+      design = syncSpecFromSlots({ ...design, spec, railBase: deriveRailBase(spec, design.slots) });
       sync();
     },
     onSelectSlot: slotId => {
@@ -127,7 +142,11 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
       sync();
     },
     onSaveComponent: () => {
-      options.onSaveComponent?.(design, evaluateWorkbenchDesign(design, capabilities));
+      const savedIds = new Set(savedComponents.map(entry => entry.id));
+      const keepId = savedIds.has(design.id);
+      const id = keepId ? design.id : mintSavedComponentId(design.name, savedIds);
+      design = { ...design, id };
+      options.onSaveComponent?.(design);
     },
     onNavigate: options.onNavigate,
   });
@@ -140,6 +159,10 @@ export function createWorkbenchWorkspace(options: WorkbenchWorkspaceOptions): Wo
     },
     getDesign() {
       return design;
+    },
+    setSavedComponents(entries) {
+      savedComponents = [...entries];
+      sync();
     },
     dispose() {
       wbUi.dispose();

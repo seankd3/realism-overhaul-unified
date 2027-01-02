@@ -1,37 +1,12 @@
+import type { WorkbenchComponentSpec } from '../contracts/workbench.ts';
 import { MATERIALS } from '../data/materials.ts';
 import type { ProgramCapabilities } from '../data/tech.ts';
 import { tankDryMassKg } from './progression.ts';
 
+export type { WorkbenchComponentSpec };
 export type Qualification = 'prototype' | 'drop-tested' | 'orbital-tested' | 'crew-rated';
 type Test = 'drop' | 'pad-abort' | 'uncrewed-reentry';
 type Bottleneck = 'oxygen' | 'co2-scrubbers' | 'water' | 'food' | 'power' | 'habitability' | 'radiation';
-
-export interface WorkbenchComponentSpec {
-  readonly kind: 'capsule' | 'cockpit' | 'probe-bus' | 'lander-core';
-  readonly shape: 'conical' | 'spherical' | 'cylindrical' | 'lifting-body';
-  readonly diameterM: number;
-  /** Axial length. Spheres use diameter for both axes. */
-  readonly lengthM: number;
-  readonly alloy: 'stainless' | 'al-bare' | 'carbon';
-  readonly heatshieldMm: number;
-  readonly maxWetMassKg: number;
-  readonly seats: number;
-  readonly eclss: 'expendable' | 'regenerative';
-  readonly oxygenKg: number;
-  readonly waterKg: number;
-  readonly foodKg: number;
-  readonly liOHKg: number;
-  readonly computers: 1 | 2 | 3;
-  readonly batteryKg: number;
-  /** Combined reactant mass, separate from breathing oxygen. */
-  readonly fuelCellReactantsKg: number;
-  readonly rcsPropellantKg: number;
-  readonly radiationShieldKg: number;
-  readonly whippleKg: number;
-  readonly instrumentKg: number;
-  readonly panel: 'none' | 'analog' | 'digital' | 'glass';
-  readonly tests?: { readonly designKey: string; readonly passed: readonly Test[] };
-}
 
 const PANELS = {
   none: { kg: 0, watts: 0, tier: 1 }, analog: { kg: 14, watts: 8, tier: 1 },

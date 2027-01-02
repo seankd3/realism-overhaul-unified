@@ -10,6 +10,7 @@ export interface SpaceportBuilderUiOptions {
   readonly root: HTMLElement;
   readonly site: SpaceportState;
   readonly funds: number;
+  readonly calendarDate?: string;
   readonly onSelectTool: (entry: BuildCatalogEntry | null) => void;
   readonly onBuyPropellant: (farmId: string, fluid: GroundFluid, kg: number) => void;
   readonly onFastForward: () => void;
@@ -36,6 +37,7 @@ export class SpaceportBuilderUi {
   private readonly opts: SpaceportBuilderUiOptions;
   private site: SpaceportState;
   private funds: number;
+  private calendarDate: string | undefined;
   private selectedId: string | null = null;
   private activeTool: BuildCatalogEntry | null = null;
   private activeCategory: BuildCategory = 'pads';
@@ -59,6 +61,7 @@ export class SpaceportBuilderUi {
     this.opts = options;
     this.site = options.site;
     this.funds = options.funds;
+    this.calendarDate = options.calendarDate;
 
     this.el.className = 'km-sb';
     this.el.setAttribute('aria-label', 'Spaceport Builder');
@@ -118,9 +121,11 @@ export class SpaceportBuilderUi {
     funds: number,
     selectedId: string | null,
     activeTool: BuildCatalogEntry | null,
+    calendarDate?: string,
   ): void {
     this.site = site;
     this.funds = funds;
+    this.calendarDate = calendarDate;
     this.selectedId = selectedId;
     this.activeTool = activeTool;
     this.render();
@@ -190,7 +195,9 @@ export class SpaceportBuilderUi {
 
   private render(): void {
     this.siteEl.textContent = `${this.site.siteId.toUpperCase()} SPACEPORT`;
-    this.dayEl.textContent = `Day ${Math.round(this.site.day)}`;
+    this.dayEl.textContent = this.calendarDate
+      ? `${this.calendarDate} · Day ${Math.round(this.site.day)}`
+      : `Day ${Math.round(this.site.day)}`;
     this.fundsEl.textContent = fmtFunds(this.funds);
     this.countEl.textContent = String(this.site.facilities.filter(f => f.type !== 'crawlerway').length);
     const pending = this.site.construction.filter(j => j.facility.type !== 'crawlerway');

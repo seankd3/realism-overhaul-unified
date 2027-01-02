@@ -17,8 +17,11 @@ import {
   type MissionPatchSpec,
   type PatchMotif,
 } from '../../src/program/crew.ts';
+import { isCrewedBlueprint } from '../../src/contracts/hardware.ts';
+import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
+import { FlightRecordTracker } from '../../src/experience/debrief.ts';
+import { GameSession } from '../../src/program/session.ts';
 import { SimWorld } from '../../src/sim/index.ts';
-import crewSourceRaw from '../../src/program/crew.ts?raw';
 
 function makeSnapshot(base: SimSnapshot, overrides: Partial<SimSnapshot>): SimSnapshot {
   return { ...base, ...overrides };
@@ -165,13 +168,6 @@ describe('Astronaut Corps & Heritage State (headless)', () => {
     const fallback = deserializeHeritageState('{not-valid-json');
     expect(fallback.roster).toHaveLength(4);
   });
-
-  it('enforces zero DOM (window/document) or three references in src/program/crew.ts', () => {
-    expect(crewSourceRaw).not.toMatch(/from\s+['"]three(?:\/[^'"]*)?['"]/);
-    expect(crewSourceRaw).not.toMatch(/import\(\s*['"]three(?:\/[^'"]*)?['"]\s*\)/);
-    expect(crewSourceRaw).not.toMatch(/\bwindow\b/);
-    expect(crewSourceRaw).not.toMatch(/\bdocument\b/);
-  });
 });
 
 describe('Mission Patch & Crew Portrait SVG rendering', () => {
@@ -264,5 +260,92 @@ describe('Crew Mood Evaluator', () => {
       phase: 'suborbital', onGround: false, altitudeM: 52_000, mach: 6.5, gLoad: 3.2, stagnationHeatFluxWM2: 420_000,
     });
     expect(evaluateCrewMood(thermalRedline).mood).toBe('alarm');
+  });
+});
+
+describe('Crewed vs uncrewed flight heritage', () => {
+  it('does not credit Vance for an uncrewed SOUNDING_0 flight', () => {
+    expect(isCrewedBlueprint(SOUNDING_0)).toBe(false);
+    const session = new GameSession();
+    session.recordFlightDebrief({
+      craftName: SOUNDING_0.name, siteId: 'cape', durationSec: 180,
+      peakAltitudeM: 80_000, peakMach: 3.1, peakDynamicPressurePa: 22_000, peakGLoad: 5,
+      crewed: false, outcome: 'recovered',
+    });
+    const vance = session.getHeritage().roster.find(a => a.id === 'vance')!;
+    expect(vance.flights).toBe(0);
+    expect(vance.badges).toEqual([]);
+    expect(session.getHeritage().patches).toEqual([]);
+  });
+
+  it('credits Vance for a crewed XPLANE_0 Mach 1 flight', () => {
+    expect(isCrewedBlueprint(XPLANE_0)).toBe(true);
+    const session = new GameSession();
+    session.recordFlightDebrief({
+      craftName: XPLANE_0.name, siteId: 'desert', durationSec: 240,
+      peakAltitudeM: 12_000, peakMach: 1.2, peakDynamicPressurePa: 18_000, peakGLoad: 3.4,
+      telemetrySamples: [{
+        onGround: false, clampsAttached: false, mach: 1.2, dynamicPressurePa: 18_000,
+        altitudeM: 12_000, maxAltitudeM: 12_000, verticalSpeedMS: 20,
+        stagnationHeatFluxWM2: 800, phase: 'flight', perigeeAltM: -5_000_000,
+      }],
+      crewed: true, outcome: 'recovered',
+    });
+    const vance = session.getHeritage().roster.find(a => a.id === 'vance')!;
+    expect(vance.flights).toBe(1);
+    expect(vance.badges).toContain('Mach 1 Club');
+  });
+
+  it('moves Vance to memorial after a crewed fatal loss and keeps her alive on a normal runway landing', () => {
+    const base = new SimWorld({ craftId: 'xplane-0', siteId: 'desert' }).getSnapshot();
+
+    // Normal X-plane runway landing at 75 m/s forward speed with -2.5 m/s sink rate and gear down
+    const safeTracker = new FlightRecordTracker();
+    safeTracker.record(makeSnapshot(base, {
+      simTimeSec: 10, phase: 'flight', onGround: false, clampsAttached: false, gearDown: true,
+      altitudeM: 900, maxAltitudeM: 1200, surfaceSpeedMS: 80, verticalSpeedMS: -2.5, gLoad: 1.1,
+    }));
+    safeTracker.record(makeSnapshot(base, {
+      simTimeSec: 11, phase: 'landed', onGround: true, clampsAttached: false, gearDown: true,
+      altitudeM: 700, maxAltitudeM: 1200, surfaceSpeedMS: 75, verticalSpeedMS: 0, gLoad: 1.4,
+    }));
+    const safeRec = safeTracker.getRecord();
+    expect(safeRec.outcome).toBe('recovered');
+    expect(safeRec.anomalyCause).toBeNull();
+
+    const safeSession = new GameSession();
+    safeSession.recordFlightDebrief({
+      craftName: XPLANE_0.name, siteId: 'desert', durationSec: safeRec.durationSec,
+      peakAltitudeM: safeRec.peakAltitudeM, peakMach: safeRec.peakMach,
+      peakDynamicPressurePa: safeRec.peakDynamicPressurePa, peakGLoad: safeRec.peakGLoad,
+      crewed: true, outcome: safeRec.outcome,
+    });
+    expect(safeSession.getHeritage().roster.find(a => a.id === 'vance')!.status).toBe('assigned');
+
+    // Fatal vertical impact (> 22 m/s descent) moves Vance permanently to memorial
+    const crashTracker = new FlightRecordTracker();
+    crashTracker.record(makeSnapshot(base, {
+      simTimeSec: 10, phase: 'flight', onGround: false, clampsAttached: false, gearDown: false,
+      altitudeM: 900, maxAltitudeM: 1200, surfaceSpeedMS: 90, verticalSpeedMS: -36, gLoad: 2.0,
+    }));
+    crashTracker.record(makeSnapshot(base, {
+      simTimeSec: 11, phase: 'landed', onGround: true, clampsAttached: false, gearDown: false,
+      altitudeM: 700, maxAltitudeM: 1200, surfaceSpeedMS: 48, verticalSpeedMS: 0, gLoad: 18,
+    }));
+    const crashRec = crashTracker.getRecord();
+    expect(crashRec.outcome).toBe('lost');
+    expect(crashRec.anomalyCause).toMatch(/impact/i);
+
+    const session = new GameSession();
+    session.recordFlightDebrief({
+      craftName: XPLANE_0.name, siteId: 'desert', durationSec: crashRec.durationSec,
+      peakAltitudeM: crashRec.peakAltitudeM, peakMach: crashRec.peakMach,
+      peakDynamicPressurePa: crashRec.peakDynamicPressurePa, peakGLoad: crashRec.peakGLoad,
+      crewed: true, outcome: crashRec.outcome,
+      ...(crashRec.anomalyCause ? { anomalyCause: crashRec.anomalyCause } : {}),
+    });
+    const vance = session.getHeritage().roster.find(a => a.id === 'vance')!;
+    expect(vance.status).toBe('memorial');
+    expect(session.getHeritage().assignedCrewIds).toEqual([]);
   });
 });

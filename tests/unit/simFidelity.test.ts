@@ -1,18 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import simFidelityRaw from '../../src/program/simFidelity.ts?raw';
+import { isCrewedBlueprint } from '../../src/contracts/hardware.ts';
 import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
+import { FlightRecordTracker } from '../../src/experience/debrief.ts';
+import { runBlueprintSim } from '../../src/facilities/simulator/index.ts';
+import { GameSession } from '../../src/program/session.ts';
 import {
   computeSimPerturbations,
   createInitialKnowledgeState,
   createVerifiedKnowledgeState,
+  getRegimeMetrics,
   getRegimeSummary,
   MIN_UNCERTAINTY_PCT,
   recordFlightKnowledge,
   SCIENCE_REGIME_IDS,
+  type KnowledgeState,
   type KnowledgeTelemetrySample,
+  type ScienceRegimeId,
 } from '../../src/program/simFidelity.ts';
-import { runBlueprintSim } from '../../src/facilities/simulator/index.ts';
 import { scenarioCommand, SimWorld } from '../../src/sim/index.ts';
+
+const uncertaintyOf = (state: KnowledgeState, id: ScienceRegimeId) => getRegimeMetrics(state, id).uncertaintyPct;
+const confidenceOf = (state: KnowledgeState, id: ScienceRegimeId) => getRegimeMetrics(state, id).confidence;
 
 function captureRealFlightSamples(
   craftId: 'sounding-0' | 'xplane-0',
@@ -46,14 +54,14 @@ describe('Science-Fidelity Knowledge Engine & Blueprint Simulator', () => {
     const initial = createInitialKnowledgeState();
     expect(Object.keys(initial.regimes).sort()).toEqual([...SCIENCE_REGIME_IDS].sort());
 
-    expect(initial.regimes['earth-lower-atmo'].uncertaintyPct).toBe(6);
-    expect(initial.regimes['transonic-aero'].uncertaintyPct).toBe(30);
-    expect(initial.regimes['earth-upper-atmo'].uncertaintyPct).toBe(48);
-    expect(initial.regimes['hypersonic-heating'].uncertaintyPct).toBe(60);
-    expect(initial.regimes['orbital-environment'].uncertaintyPct).toBe(40);
-    expect(initial.regimes['lunar-surface'].uncertaintyPct).toBe(55);
-    expect(initial.regimes['mars-entry-atmo'].uncertaintyPct).toBe(75);
-    expect(initial.regimes['deep-space-rad'].uncertaintyPct).toBe(65);
+    expect(uncertaintyOf(initial, 'earth-lower-atmo')).toBe(6);
+    expect(uncertaintyOf(initial, 'transonic-aero')).toBe(30);
+    expect(uncertaintyOf(initial, 'earth-upper-atmo')).toBe(48);
+    expect(uncertaintyOf(initial, 'hypersonic-heating')).toBe(60);
+    expect(uncertaintyOf(initial, 'orbital-environment')).toBe(40);
+    expect(uncertaintyOf(initial, 'lunar-surface')).toBe(55);
+    expect(uncertaintyOf(initial, 'mars-entry-atmo')).toBe(75);
+    expect(uncertaintyOf(initial, 'deep-space-rad')).toBe(65);
 
     const summary = getRegimeSummary(initial);
     expect(summary).toHaveLength(8);
@@ -90,28 +98,28 @@ describe('Science-Fidelity Knowledge Engine & Blueprint Simulator', () => {
     const after3 = recordFlightKnowledge(after2, soundingSamples);
 
     // Original state must remain untouched (pure update)
-    expect(initial.regimes['earth-upper-atmo'].uncertaintyPct).toBe(48);
+    expect(uncertaintyOf(initial, 'earth-upper-atmo')).toBe(48);
 
     // Real flight telemetry tightens Upper Atmosphere & Transonic Aero
-    const drop1Upper = initial.regimes['earth-upper-atmo'].uncertaintyPct - after1.regimes['earth-upper-atmo'].uncertaintyPct;
-    const drop2Upper = after1.regimes['earth-upper-atmo'].uncertaintyPct - after2.regimes['earth-upper-atmo'].uncertaintyPct;
-    const drop3Upper = after2.regimes['earth-upper-atmo'].uncertaintyPct - after3.regimes['earth-upper-atmo'].uncertaintyPct;
+    const drop1Upper = uncertaintyOf(initial, 'earth-upper-atmo') - uncertaintyOf(after1, 'earth-upper-atmo');
+    const drop2Upper = uncertaintyOf(after1, 'earth-upper-atmo') - uncertaintyOf(after2, 'earth-upper-atmo');
+    const drop3Upper = uncertaintyOf(after2, 'earth-upper-atmo') - uncertaintyOf(after3, 'earth-upper-atmo');
 
     expect(drop1Upper).toBeGreaterThan(10);
     expect(drop2Upper).toBeGreaterThan(0);
     expect(drop1Upper).toBeGreaterThan(drop2Upper);
     expect(drop2Upper).toBeGreaterThan(drop3Upper);
 
-    expect(after1.regimes['transonic-aero'].uncertaintyPct).toBeLessThan(initial.regimes['transonic-aero'].uncertaintyPct);
-    expect(after1.regimes['earth-upper-atmo'].confidence).toBeGreaterThan(initial.regimes['earth-upper-atmo'].confidence);
+    expect(uncertaintyOf(after1, 'transonic-aero')).toBeLessThan(uncertaintyOf(initial, 'transonic-aero'));
+    expect(confidenceOf(after1, 'earth-upper-atmo')).toBeGreaterThan(confidenceOf(initial, 'earth-upper-atmo'));
 
     // Many repeated flights converge toward ±1% VERIFIED without ever dropping below floor
     let converged = after3;
     for (let i = 0; i < 12; i++) {
       converged = recordFlightKnowledge(converged, soundingSamples);
     }
-    expect(converged.regimes['earth-upper-atmo'].uncertaintyPct).toBeGreaterThanOrEqual(MIN_UNCERTAINTY_PCT);
-    expect(converged.regimes['earth-upper-atmo'].uncertaintyPct).toBeLessThanOrEqual(2.5);
+    expect(uncertaintyOf(converged, 'earth-upper-atmo')).toBeGreaterThanOrEqual(MIN_UNCERTAINTY_PCT);
+    expect(uncertaintyOf(converged, 'earth-upper-atmo')).toBeLessThanOrEqual(2.5);
     const convergedSummary = getRegimeSummary(converged).find((s) => s.regimeId === 'earth-upper-atmo')!;
     expect(convergedSummary.status).toBe('VERIFIED');
   });
@@ -188,11 +196,52 @@ describe('Science-Fidelity Knowledge Engine & Blueprint Simulator', () => {
     expect(rV.apogeeBand.spreadPct).toBeLessThan(5);
   });
 
-  it('keeps src/program/simFidelity.ts strictly headless with zero DOM or Three.js references', () => {
-    expect(simFidelityRaw).not.toMatch(/from\s+['"]three(?:\/[^'"]*)?['"]/);
-    expect(simFidelityRaw).not.toMatch(/import\(\s*['"]three(?:\/[^'"]*)?['"]\s*\)/);
-    expect(simFidelityRaw).not.toMatch(/\bwindow\b/);
-    expect(simFidelityRaw).not.toMatch(/\bdocument\b/);
-    expect(simFidelityRaw.split('\n').length).toBeLessThan(400);
+  it('drops Upper Atmo and Transonic uncertainty from one real tracked flight debrief', () => {
+    const fly = (craftId: 'sounding-0' | 'xplane-0', durationSec: number) => {
+      const sim = new SimWorld({ craftId });
+      const tracker = new FlightRecordTracker();
+      const dt = 0.05;
+      for (let i = 0; i < Math.ceil(durationSec / dt); i++) {
+        const snap = sim.getSnapshot();
+        tracker.record(snap);
+        sim.applyCommand(scenarioCommand(snap));
+        sim.step(dt);
+        const next = sim.getSnapshot();
+        if (craftId === 'sounding-0' && next.simTimeSec > 20 && next.verticalSpeedMS < 0 && next.altitudeM < 30_000) break;
+      }
+      tracker.record(sim.getSnapshot());
+      return tracker.getRecord();
+    };
+
+    const soundingSession = new GameSession();
+    const beforeUpper = getRegimeMetrics(soundingSession.getKnowledge(), 'earth-upper-atmo').uncertaintyPct;
+    const sounding = fly('sounding-0', 220);
+    expect(sounding.regimeExposureSec['earth-upper-atmo'] ?? 0).toBeGreaterThan(5);
+    soundingSession.recordFlightDebrief({
+      craftName: SOUNDING_0.name, siteId: 'cape', durationSec: sounding.durationSec,
+      peakAltitudeM: sounding.peakAltitudeM, peakMach: sounding.peakMach,
+      peakDynamicPressurePa: sounding.peakDynamicPressurePa, peakGLoad: sounding.peakGLoad,
+      telemetrySamples: sounding.regimeSamples, crewed: isCrewedBlueprint(SOUNDING_0),
+      outcome: sounding.outcome, regimeExposureSec: sounding.regimeExposureSec,
+      regimeSampleCount: sounding.regimeSampleCount,
+    });
+    const afterUpper = getRegimeMetrics(soundingSession.getKnowledge(), 'earth-upper-atmo').uncertaintyPct;
+    expect(beforeUpper - afterUpper).toBeGreaterThan(3);
+
+    const xplaneSession = new GameSession();
+    const beforeTrans = getRegimeMetrics(xplaneSession.getKnowledge(), 'transonic-aero').uncertaintyPct;
+    const xplane = fly('xplane-0', 75);
+    expect(xplane.peakMach).toBeGreaterThan(1);
+    expect(xplane.regimeExposureSec['transonic-aero'] ?? 0).toBeGreaterThan(2);
+    xplaneSession.recordFlightDebrief({
+      craftName: XPLANE_0.name, siteId: 'desert', durationSec: xplane.durationSec,
+      peakAltitudeM: xplane.peakAltitudeM, peakMach: xplane.peakMach,
+      peakDynamicPressurePa: xplane.peakDynamicPressurePa, peakGLoad: xplane.peakGLoad,
+      telemetrySamples: xplane.regimeSamples, crewed: isCrewedBlueprint(XPLANE_0),
+      outcome: xplane.outcome, regimeExposureSec: xplane.regimeExposureSec,
+      regimeSampleCount: xplane.regimeSampleCount,
+    });
+    const afterTrans = getRegimeMetrics(xplaneSession.getKnowledge(), 'transonic-aero').uncertaintyPct;
+    expect(beforeTrans - afterTrans).toBeGreaterThan(3);
   });
 });

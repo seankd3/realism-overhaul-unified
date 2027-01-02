@@ -53,6 +53,7 @@ export class VabUi {
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly launchBtn: HTMLButtonElement;
+  private readonly simBtn: HTMLButtonElement;
   private readonly saveToast: HTMLSpanElement;
   private readonly treeList: HTMLDivElement;
   private readonly statsGrid: HTMLDivElement;
@@ -121,12 +122,15 @@ export class VabUi {
       if (this.editor.getFlightIssues().length > 0) return;
       this.callbacks.onLaunchCraft?.(this.editor.getBlueprint(), this.editor.getMode());
     }, 'km-vab-launch');
-    const simBtn = mkBtn('Blueprint Sim', () => this.callbacks.onBlueprintSim?.());
-    simBtn.dataset.action = 'blueprint-sim';
+    this.simBtn = mkBtn('Blueprint Sim', () => {
+      if (this.editor.getFlightIssues().length > 0) return;
+      this.callbacks.onBlueprintSim?.();
+    });
+    this.simBtn.dataset.action = 'blueprint-sim';
 
     top.append(
       mkBtn('← Space Center', () => this.callbacks.onNavigate?.('spacecenter')),
-      this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, simBtn, this.launchBtn,
+      this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, this.simBtn, this.launchBtn,
     );
 
     const left = el('aside', 'km-vab-left');
@@ -257,6 +261,8 @@ export class VabUi {
     this.redoBtn.disabled = !this.editor.canRedo();
     this.launchBtn.disabled = flightIssues.length > 0;
     this.launchBtn.title = flightIssues.length > 0 ? flightIssues.join(' ') : 'Launch vehicle to pad or runway';
+    this.simBtn.disabled = flightIssues.length > 0;
+    this.simBtn.title = flightIssues.length > 0 ? flightIssues.join(' ') : 'Run Blueprint Flight Simulator';
 
     this.treeList.replaceChildren(...bp.parts.map(part => {
       const row = el('div', 'km-vab-tree-row');

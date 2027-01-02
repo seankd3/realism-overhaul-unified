@@ -8,6 +8,7 @@ import type {
   VesselBlueprint,
 } from '../contracts/index.ts';
 import { ExperienceController } from '../experience/index.ts';
+import { isCrewedBlueprint } from '../contracts/hardware.ts';
 import { FlightDebriefOverlay, FlightRecordTracker } from '../experience/debrief.ts';
 import { createLabWorkspace } from '../facilities/lab/index.ts';
 import { createSpaceCenterWorkspace } from '../facilities/spacecenter/index.ts';
@@ -99,6 +100,10 @@ async function mountFlightOrGallery(ctx: SceneMountContext): Promise<MountedScen
         peakDynamicPressurePa: rec.peakDynamicPressurePa,
         peakGLoad: rec.peakGLoad,
         telemetrySamples: rec.regimeSamples,
+        crewed: isCrewedBlueprint(blueprint),
+        outcome: rec.outcome,
+        regimeExposureSec: rec.regimeExposureSec,
+        regimeSampleCount: rec.regimeSampleCount,
         ...(rec.anomalyCause ? { anomalyCause: rec.anomalyCause } : {}),
       });
       saveSession(activeSession);
@@ -107,14 +112,15 @@ async function mountFlightOrGallery(ctx: SceneMountContext): Promise<MountedScen
   };
 
   const heritage = session.getHeritage();
-  const assigned = heritage.roster.find(a => heritage.assignedCrewIds.includes(a.id)) ?? heritage.roster[0];
+  const assigned = heritage.roster.find(a => heritage.assignedCrewIds.includes(a.id));
+  const showCrew = Boolean(isFlight && blueprint && isCrewedBlueprint(blueprint) && assigned);
   const experience = new ExperienceController({
     root,
     canvas,
     camera,
     route,
     ...(isFlight ? { onRecover: recover } : {}),
-    ...(isFlight && assigned ? {
+    ...(showCrew && assigned ? {
       crew: {
         name: assigned.name,
         callsign: assigned.callsign,
@@ -351,10 +357,7 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
 
     case 'spaceport':
     case 'workbench':
-    case 'heritage': {
-      const mounted = mountSlice2Scene(ctx);
-      if (!mounted) throw new Error(`Unable to mount scene ${route.scene}`);
-      return mounted;
-    }
+    case 'heritage':
+      return mountSlice2Scene(ctx);
   }
 }

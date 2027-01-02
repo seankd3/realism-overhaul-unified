@@ -3,13 +3,13 @@ import {
   Quaternion, Vector3,
 } from 'three/webgpu';
 import {
-  asin, atan, attribute, cameraFar, cameraPosition, cameraProjectionMatrix, cameraViewMatrix,
-  clamp, cos, float, fwidth, mix, modelWorldMatrix, mx_noise_float, positionGeometry,
-  sin, smoothstep, uniform, varying, vec2, vec3, vec4,
+  attribute, cameraFar, cameraPosition, cameraProjectionMatrix, cameraViewMatrix,
+  fwidth, mix, modelWorldMatrix, mx_noise_float, positionGeometry,
+  sin, smoothstep, uniform, varying, vec2, vec3, vec4, cos,
 } from 'three/tsl';
 import type { SimSnapshot } from '../contracts/sim.ts';
 import type { LaunchSiteDef } from '../contracts/world.ts';
-import { earthTerrain } from '../data/terrain.ts';
+import { earthTerrain, TERRAIN_SHADING } from '../data/terrain.ts';
 import { EARTH_BODY } from '../data/worlds.ts';
 
 const R = EARTH_BODY.radiusM;
@@ -86,7 +86,6 @@ export class EarthSurface {
     const material = new MeshBasicNodeMaterial();
     const desert = site.id === 'desert';
     const sun = uniform(sunDirection.clone().normalize());
-    const phi = site.latDeg * RAD, lambda = site.lonDeg * RAD;
     const radial = positionGeometry.add(vec3(0, 1, 0));
     const terrain = attribute('terrain', 'vec2');
     const ground = positionGeometry.mul(R + site.elevationM).add(radial.mul(terrain.x));
@@ -99,20 +98,17 @@ export class EarthSurface {
     material.vertexNode = cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(point, 1));
 
     const p = varying(local);
-    const n = varying(radial).normalize();
+    const sitePos = varying(positionGeometry);
     const sightline = varying(ray);
     const viewer = sightline.negate().normalize();
     const normal = varying(modelWorldMatrix.mul(vec4(radial, 0)).xyz).normalize();
     const distance = sightline.length();
-    const lat = asin(clamp(n.y.mul(Math.sin(phi)).sub(n.z.mul(Math.cos(phi))), -1, 1));
-    const lon = float(lambda).add(atan(n.x, n.y.mul(Math.cos(phi)).add(n.z.mul(Math.sin(phi)))));
-    const dl = lon.sub(lambda);
-    const eastM = float(R).mul(cos(lat)).mul(sin(dl));
-    const northM = float(R).mul(sin(lat).mul(Math.cos(phi)).sub(cos(lat).mul(Math.sin(phi)).mul(cos(dl))));
+    const eastM = sitePos.x.mul(R);
+    const northM = sitePos.z.negate().mul(R);
     const range = vec2(eastM, northM).length();
-    const macroGeo = sin(lat.mul(18)).mul(cos(lon.mul(18))).mul(200);
-    const fade = smoothstep(80000, 120000, range);
-    const siteMask = smoothstep(120000, 88000, range);
+    const coastAttr = varying(terrain.y);
+    const fade = smoothstep(TERRAIN_SHADING.siteFadeStartM, TERRAIN_SHADING.siteFadeEndM, range);
+    const siteMask = smoothstep(TERRAIN_SHADING.siteFadeEndM, TERRAIN_SHADING.siteMaskInnerM, range);
     const octaves = mx_noise_float(p.mul(0.000016)).mul(0.42)
       .add(mx_noise_float(p.mul(0.00007)).mul(0.28))
       .add(mx_noise_float(p.mul(0.00031)).mul(0.18))
@@ -124,18 +120,19 @@ export class EarthSurface {
     const lighting = vec3(twilight ? 1.2 : 1, twilight ? 0.78 : 0.96, twilight ? 0.72 : 0.88).mul(diffuse);
     let albedo;
     if (desert) {
-      const ridge = sin(eastM.div(3100).add(cos(northM.div(1800)))).mul(cos(northM.div(2700))).abs()
-        .add(sin(eastM.div(750).sub(northM.div(1200))).abs().mul(0.28));
+      const ridge = sin(eastM.div(TERRAIN_SHADING.desertRidgeFreqX).add(cos(northM.div(TERRAIN_SHADING.desertRidgeFreqY))))
+        .mul(cos(northM.div(TERRAIN_SHADING.desertRidgeFreqZ))).abs()
+        .add(sin(eastM.div(TERRAIN_SHADING.desertRidgeFineX).sub(northM.div(TERRAIN_SHADING.desertRidgeFineY))).abs().mul(0.28));
       const salt = mix(vec3(0.46, 0.32, 0.21), vec3(0.89, 0.77, 0.58), texture);
       const facets = sightline.dFdx().cross(sightline.dFdy()).normalize();
       const ridgeLight = facets.dot(sun).abs().mul(0.65).add(0.42);
       const rock = mix(vec3(0.16, 0.072, 0.047), vec3(0.52, 0.3, 0.17), texture.mul(0.7).add(ridge.mul(0.3))).mul(ridgeLight);
       albedo = mix(salt, rock, smoothstep(4600, 9200, range.add(octaves.mul(3500)))).mul(lighting);
     } else {
-      const coastRaw = eastM.sub(2940).add(sin(northM.div(1150)).mul(160));
-      const coastSite = coastRaw.mul(fade.oneMinus()).sub(macroGeo.mul(fade));
-      const coastFar = mix(float(1000), float(-1000), smoothstep(-0.02, 0.02, macroGeo));
-      const coast = mix(coastFar, coastSite, siteMask);
+      const coastRaw = eastM.sub(TERRAIN_SHADING.capeShoreOffsetM)
+        .add(sin(northM.mul(TERRAIN_SHADING.capeShoreFreq)).mul(TERRAIN_SHADING.capeShoreAmpM));
+      const coastSite = coastRaw.mul(fade.oneMinus());
+      const coast = mix(coastAttr, coastSite, siteMask);
       const aa = fwidth(coast).mul(1.35).max(2.4);
       const grass = mix(vec3(0.038, 0.082, 0.03), vec3(0.3, 0.35, 0.12), texture);
       const scrub = mix(grass, vec3(0.18, 0.24, 0.09), mx_noise_float(p.mul(0.0009)).mul(0.5).add(0.5));

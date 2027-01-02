@@ -2,6 +2,7 @@ import type { EngineAnalysis, EngineDesign } from './engine.ts';
 import type { EngineSpec, VesselBlueprint } from './hardware.ts';
 import type { TechDisciplineId } from './program.ts';
 import type { SiteId } from './world.ts';
+import type { WorkbenchDesign } from './workbench.ts';
 
 export type EngineQualification = 'prototype' | 'flight-certified' | 'crew-rated';
 
@@ -43,8 +44,7 @@ export interface CustomCraftEntry {
 export interface SavedComponentEntry {
   readonly id: string;
   readonly name: string;
-  readonly spec: unknown;
-  readonly design: unknown;
+  readonly design: WorkbenchDesign;
 }
 
 export interface GameSessionSnapshot {

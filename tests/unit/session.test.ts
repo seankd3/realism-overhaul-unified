@@ -11,6 +11,8 @@ import { ProceduralEngineMesh } from '../../src/hardware/engineMesh.ts';
 import { buildVesselMesh } from '../../src/hardware/vesselBuilder.ts';
 import { analyzeEngine, analyzeJet, analyzeRocket } from '../../src/program/engineArchitect.ts';
 import { tankDryMassKg } from '../../src/program/progression.ts';
+import { getRegimeMetrics } from '../../src/program/simFidelity.ts';
+import { createWorkbenchDesign } from '../../src/facilities/workbench/workbenchModel.ts';
 import {
   engineDesignToSpec,
   GameSession,
@@ -456,7 +458,7 @@ describe('GameSession Slice 2 persistence and live systems', () => {
     expect(spaceport.facilities.some((f) => f.id === 'pad-1')).toBe(true);
     expect(spaceport.facilities.some((f) => f.id === 'farm-1')).toBe(true);
     expect(session.getKnowledge().totalSamplesRecorded).toBe(0);
-    expect(session.getKnowledge().regimes['earth-upper-atmo'].uncertaintyPct).toBeGreaterThan(30);
+    expect(getRegimeMetrics(session.getKnowledge(), 'earth-upper-atmo').uncertaintyPct).toBeGreaterThan(30);
     expect(session.getHeritage().assignedCrewIds).toEqual(['vance']);
     expect(session.getHeritage().roster).toHaveLength(4);
     expect(session.getSavedComponents()).toEqual([]);
@@ -467,7 +469,7 @@ describe('GameSession Slice 2 persistence and live systems', () => {
     session.assignCrew(['cole', 'zhou']);
     expect(session.getHeritage().assignedCrewIds).toEqual(['cole', 'zhou']);
 
-    const beforeUpper = session.getKnowledge().regimes['transonic-aero'].uncertaintyPct;
+    const beforeUpper = getRegimeMetrics(session.getKnowledge(), 'transonic-aero').uncertaintyPct;
     const debrief = session.recordFlightDebrief({
       craftName: 'X-0 Dart',
       siteId: 'desert',
@@ -479,10 +481,12 @@ describe('GameSession Slice 2 persistence and live systems', () => {
       telemetrySamples: [makeAirborneSample({
         altitudeM: 14_500, maxAltitudeM: 14_500, mach: 1.5, dynamicPressurePa: 22_000,
       })],
+      crewed: true,
+      outcome: 'recovered',
     });
     expect(debrief.milestonesHit).toEqual(['Sound Barrier Mach 1']);
     expect(session.getKnowledge().totalSamplesRecorded).toBeGreaterThan(0);
-    expect(session.getKnowledge().regimes['transonic-aero'].uncertaintyPct).toBeLessThan(beforeUpper);
+    expect(getRegimeMetrics(session.getKnowledge(), 'transonic-aero').uncertaintyPct).toBeLessThan(beforeUpper);
     expect(session.getHeritage().roster.find((a) => a.id === 'cole')?.flights).toBe(1);
     expect(session.getHeritage().roster.find((a) => a.id === 'zhou')?.flights).toBe(1);
     expect(session.getHeritage().roster.find((a) => a.id === 'vance')?.flights).toBe(0);
@@ -492,12 +496,12 @@ describe('GameSession Slice 2 persistence and live systems', () => {
       ...session.getSpaceport(),
       cargoKg: 12,
     };
-    session.updateSpaceport(moved, -25_000);
-    session.saveWorkbenchComponent({
+    session.updateSpaceport(moved);
+    const mercury = createWorkbenchDesign('mercury-capsule');
+    session.saveComponent({
       id: 'capsule-mk1',
       name: 'Mercury Pack',
-      spec: { kind: 'capsule', diameterM: 1.9 },
-      design: { id: 'capsule-mk1', name: 'Mercury Pack' },
+      design: { ...mercury, id: 'capsule-mk1', name: 'Mercury Pack' },
     });
     session.retireActiveCraft({ plaqueNote: 'Lakebed demonstrator, preserved.' });
     expect(session.getHeritage().retiredCraft).toHaveLength(1);
@@ -525,5 +529,34 @@ describe('GameSession Slice 2 persistence and live systems', () => {
     expect(migrated.getKnowledge().totalSamplesRecorded).toBe(0);
     expect(migrated.getHeritage().assignedCrewIds).toEqual(['vance']);
     expect(migrated.getSavedComponents()).toEqual([]);
+  });
+
+  it('advances one living calendar for builder waits, static fires, and flights', () => {
+    const session = new GameSession();
+    const startDate = session.getSnapshot().calendarDate;
+    const startDay = session.getSpaceport().day;
+    const startFunds = session.getSnapshot().funds;
+
+    session.buildSpaceportFacility({
+      id: 'pad-2', type: 'launch-pad', class: 'light', xM: 760, zM: 240, farmId: 'farm-1',
+    });
+    expect(session.getSnapshot().funds).toBeLessThan(startFunds);
+    expect(session.getSpaceport().construction.some((job) => job.facility.id === 'pad-2')).toBe(true);
+
+    session.waitDays(15);
+    expect(session.getSnapshot().calendarDate).not.toBe(startDate);
+    expect(session.getSpaceport().day).toBe(startDay + 15);
+
+    const afterWaitDay = session.getSpaceport().day;
+    session.recordTestStandRun('K-1', STARTER_ENGINES[1]!.design, 12, 'completed');
+    expect(session.getSpaceport().day).toBe(afterWaitDay + 1);
+
+    const afterBurnDay = session.getSpaceport().day;
+    session.recordFlightDebrief({
+      craftName: 'X-0 Dart', siteId: 'desert', durationSec: 420,
+      peakAltitudeM: 12_000, peakMach: 1.2, peakDynamicPressurePa: 18_000, peakGLoad: 3.2,
+      telemetrySamples: [makeAirborneSample({ altitudeM: 12_000, maxAltitudeM: 12_000, mach: 1.2, dynamicPressurePa: 18_000 })],
+    });
+    expect(session.getSpaceport().day).toBeGreaterThan(afterBurnDay);
   });
 });

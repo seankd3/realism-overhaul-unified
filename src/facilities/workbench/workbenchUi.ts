@@ -1,4 +1,5 @@
 import type { SceneId } from '../../contracts/scenes.ts';
+import type { SavedComponentEntry } from '../../contracts/session.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
 import type { WorkbenchComponentSpec } from '../../program/workbench.ts';
 import {
@@ -17,11 +18,13 @@ export interface WorkbenchUiState {
   readonly selectedSlotId: string | null;
   readonly activeRail: RailId;
   readonly capabilities: ProgramCapabilities;
+  readonly savedComponents?: readonly SavedComponentEntry[];
 }
 
 export interface WorkbenchUiCallbacks {
   readonly onRename: (name: string) => void;
   readonly onLoadTemplate: (templateId: WorkbenchTemplateId) => void;
+  readonly onLoadSaved?: (id: string) => void;
   readonly onViewModeChange: (mode: HullViewMode) => void;
   readonly onUpdateSpec: (patch: Partial<WorkbenchComponentSpec>) => void;
   readonly onSelectSlot: (slotId: string | null) => void;
@@ -81,6 +84,7 @@ export class WorkbenchUi {
   private activeTab: WorkbenchTabId = 'hull';
   private lastState: WorkbenchUiState | null = null;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly savedSel: HTMLSelectElement;
 
   constructor(root: HTMLElement, private readonly cb: WorkbenchUiCallbacks) {
     this.host = el('div', 'km-wb');
@@ -101,6 +105,12 @@ export class WorkbenchUi {
     ], v => { if (v) this.cb.onLoadTemplate(v as WorkbenchTemplateId); tplSel.value = ''; });
     tplSel.ariaLabel = 'Component Starter Template';
 
+    this.savedSel = makeSelect([{ value: '', label: 'Load Saved…' }], v => {
+      if (v) this.cb.onLoadSaved?.(v);
+      this.savedSel.value = '';
+    });
+    this.savedSel.ariaLabel = 'Saved Components';
+
     const viewSeg = el('div', 'km-wb-seg');
     for (const [mode, label] of [['cutaway', 'Cutaway'], ['xray', 'X-Ray'], ['closed', 'Closed Shell']] as const) {
       const b = mkBtn(label, () => this.cb.onViewModeChange(mode));
@@ -115,7 +125,7 @@ export class WorkbenchUi {
       this.toastTimer = setTimeout(() => { this.saveToast.textContent = ''; }, 1800);
     }, 'km-wb-save');
 
-    top.append(mkBtn('← Space Center', () => this.cb.onNavigate?.('spacecenter')), this.nameInput, tplSel, viewSeg, this.saveToast, saveBtn);
+    top.append(mkBtn('← Space Center', () => this.cb.onNavigate?.('spacecenter')), this.nameInput, tplSel, this.savedSel, viewSeg, this.saveToast, saveBtn);
 
     const deck = el('aside', 'km-wb-deck');
     const tabs = el('div', 'km-wb-tabs');
@@ -134,6 +144,16 @@ export class WorkbenchUi {
   render(state: WorkbenchUiState): void {
     this.lastState = state;
     if (document.activeElement !== this.nameInput) this.nameInput.value = state.design.name;
+    const saved = state.savedComponents ?? [];
+    this.savedSel.replaceChildren();
+    const placeholder = document.createElement('option');
+    placeholder.value = ''; placeholder.textContent = saved.length ? 'Load Saved…' : 'No Saved Components';
+    this.savedSel.append(placeholder);
+    for (const entry of saved) {
+      const opt = document.createElement('option');
+      opt.value = entry.id; opt.textContent = entry.name;
+      this.savedSel.append(opt);
+    }
     for (const [m, b] of this.viewBtns) b.classList.toggle('is-active', m === state.viewMode);
     for (const [t, b] of this.tabBtns) b.classList.toggle('is-active', t === this.activeTab);
 

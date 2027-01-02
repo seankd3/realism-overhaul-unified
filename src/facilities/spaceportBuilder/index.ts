@@ -1,27 +1,35 @@
 import type { PerspectiveCamera, Scene } from 'three/webgpu';
 import type { SceneRoute, TimeOfDay } from '../../contracts/scenes.ts';
-import type { SpaceportState } from '../../program/spaceport.ts';
+import type { Facility, GroundFluid, SpaceportState } from '../../program/spaceport.ts';
 import { SpaceportBuilderScene, type SpaceportBuilderSceneOptions } from './builderScene.ts';
 import {
-  BUILD_CATEGORIES, BUILDER_CATALOG, buildCandidateFacility, buyPropellant, CATALOG_BY_KEY,
-  commitPlacement, createStarterSpaceport, DEFAULT_TANK_FARM_CAPACITY, fastForwardConstruction,
+  BUILD_CATEGORIES, BUILDER_CATALOG, buildCandidateFacility, CATALOG_BY_KEY,
+  commitPlacement, createStarterSpaceport, fastForwardConstruction,
   findAutoLinks, getAllSiteFacilities, getFacilityRadii, getMaxPurchasableKg, getPadReadiness,
-  getSpaceportLinks, isUnderConstruction, nextFacilityId, previewPlacement, PRIMARY_FLUIDS,
+  getSpaceportLinks, isUnderConstruction, nextFacilityId, planPlacement, previewPlacement,
+  PRIMARY_FLUIDS, STARTER_TANK_CAPACITY,
   type BuildCatalogEntry, type BuildCategory, type BuildableType, type CommitPlacementResult,
-  type FluidUiSpec, type PlacementPreview, type SpaceportCrawlerwayLink, type SpaceportPipelineLink,
+  type FluidUiSpec, type PlacementPreview, type PlannedPlacement,
+  type SpaceportCrawlerwayLink, type SpaceportPipelineLink,
 } from './builderState.ts';
 import { SpaceportBuilderUi, type SpaceportBuilderUiOptions } from './builderUi.ts';
 
 export {
-  BUILD_CATEGORIES, BUILDER_CATALOG, buildCandidateFacility, buyPropellant, CATALOG_BY_KEY,
-  commitPlacement, createStarterSpaceport, DEFAULT_TANK_FARM_CAPACITY, fastForwardConstruction,
+  BUILD_CATEGORIES, BUILDER_CATALOG, buildCandidateFacility, CATALOG_BY_KEY,
+  commitPlacement, createStarterSpaceport, fastForwardConstruction,
   findAutoLinks, getAllSiteFacilities, getFacilityRadii, getMaxPurchasableKg, getPadReadiness,
-  getSpaceportLinks, isUnderConstruction, nextFacilityId, previewPlacement, PRIMARY_FLUIDS,
-  SpaceportBuilderScene, SpaceportBuilderUi,
+  getSpaceportLinks, isUnderConstruction, nextFacilityId, planPlacement, previewPlacement,
+  PRIMARY_FLUIDS, STARTER_TANK_CAPACITY, SpaceportBuilderScene, SpaceportBuilderUi,
   type BuildCatalogEntry, type BuildCategory, type BuildableType, type CommitPlacementResult,
-  type FluidUiSpec, type PlacementPreview, type SpaceportBuilderSceneOptions,
+  type FluidUiSpec, type PlacementPreview, type PlannedPlacement, type SpaceportBuilderSceneOptions,
   type SpaceportBuilderUiOptions, type SpaceportCrawlerwayLink, type SpaceportPipelineLink,
 };
+
+export interface SpaceportBuilderState {
+  readonly site: SpaceportState;
+  readonly funds: number;
+  readonly calendarDate?: string;
+}
 
 export interface SpaceportBuilderWorkspaceOptions {
   readonly scene: Scene;
@@ -30,76 +38,66 @@ export interface SpaceportBuilderWorkspaceOptions {
   readonly canvas: HTMLCanvasElement;
   readonly time: TimeOfDay;
   readonly backend?: 'webgpu' | 'webgl';
-  readonly initialSite?: SpaceportState;
-  readonly funds?: number;
-  readonly onSiteChange?: (site: SpaceportState) => void;
-  readonly onFundsChange?: (funds: number) => void;
+  readonly getState: () => SpaceportBuilderState;
+  readonly onBuildFacility: (entry: BuildCatalogEntry, xM: number, zM: number) => Facility;
+  readonly onBuyPropellant: (farmId: string, fluid: GroundFluid, kg: number) => void;
+  readonly onWaitDays: (days: number) => void;
   readonly onNavigate?: (route: SceneRoute) => void;
 }
 
 export interface SpaceportBuilderWorkspace {
   update(dtSec: number): void;
   getSite(): SpaceportState;
-  setSite(site: SpaceportState): void;
+  sync(): void;
   dispose(): void;
 }
 
 export function createSpaceportBuilderWorkspace(
   options: SpaceportBuilderWorkspaceOptions,
 ): SpaceportBuilderWorkspace {
-  let site = options.initialSite ?? createStarterSpaceport('cape');
-  let funds = options.funds ?? 2_500_000;
   let selectedId: string | null = null;
   let activeTool: BuildCatalogEntry | null = null;
   let disposed = false;
 
-  const syncAll = () => {
-    builderScene.syncSite(site);
-    builderScene.setSelectedFacility(selectedId);
-    ui.setState(site, funds, selectedId, activeTool);
-  };
+  const initial = options.getState();
 
-  const applySite = (nextSite: SpaceportState, nextFunds?: number) => {
-    site = nextSite;
-    options.onSiteChange?.(site);
-    if (nextFunds !== undefined && nextFunds !== funds) {
-      funds = nextFunds;
-      options.onFundsChange?.(funds);
-    }
-    syncAll();
+  const syncAll = () => {
+    const state = options.getState();
+    builderScene.syncSite(state.site);
+    builderScene.setSelectedFacility(selectedId);
+    ui.setState(state.site, state.funds, selectedId, activeTool, state.calendarDate);
   };
 
   const setTool = (entry: BuildCatalogEntry | null) => {
     activeTool = entry;
     builderScene.setBuildTool(entry);
-    ui.setState(site, funds, selectedId, activeTool);
+    const state = options.getState();
+    ui.setState(state.site, state.funds, selectedId, activeTool, state.calendarDate);
   };
 
   const builderScene = new SpaceportBuilderScene({
     scene: options.scene,
     camera: options.camera,
     time: options.time,
-    site,
+    site: initial.site,
     backend: options.backend,
     canvas: options.canvas,
     onSelectFacility: id => {
       selectedId = id;
-      ui.setState(site, funds, selectedId, activeTool);
+      const state = options.getState();
+      ui.setState(state.site, state.funds, selectedId, activeTool, state.calendarDate);
     },
     onPreviewChange: (preview, pos) => {
       ui.setPlacementPreview(preview, pos);
     },
     onAttemptPlace: (entry, xM, zM) => {
       try {
-        const result = commitPlacement(site, entry, xM, zM, funds);
-        selectedId = result.facility.id;
+        const facility = options.onBuildFacility(entry, xM, zM);
+        selectedId = facility.id;
         activeTool = null;
         builderScene.setBuildTool(null);
-        applySite(result.site, result.funds);
-        ui.showNotice(
-          `Queued ${result.facility.id} (${entry.days}d)${result.crawlerway ? ' + crawlerway' : ''}`,
-          'ok',
-        );
+        syncAll();
+        ui.showNotice(`Queued ${entry.shortName} (${entry.days}d)`, 'ok');
       } catch (err) {
         ui.showNotice(err instanceof Error ? err.message : String(err), 'err');
       }
@@ -109,30 +107,38 @@ export function createSpaceportBuilderWorkspace(
 
   const ui = new SpaceportBuilderUi({
     root: options.root,
-    site,
-    funds,
+    site: initial.site,
+    funds: initial.funds,
+    calendarDate: initial.calendarDate,
     onSelectTool: setTool,
     onBuyPropellant: (farmId, fluid, kg) => {
       try {
-        const res = buyPropellant(site, farmId, fluid, kg, funds);
-        applySite(res.site, res.funds);
+        options.onBuyPropellant(farmId, fluid, kg);
+        syncAll();
         ui.showNotice(`Purchased ${Math.round(kg).toLocaleString()} kg ${fluid.toUpperCase()}`, 'ok');
       } catch (err) {
         ui.showNotice(err instanceof Error ? err.message : String(err), 'err');
       }
     },
     onFastForward: () => {
-      const next = fastForwardConstruction(site);
-      applySite(next);
-      ui.showNotice(`Advanced calendar to Day ${Math.round(next.day)}`, 'ok');
+      const { site } = options.getState();
+      const maxDay = site.construction.reduce((m, j) => Math.max(m, j.completionDay), site.day);
+      const rem = Math.ceil(maxDay - site.day);
+      const days = rem > 0 ? rem : 15;
+      options.onWaitDays(days);
+      syncAll();
+      const next = options.getState();
+      ui.showNotice(`Advanced ${days}d · Day ${Math.round(next.site.day)}`, 'ok');
     },
     onRecenter: () => builderScene.recenter(),
     onCloseInspector: () => {
       selectedId = null;
       builderScene.setSelectedFacility(null);
-      ui.setState(site, funds, selectedId, activeTool);
+      const state = options.getState();
+      ui.setState(state.site, state.funds, selectedId, activeTool, state.calendarDate);
     },
     onNavigateBack: () => {
+      const { site } = options.getState();
       options.onNavigate?.({
         scene: 'spacecenter',
         site: site.siteId === 'desert' ? 'desert' : 'cape',
@@ -149,11 +155,10 @@ export function createSpaceportBuilderWorkspace(
       builderScene.update(dtSec);
     },
     getSite() {
-      return site;
+      return options.getState().site;
     },
-    setSite(nextSite: SpaceportState) {
+    sync() {
       if (disposed) return;
-      site = nextSite;
       syncAll();
     },
     dispose() {

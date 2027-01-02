@@ -1,6 +1,7 @@
 import type { SiteFacilityPlacement, SiteLayout } from '../contracts/program.ts';
 import { PROPELLANTS } from '../data/propellants.ts';
 import type { ProgramCapabilities } from '../data/tech.ts';
+import { LAUNCH_SITES } from '../data/worlds.ts';
 
 export const GROUND_FLUIDS = {
   lox: PROPELLANTS.kerolox.oxidizer,
@@ -48,19 +49,28 @@ export interface SpaceportState extends SiteLocation {
 // Scenario dimensions in metres. Standoffs are measured from the facility
 // centre to the nearest protected edge. Hazard scales with vehicle class.
 export const FACILITIES = {
-  vab: { days: 90, radius: 60, blast: 0, acoustic: 0 },
-  hangar: { days: 35, radius: 40, blast: 0, acoustic: 0 },
-  'test-stand': { days: 45, radius: 30, blast: 150, acoustic: 230 },
-  'launch-pad': { days: 60, radius: 40, blast: 200, acoustic: 300 },
-  runway: { days: 40, radius: 75, blast: 0, acoustic: 0 },
-  'tank-farm': { days: 20, radius: 30, blast: 70, acoustic: 0 },
-  'liquefaction-plant': { days: 30, radius: 20, blast: 0, acoustic: 0 },
-  'isru-refinery': { days: 30, radius: 20, blast: 0, acoustic: 0 },
-  'dsn-dish': { days: 15, radius: 15, blast: 0, acoustic: 0 },
-  habitat: { days: 25, radius: 20, blast: 0, acoustic: 0 },
-  'power-tower': { days: 10, radius: 10, blast: 0, acoustic: 0 },
-  crawlerway: { days: 8, radius: 0, blast: 0, acoustic: 0 },
-} as const satisfies Record<Facility['type'], Record<'days' | 'radius' | 'blast' | 'acoustic', number>>;
+  vab: { days: 90, radius: 60, blast: 0, acoustic: 0, costFunds: 420_000 },
+  hangar: { days: 35, radius: 40, blast: 0, acoustic: 0, costFunds: 190_000 },
+  'test-stand': { days: 45, radius: 30, blast: 150, acoustic: 230, costFunds: 140_000 },
+  'launch-pad': { days: 60, radius: 40, blast: 200, acoustic: 300, costFunds: 180_000 },
+  runway: { days: 40, radius: 75, blast: 0, acoustic: 0, costFunds: 220_000 },
+  'tank-farm': { days: 20, radius: 30, blast: 70, acoustic: 0, costFunds: 160_000 },
+  'liquefaction-plant': { days: 30, radius: 20, blast: 0, acoustic: 0, costFunds: 210_000 },
+  'isru-refinery': { days: 30, radius: 20, blast: 0, acoustic: 0, costFunds: 210_000 },
+  'dsn-dish': { days: 15, radius: 15, blast: 0, acoustic: 0, costFunds: 110_000 },
+  habitat: { days: 25, radius: 20, blast: 0, acoustic: 0, costFunds: 130_000 },
+  'power-tower': { days: 10, radius: 10, blast: 0, acoustic: 0, costFunds: 75_000 },
+  crawlerway: { days: 8, radius: 0, blast: 0, acoustic: 0, costFunds: 0 },
+} as const satisfies Record<Facility['type'], Record<'days' | 'radius' | 'blast' | 'acoustic' | 'costFunds', number>>;
+
+export function facilityCostFunds(type: Facility['type'], facilityClass?: FacilityClass): number {
+  const base = FACILITIES[type].costFunds;
+  return facilityClass ? base * CLASS_RANK[facilityClass] : base;
+}
+
+export const STARTER_TANK_CAPACITY = {
+  lox: 120_000, 'rp-1': 60_000, lh2: 20_000, methane: 40_000, 'jet-a': 50_000, ethanol: 30_000,
+} as const;
 
 export function createSpaceport(location: SiteLocation, caps?: Pick<ProgramCapabilities, 'isruKgPerKWh'>): SpaceportState {
   const isruKgPerKWh = caps?.isruKgPerKWh ?? 0;
@@ -210,4 +220,31 @@ export function advanceSpaceport(site: SpaceportState, days: number): SpaceportS
       construction: next.construction.slice(1) };
   }
   return { ...next, farms: advanceStorage(next, end - next.day), day: end };
+}
+
+export function createStarterSpaceport(siteId: 'cape' | 'desert' = 'cape'): SpaceportState {
+  const def = LAUNCH_SITES[siteId];
+  const base = createSpaceport({ siteId: def.id, bodyId: 'earth', latDeg: def.latDeg, lonDeg: def.lonDeg });
+  const starter: readonly Facility[] = [
+    { id: 'vab-1', type: 'vab', xM: -260, zM: 0 },
+    { id: 'hangar-1', type: 'hangar', xM: -260, zM: 140 },
+    { id: 'habitat-1', type: 'habitat', xM: -400, zM: 70 },
+    { id: 'dsn-1', type: 'dsn-dish', xM: -380, zM: -130 },
+    { id: 'power-1', type: 'power-tower', xM: -140, zM: -120 },
+    { id: 'farm-1', type: 'tank-farm', xM: -40, zM: 0, capacityKg: STARTER_TANK_CAPACITY },
+    { id: 'pad-1', type: 'launch-pad', class: 'light', xM: 260, zM: 0, farmId: 'farm-1' },
+    { id: 'stand-1', type: 'test-stand', class: 'light', xM: 120, zM: -240, farmId: 'farm-1' },
+    { id: 'runway-1', type: 'runway', class: 'medium', xM: -120, zM: 320, farmId: 'farm-1' },
+    { id: 'crawler-1', type: 'crawlerway', assemblyId: 'vab-1', padId: 'pad-1', xM: 0, zM: 0 },
+  ];
+  let site = advanceSpaceport(starter.reduce(placeFacility, base), 90);
+  site = storePropellant(site, 'farm-1', 'lox', 45_000);
+  site = storePropellant(site, 'farm-1', 'rp-1', 22_000);
+  site = storePropellant(site, 'farm-1', 'jet-a', 18_000);
+  site = storePropellant(site, 'farm-1', 'ethanol', 9_000);
+  return site;
+}
+
+export function createStarterCapeSpaceport(): SpaceportState {
+  return createStarterSpaceport('cape');
 }

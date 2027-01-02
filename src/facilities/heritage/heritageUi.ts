@@ -18,6 +18,8 @@ export interface HeritageWorkspaceOptions {
   readonly onNavigate: (scene: SceneId, route: SceneRoute) => void;
   readonly agencyName?: string;
   readonly calendarDate?: string;
+  readonly activeSite?: SceneRoute['site'];
+  readonly activeCraft?: SceneRoute['craft'];
 }
 
 export interface HeritageWorkspaceHandle {
@@ -25,13 +27,15 @@ export interface HeritageWorkspaceHandle {
   dispose(): void;
 }
 
-const NAV_DESTINATIONS: readonly { readonly label: string; readonly route: SceneRoute }[] = [
-  { label: 'Space Center', route: { scene: 'spacecenter', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false } },
-  { label: 'Test Stand', route: { scene: 'teststand', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false } },
-  { label: 'Hangar / VAB', route: { scene: 'vab', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false } },
-  { label: 'Engineering Lab', route: { scene: 'lab', site: 'desert', craft: 'xplane-0', time: 'day', autostart: false } },
-  { label: 'Launchpad / Flight', route: { scene: 'flight', site: 'cape', craft: 'sounding-0', time: 'day', autostart: false } },
-];
+function navDestinations(site: SceneRoute['site'], craft: SceneRoute['craft']): readonly { readonly label: string; readonly route: SceneRoute }[] {
+  return [
+    { label: 'Space Center', route: { scene: 'spacecenter', site, craft, time: 'day', autostart: false } },
+    { label: 'Test Stand', route: { scene: 'teststand', site, craft, time: 'day', autostart: false } },
+    { label: 'Hangar / VAB', route: { scene: 'vab', site, craft, time: 'day', autostart: false } },
+    { label: 'Engineering Lab', route: { scene: 'lab', site, craft, time: 'day', autostart: false } },
+    { label: 'Launchpad / Flight', route: { scene: 'flight', site, craft, time: 'day', autostart: false } },
+  ];
+}
 
 const ROLE_LABELS: Readonly<Record<AstronautRecord['role'], string>> = {
   commander: 'CDR · Flight Commander',
@@ -173,6 +177,7 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
   const { root, onAssignCrew, onNavigate } = options;
   const agencyName = options.agencyName ?? 'Karman Aerospace';
   const calendarDate = options.calendarDate;
+  const destinations = navDestinations(options.activeSite ?? 'desert', options.activeCraft ?? 'xplane-0');
 
   const container = document.createElement('main');
   container.className = 'km-heritage';
@@ -229,7 +234,7 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
           ${memorialCrew.length > 0 ? `<div class="km-her-kpi"><span>Memorialized</span><strong class="is-memorial">${memorialCrew.length}</strong></div>` : ''}
         </div>
         <nav class="km-her-nav" aria-label="Facility navigation">
-          ${NAV_DESTINATIONS.map((dest, idx) =>
+          ${destinations.map((dest, idx) =>
             `<a href="${formatSceneRoute(dest.route)}" data-nav-idx="${idx}">${escapeHtml(dest.label)}</a>`,
           ).join('')}
         </nav>
@@ -257,7 +262,7 @@ export function createHeritageWorkspace(options: HeritageWorkspaceOptions): Heri
 
     if (target instanceof HTMLAnchorElement && target.dataset.navIdx !== undefined) {
       event.preventDefault();
-      const dest = NAV_DESTINATIONS[Number(target.dataset.navIdx)];
+      const dest = destinations[Number(target.dataset.navIdx)];
       if (dest) onNavigate(dest.route.scene, dest.route);
       return;
     }

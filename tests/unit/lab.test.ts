@@ -252,6 +252,9 @@ describe('FlightRecordTracker', () => {
       anomalyCause: null,
       milestonesHit: [],
       regimeSamples: [],
+      regimeExposureSec: {},
+      regimeSampleCount: 0,
+      outcome: 'recovered',
     });
   });
 });

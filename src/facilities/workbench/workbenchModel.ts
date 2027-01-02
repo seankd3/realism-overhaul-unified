@@ -1,51 +1,22 @@
+import type {
+  WorkbenchBuses, WorkbenchDesign, WorkbenchModuleKind, WorkbenchRailBase, WorkbenchRailId,
+  WorkbenchSafetyCategory, WorkbenchSafetyRule, WorkbenchSlotPlacement, WorkbenchTemplateId,
+} from '../../contracts/workbench.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
+import { RAW_WORKBENCH_TEMPLATES, SAFETY_RULE_PRESETS } from './workbenchTemplates.ts';
 import {
   evaluateWorkbenchComponent,
   type Qualification,
   type WorkbenchComponentSpec,
 } from '../../program/workbench.ts';
 
-export type InternalModuleKind =
-  | 'crew-seat' | 'o2-tank' | 'water-wall' | 'battery'
-  | 'fuel-cell' | 'avionics' | 'rcs-pod' | 'science';
-export type RailId = 'port' | 'starboard' | 'dorsal' | 'ventral' | 'center' | 'aft';
+export type InternalModuleKind = WorkbenchModuleKind;
+export type RailId = WorkbenchRailId;
 export type HullViewMode = 'cutaway' | 'xray' | 'closed';
-export type SafetyRuleCategory = 'abort' | 'reentry' | 'avionics' | 'power' | 'thermal';
-export type WorkbenchTemplateId = 'mercury-capsule' | 'xplane-cockpit' | 'probe-bus' | 'lunar-lander';
-
-export interface InternalSlotPlacement {
-  readonly slotId: string;
-  readonly rail: RailId;
-  readonly kind: InternalModuleKind;
-  readonly label: string;
-  /** Local hull coordinates in meters: +X starboard, +Y dorsal, +Z nose (0 = heatshield base). */
-  readonly offsetM: readonly [number, number, number];
-}
-
-export interface WorkbenchBuses {
-  readonly powerRedundant: boolean;
-  readonly coolantLoop: boolean;
-  readonly backupAvionics: boolean;
-}
-
-export interface SafetyRuleCard {
-  readonly id: string;
-  readonly category: SafetyRuleCategory;
-  readonly conditionLabel: string;
-  readonly actionLabel: string;
-  readonly enabled: boolean;
-  readonly requiresBus?: keyof WorkbenchBuses;
-}
-
-export interface WorkbenchDesign {
-  readonly id: string;
-  readonly name: string;
-  readonly templateId: WorkbenchTemplateId;
-  readonly spec: WorkbenchComponentSpec;
-  readonly slots: readonly InternalSlotPlacement[];
-  readonly buses: WorkbenchBuses;
-  readonly rules: readonly SafetyRuleCard[];
-}
+export type SafetyRuleCategory = WorkbenchSafetyCategory;
+export type { WorkbenchBuses, WorkbenchDesign, WorkbenchTemplateId };
+export type InternalSlotPlacement = WorkbenchSlotPlacement;
+export type SafetyRuleCard = WorkbenchSafetyRule;
 
 export interface BusEvaluation {
   readonly massKg: number;
@@ -87,31 +58,87 @@ export interface ModuleCatalogEntry {
   readonly kind: InternalModuleKind;
   readonly label: string;
   readonly shortLabel: string;
-  readonly specField?: keyof WorkbenchComponentSpec;
-  readonly specDelta?: number;
+  readonly specDeltas: Partial<Record<keyof WorkbenchRailBase, number>>;
 }
 
 export const MODULE_CATALOG: readonly ModuleCatalogEntry[] = [
-  { kind: 'crew-seat', label: 'Crew Couch', shortLabel: 'Seat', specField: 'seats', specDelta: 1 },
-  { kind: 'o2-tank', label: 'O2 Cryo Tank', shortLabel: 'O2', specField: 'oxygenKg', specDelta: 8 },
-  { kind: 'water-wall', label: 'Water-Wall Shield', shortLabel: 'H2O Wall', specField: 'radiationShieldKg', specDelta: 45 },
-  { kind: 'battery', label: 'Battery Pack', shortLabel: 'Batt', specField: 'batteryKg', specDelta: 35 },
-  { kind: 'fuel-cell', label: 'Fuel Cell Stack', shortLabel: 'Fuel Cell', specField: 'fuelCellReactantsKg', specDelta: 12 },
-  { kind: 'avionics', label: 'Avionics Computer', shortLabel: 'Avionics' },
-  { kind: 'rcs-pod', label: 'RCS Quad Pod', shortLabel: 'RCS', specField: 'rcsPropellantKg', specDelta: 10 },
-  { kind: 'science', label: 'Science Instrument', shortLabel: 'Science', specField: 'instrumentKg', specDelta: 12 },
+  { kind: 'crew-seat', label: 'Crew Couch', shortLabel: 'Seat', specDeltas: { seats: 1 } },
+  { kind: 'o2-tank', label: 'O2 Cryo Tank', shortLabel: 'O2', specDeltas: { oxygenKg: 8 } },
+  { kind: 'water-wall', label: 'Water-Wall Shield', shortLabel: 'H2O Wall', specDeltas: { radiationShieldKg: 45, waterKg: 20 } },
+  { kind: 'battery', label: 'Battery Pack', shortLabel: 'Batt', specDeltas: { batteryKg: 35 } },
+  { kind: 'fuel-cell', label: 'Fuel Cell Stack', shortLabel: 'Fuel Cell', specDeltas: { fuelCellReactantsKg: 12 } },
+  { kind: 'avionics', label: 'Avionics Computer', shortLabel: 'Avionics', specDeltas: { computers: 1 } },
+  { kind: 'rcs-pod', label: 'RCS Quad Pod', shortLabel: 'RCS', specDeltas: { rcsPropellantKg: 10 } },
+  { kind: 'science', label: 'Science Instrument', shortLabel: 'Science', specDeltas: { instrumentKg: 12 } },
 ];
+
+const RAIL_FIELDS = [
+  'seats', 'oxygenKg', 'waterKg', 'batteryKg', 'fuelCellReactantsKg',
+  'rcsPropellantKg', 'radiationShieldKg', 'instrumentKg', 'computers',
+] as const;
+
+function applyRailDeltas(base: WorkbenchRailBase, slots: readonly InternalSlotPlacement[], sign: 1 | -1): WorkbenchRailBase {
+  const next = { ...base };
+  for (const slot of slots) {
+    const deltas = MODULE_CATALOG.find(m => m.kind === slot.kind)?.specDeltas ?? {};
+    for (const field of RAIL_FIELDS) {
+      const delta = deltas[field];
+      if (delta) (next[field] as number) += sign * delta;
+    }
+  }
+  return {
+    seats: Math.max(0, next.seats), oxygenKg: Math.max(0, next.oxygenKg), waterKg: Math.max(0, next.waterKg),
+    batteryKg: Math.max(0, next.batteryKg), fuelCellReactantsKg: Math.max(0, next.fuelCellReactantsKg),
+    rcsPropellantKg: Math.max(0, next.rcsPropellantKg), radiationShieldKg: Math.max(0, next.radiationShieldKg),
+    instrumentKg: Math.max(0, next.instrumentKg),
+    computers: Math.max(0, Math.round(next.computers)),
+  };
+}
+
+export function deriveRailBase(spec: WorkbenchComponentSpec, slots: readonly InternalSlotPlacement[]): WorkbenchRailBase {
+  return applyRailDeltas({
+    seats: spec.seats, oxygenKg: spec.oxygenKg, waterKg: spec.waterKg, batteryKg: spec.batteryKg,
+    fuelCellReactantsKg: spec.fuelCellReactantsKg, rcsPropellantKg: spec.rcsPropellantKg,
+    radiationShieldKg: spec.radiationShieldKg, instrumentKg: spec.instrumentKg, computers: spec.computers,
+  }, slots, -1);
+}
+
+export function syncSpecFromSlots(design: WorkbenchDesign): WorkbenchDesign {
+  const railBase = design.railBase ?? deriveRailBase(design.spec, design.slots);
+  const next = applyRailDeltas(railBase, design.slots, 1);
+  const computers = Math.max(1, Math.min(3, Math.round(next.computers))) as 1 | 2 | 3;
+  return {
+    ...design, railBase,
+    spec: sanitizeWorkbenchSpec({
+      ...design.spec, seats: design.spec.kind === 'probe-bus' ? 0 : next.seats,
+      oxygenKg: next.oxygenKg, waterKg: next.waterKg, batteryKg: next.batteryKg,
+      fuelCellReactantsKg: next.fuelCellReactantsKg, rcsPropellantKg: next.rcsPropellantKg,
+      radiationShieldKg: next.radiationShieldKg, instrumentKg: next.instrumentKg, computers,
+    }),
+  };
+}
+
+export { SAFETY_RULE_PRESETS };
+const nonNeg = (n: number) => Math.max(0, Number(n) || 0);
+
+export function sanitizeWorkbenchSpec(spec: WorkbenchComponentSpec): WorkbenchComponentSpec {
+  const diameterM = Number(Math.max(0.8, Math.min(6.0, Number(spec.diameterM) || 2.0)).toFixed(2));
+  const rawLen = Number(Math.max(0.8, Math.min(8.0, Number(spec.lengthM) || diameterM)).toFixed(2));
+  const seats = spec.kind === 'probe-bus' ? 0 : Math.max(0, Math.min(7, Math.round(spec.seats)));
+  return {
+    ...spec, diameterM, lengthM: spec.shape === 'spherical' ? diameterM : rawLen,
+    maxWetMassKg: Math.max(200, Math.round(spec.maxWetMassKg)),
+    heatshieldMm: Math.max(0, Math.min(180, Math.round(spec.heatshieldMm))), seats,
+    panel: spec.kind === 'probe-bus' ? 'none' : spec.panel,
+    oxygenKg: nonNeg(spec.oxygenKg), waterKg: nonNeg(spec.waterKg), foodKg: nonNeg(spec.foodKg),
+    liOHKg: nonNeg(spec.liOHKg), batteryKg: nonNeg(spec.batteryKg),
+    fuelCellReactantsKg: nonNeg(spec.fuelCellReactantsKg), rcsPropellantKg: nonNeg(spec.rcsPropellantKg),
+    radiationShieldKg: nonNeg(spec.radiationShieldKg), whippleKg: nonNeg(spec.whippleKg),
+    instrumentKg: nonNeg(spec.instrumentKg),
+  };
+}
 
 export const RAIL_IDS: readonly RailId[] = ['port', 'starboard', 'dorsal', 'ventral', 'center', 'aft'];
-
-export const SAFETY_RULE_PRESETS: readonly SafetyRuleCard[] = [
-  { id: 'abort-chamber', category: 'abort', conditionLabel: 'Chamber Pressure < 60%', actionLabel: 'Fire Escape Tower', enabled: true },
-  { id: 'reentry-drogue', category: 'reentry', conditionLabel: 'Alt < 6 km & Mach < 0.8', actionLabel: 'Deploy Drogue', enabled: true },
-  { id: 'avionics-failover', category: 'avionics', conditionLabel: 'Bus A Fails', actionLabel: 'Failover Backup Computer', enabled: true, requiresBus: 'backupAvionics' },
-  { id: 'power-shed', category: 'power', conditionLabel: 'Battery < 15%', actionLabel: 'Shed Non-Essential Loads', enabled: true },
-  { id: 'thermal-purge', category: 'thermal', conditionLabel: 'Cabin Temp > 310 K', actionLabel: 'Switch Secondary Coolant Loop', enabled: false, requiresBus: 'coolantLoop' },
-  { id: 'reentry-main', category: 'reentry', conditionLabel: 'Alt < 2.2 km & Descent > 12 m/s', actionLabel: 'Deploy Main Chutes', enabled: true },
-];
 
 export function railDefaultOffset(spec: WorkbenchComponentSpec, rail: RailId, slotIndex = 0): [number, number, number] {
   const r = Number((spec.diameterM * 0.31).toFixed(2));
@@ -124,123 +151,44 @@ export function railDefaultOffset(spec: WorkbenchComponentSpec, rail: RailId, sl
   return [0, 0, Number((spec.lengthM * 0.46).toFixed(2))];
 }
 
-const rulesFor = (ids: readonly string[]): readonly SafetyRuleCard[] =>
-  SAFETY_RULE_PRESETS.map(r => ({ ...r, enabled: ids.includes(r.id) }));
-
-export const WORKBENCH_TEMPLATES: Readonly<Record<WorkbenchTemplateId, WorkbenchDesign>> = {
-  'mercury-capsule': {
-    id: 'wb-mercury-capsule', name: 'Mercury-Class 1-Seat Capsule', templateId: 'mercury-capsule',
-    spec: {
-      kind: 'capsule', shape: 'conical', diameterM: 2.0, lengthM: 2.3, alloy: 'stainless', heatshieldMm: 45,
-      maxWetMassKg: 2400, seats: 1, eclss: 'expendable', oxygenKg: 12, waterKg: 40, foodKg: 10, liOHKg: 8,
-      computers: 2, batteryKg: 95, fuelCellReactantsKg: 0, rcsPropellantKg: 18, radiationShieldKg: 20,
-      whippleKg: 8, instrumentKg: 6, panel: 'analog',
-    },
-    slots: [
-      { slotId: 'slot-seat-1', rail: 'center', kind: 'crew-seat', label: 'Pilot Couch', offsetM: [0, 0.04, 0.96] },
-      { slotId: 'slot-batt-1', rail: 'ventral', kind: 'battery', label: 'Primary Silver-Zinc Batt', offsetM: [0, -0.62, 0.56] },
-      { slotId: 'slot-o2-1', rail: 'port', kind: 'o2-tank', label: 'O2 Pressure Sphere', offsetM: [-0.56, -0.08, 0.78] },
-      { slotId: 'slot-h2o-1', rail: 'ventral', kind: 'water-wall', label: 'Potable Water Tank', offsetM: [0.04, -0.58, 0.98] },
-      { slotId: 'slot-av-1', rail: 'starboard', kind: 'avionics', label: 'Guidance Stack A/B', offsetM: [0.52, -0.14, 1.05] },
-      { slotId: 'slot-rcs-1', rail: 'aft', kind: 'rcs-pod', label: 'H2O2 Attitude Thrusters', offsetM: [0, 0, 1.85] },
-    ],
-    buses: { powerRedundant: true, coolantLoop: true, backupAvionics: true },
-    rules: rulesFor(['abort-chamber', 'reentry-drogue', 'avionics-failover', 'power-shed', 'reentry-main']),
-  },
-  'xplane-cockpit': {
-    id: 'wb-xplane-cockpit', name: 'X-Plane Pressurized Cockpit', templateId: 'xplane-cockpit',
-    spec: {
-      kind: 'cockpit', shape: 'lifting-body', diameterM: 1.9, lengthM: 3.1, alloy: 'stainless', heatshieldMm: 22,
-      maxWetMassKg: 2200, seats: 1, eclss: 'expendable', oxygenKg: 8, waterKg: 14, foodKg: 4, liOHKg: 4,
-      computers: 2, batteryKg: 70, fuelCellReactantsKg: 0, rcsPropellantKg: 14, radiationShieldKg: 6,
-      whippleKg: 6, instrumentKg: 16, panel: 'analog',
-    },
-    slots: [
-      { slotId: 'slot-seat-1', rail: 'center', kind: 'crew-seat', label: 'Ejection Seat', offsetM: [0, 0.06, 1.55] },
-      { slotId: 'slot-batt-1', rail: 'ventral', kind: 'battery', label: 'Belly Battery Pack', offsetM: [0, -0.55, 0.95] },
-      { slotId: 'slot-o2-1', rail: 'port', kind: 'o2-tank', label: 'LOX Breathing Bottle', offsetM: [-0.52, -0.05, 1.1] },
-      { slotId: 'slot-av-1', rail: 'starboard', kind: 'avionics', label: 'SAS Stability Computer', offsetM: [0.52, -0.08, 1.8] },
-      { slotId: 'slot-sci-1', rail: 'dorsal', kind: 'science', label: 'Flight Test Telemetry', offsetM: [0, 0.48, 2.25] },
-      { slotId: 'slot-rcs-1', rail: 'aft', kind: 'rcs-pod', label: 'Ballistic Nose RCS', offsetM: [0, 0, 2.68] },
-    ],
-    buses: { powerRedundant: true, coolantLoop: false, backupAvionics: true },
-    rules: rulesFor(['abort-chamber', 'avionics-failover', 'power-shed']),
-  },
-  'probe-bus': {
-    id: 'wb-probe-bus', name: 'Deep-Space Survey Probe Bus', templateId: 'probe-bus',
-    spec: {
-      kind: 'probe-bus', shape: 'cylindrical', diameterM: 1.8, lengthM: 2.0, alloy: 'stainless', heatshieldMm: 0,
-      maxWetMassKg: 1600, seats: 0, eclss: 'expendable', oxygenKg: 0, waterKg: 0, foodKg: 0, liOHKg: 0,
-      computers: 2, batteryKg: 115, fuelCellReactantsKg: 18, rcsPropellantKg: 32, radiationShieldKg: 24,
-      whippleKg: 18, instrumentKg: 42, panel: 'none',
-    },
-    slots: [
-      { slotId: 'slot-av-1', rail: 'port', kind: 'avionics', label: 'Rad-Hard Flight Computer', offsetM: [-0.5, 0, 1.0] },
-      { slotId: 'slot-batt-1', rail: 'starboard', kind: 'battery', label: 'Primary Bus Battery', offsetM: [0.5, 0, 0.9] },
-      { slotId: 'slot-fc-1', rail: 'ventral', kind: 'fuel-cell', label: 'Fuel Cell Power Unit', offsetM: [0, -0.5, 0.72] },
-      { slotId: 'slot-sci-1', rail: 'dorsal', kind: 'science', label: 'Spectrometer & Imager', offsetM: [0, 0.52, 1.35] },
-      { slotId: 'slot-rcs-1', rail: 'aft', kind: 'rcs-pod', label: 'Cold-Gas Attitude Quads', offsetM: [0, 0, 0.35] },
-    ],
-    buses: { powerRedundant: true, coolantLoop: true, backupAvionics: true },
-    rules: rulesFor(['avionics-failover', 'power-shed', 'thermal-purge']),
-  },
-  'lunar-lander': {
-    id: 'wb-lunar-lander', name: '2-Seat Lunar Lander Core', templateId: 'lunar-lander',
-    spec: {
-      kind: 'lander-core', shape: 'spherical', diameterM: 2.8, lengthM: 2.8, alloy: 'stainless', heatshieldMm: 0,
-      maxWetMassKg: 4600, seats: 2, eclss: 'expendable', oxygenKg: 26, waterKg: 90, foodKg: 20, liOHKg: 18,
-      computers: 3, batteryKg: 145, fuelCellReactantsKg: 28, rcsPropellantKg: 48, radiationShieldKg: 140,
-      whippleKg: 22, instrumentKg: 18, panel: 'analog',
-    },
-    slots: [
-      { slotId: 'slot-seat-1', rail: 'port', kind: 'crew-seat', label: 'Commander Station', offsetM: [-0.42, 0.05, 1.42] },
-      { slotId: 'slot-seat-2', rail: 'starboard', kind: 'crew-seat', label: 'Lander Pilot Station', offsetM: [0.42, 0.05, 1.42] },
-      { slotId: 'slot-h2o-1', rail: 'dorsal', kind: 'water-wall', label: 'Dorsal Storm-Shelter Wall', offsetM: [0, 0.82, 1.42] },
-      { slotId: 'slot-h2o-2', rail: 'ventral', kind: 'water-wall', label: 'Ventral Water-Wall Shield', offsetM: [0, -0.82, 1.38] },
-      { slotId: 'slot-o2-1', rail: 'port', kind: 'o2-tank', label: 'High-Pressure O2 Bank', offsetM: [-0.78, -0.22, 0.92] },
-      { slotId: 'slot-batt-1', rail: 'starboard', kind: 'battery', label: 'Ascent Battery Bank', offsetM: [0.78, -0.22, 0.92] },
-      { slotId: 'slot-fc-1', rail: 'aft', kind: 'fuel-cell', label: 'Reactant Fuel Cell', offsetM: [0, -0.35, 0.56] },
-      { slotId: 'slot-av-1', rail: 'center', kind: 'avionics', label: 'Triple-TMR Guidance Bay', offsetM: [0, 0.45, 2.02] },
-      { slotId: 'slot-rcs-1', rail: 'aft', kind: 'rcs-pod', label: '4x4 RCS Thruster Clusters', offsetM: [0, 0, 2.38] },
-    ],
-    buses: { powerRedundant: true, coolantLoop: true, backupAvionics: true },
-    rules: rulesFor(['abort-chamber', 'avionics-failover', 'power-shed', 'thermal-purge']),
-  },
-};
+export const WORKBENCH_TEMPLATES: Record<WorkbenchTemplateId, WorkbenchDesign> = Object.fromEntries(
+  (Object.keys(RAW_WORKBENCH_TEMPLATES) as WorkbenchTemplateId[]).map((id) => {
+    const tpl = RAW_WORKBENCH_TEMPLATES[id];
+    return [id, syncSpecFromSlots({ ...tpl, railBase: deriveRailBase(tpl.spec, tpl.slots) })];
+  }),
+) as Record<WorkbenchTemplateId, WorkbenchDesign>;
 
 export const WORKBENCH_TEMPLATE_LIST: readonly WorkbenchDesign[] = Object.values(WORKBENCH_TEMPLATES);
 
 export function createWorkbenchDesign(templateId: WorkbenchTemplateId = 'mercury-capsule'): WorkbenchDesign {
   const tpl = WORKBENCH_TEMPLATES[templateId];
-  return {
+  return syncSpecFromSlots({
     ...tpl,
     spec: { ...tpl.spec, ...(tpl.spec.tests ? { tests: { ...tpl.spec.tests, passed: [...tpl.spec.tests.passed] } } : {}) },
+    railBase: { ...tpl.railBase },
     slots: tpl.slots.map(s => ({ ...s, offsetM: [s.offsetM[0], s.offsetM[1], s.offsetM[2]] as const })),
     buses: { ...tpl.buses },
     rules: tpl.rules.map(r => ({ ...r })),
-  };
+  });
 }
 
-const nonNeg = (n: number) => Math.max(0, Number(n) || 0);
+export function cloneWorkbenchDesign(design: WorkbenchDesign): WorkbenchDesign {
+  return syncSpecFromSlots({
+    ...design,
+    spec: { ...design.spec, ...(design.spec.tests ? { tests: { ...design.spec.tests, passed: [...design.spec.tests.passed] } } : {}) },
+    railBase: { ...(design.railBase ?? deriveRailBase(design.spec, design.slots)) },
+    slots: design.slots.map(s => ({ ...s, offsetM: [s.offsetM[0], s.offsetM[1], s.offsetM[2]] as const })),
+    buses: { ...design.buses }, rules: design.rules.map(r => ({ ...r })),
+  });
+}
 
-export function sanitizeWorkbenchSpec(spec: WorkbenchComponentSpec): WorkbenchComponentSpec {
-  const diameterM = Number(Math.max(0.8, Math.min(6.0, Number(spec.diameterM) || 2.0)).toFixed(2));
-  const rawLen = Number(Math.max(0.8, Math.min(8.0, Number(spec.lengthM) || diameterM)).toFixed(2));
-  const seats = spec.kind === 'probe-bus' ? 0 : Math.max(0, Math.min(7, Math.round(spec.seats)));
-  return {
-    ...spec,
-    diameterM,
-    lengthM: spec.shape === 'spherical' ? diameterM : rawLen,
-    maxWetMassKg: Math.max(200, Math.round(spec.maxWetMassKg)),
-    heatshieldMm: Math.max(0, Math.min(180, Math.round(spec.heatshieldMm))),
-    seats,
-    panel: spec.kind === 'probe-bus' ? 'none' : spec.panel,
-    oxygenKg: nonNeg(spec.oxygenKg), waterKg: nonNeg(spec.waterKg), foodKg: nonNeg(spec.foodKg),
-    liOHKg: nonNeg(spec.liOHKg), batteryKg: nonNeg(spec.batteryKg),
-    fuelCellReactantsKg: nonNeg(spec.fuelCellReactantsKg), rcsPropellantKg: nonNeg(spec.rcsPropellantKg),
-    radiationShieldKg: nonNeg(spec.radiationShieldKg), whippleKg: nonNeg(spec.whippleKg),
-    instrumentKg: nonNeg(spec.instrumentKg),
-  };
+let componentIdSeq = 0;
+
+export function mintSavedComponentId(name: string, existingIds?: ReadonlySet<string>): string {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'component';
+  let id = `comp-${Date.now()}-${++componentIdSeq}-${slug}`;
+  while (existingIds?.has(id)) id = `comp-${Date.now()}-${++componentIdSeq}-${slug}`;
+  return id;
 }
 
 function subsystemMassKg(kind: InternalModuleKind, spec: WorkbenchComponentSpec): number {
@@ -344,15 +292,9 @@ export function evaluateWorkbenchDesign(design: WorkbenchDesign, caps: ProgramCa
 export function addModuleToRail(design: WorkbenchDesign, kind: InternalModuleKind, rail: RailId): WorkbenchDesign {
   const entry = MODULE_CATALOG.find(m => m.kind === kind)!;
   const offsetM = railDefaultOffset(design.spec, rail, design.slots.filter(s => s.rail === rail).length);
-  let spec = design.spec;
-  if (entry.specField && entry.specDelta) {
-    const cur = spec[entry.specField];
-    if (typeof cur === 'number') spec = sanitizeWorkbenchSpec({ ...spec, [entry.specField]: cur + entry.specDelta });
-  }
-  return {
-    ...design, spec,
-    slots: [...design.slots, { slotId: `slot-${kind}-${Date.now().toString(36)}-${design.slots.length + 1}`, rail, kind, label: entry.label, offsetM }],
-  };
+  return syncSpecFromSlots({ ...design, slots: [...design.slots, {
+    slotId: `slot-${kind}-${Date.now().toString(36)}-${design.slots.length + 1}`, rail, kind, label: entry.label, offsetM,
+  }] });
 }
 
 export function moveSlotToRail(design: WorkbenchDesign, slotId: string, rail: RailId): WorkbenchDesign {
@@ -374,11 +316,8 @@ export function updateSlotOffset(
 }
 
 export function removeSlot(design: WorkbenchDesign, slotId: string): WorkbenchDesign {
-  const target = design.slots.find(s => s.slotId === slotId);
-  if (!target) return design;
-  const spec = target.kind === 'crew-seat' && design.spec.seats > 1
-    ? sanitizeWorkbenchSpec({ ...design.spec, seats: design.spec.seats - 1 }) : design.spec;
-  return { ...design, spec, slots: design.slots.filter(s => s.slotId !== slotId) };
+  return design.slots.some(s => s.slotId === slotId)
+    ? syncSpecFromSlots({ ...design, slots: design.slots.filter(s => s.slotId !== slotId) }) : design;
 }
 
 export function toggleSafetyRule(design: WorkbenchDesign, ruleId: string): WorkbenchDesign {

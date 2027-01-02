@@ -3,23 +3,22 @@ import type { EngineSpec } from '../contracts/hardware.ts';
 import type { TechDisciplineId } from '../contracts/program.ts';
 import type { EngineQualification, SavedComponentEntry } from '../contracts/session.ts';
 import type { FlightTelemetrySample } from '../contracts/sim.ts';
+import type { WorkbenchDesign } from '../contracts/workbench.ts';
 import type { SiteId } from '../contracts/world.ts';
+import type { ScienceRegimeId } from '../data/science.ts';
 import { DISCIPLINES, TECH_TREE, type Discipline } from '../data/tech.ts';
-import { EARTH_BODY, LAUNCH_SITES, STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
+import { EARTH_BODY, STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
 import { analyzeEngine } from './engineArchitect.ts';
 import {
-  assignCrewToMission, createInitialHeritageState, deserializeHeritageState,
-  recordCrewFlightOutcome, retireCraftToHall,
-  type HeritageState, type RetireCraftInput,
+  createInitialHeritageState, deserializeHeritageState, recordCrewFlightOutcome,
+  type HeritageState,
 } from './crew.ts';
 import { masteryPoints, type Anomaly, type ProgramState } from './progression.ts';
 import {
-  createInitialKnowledgeState, recordFlightKnowledge, SCIENCE_REGIME_IDS, type KnowledgeState,
+  createInitialKnowledgeState, migrateKnowledgeState, recordFlightExposure, recordFlightKnowledge,
+  type KnowledgeState,
 } from './simFidelity.ts';
-import {
-  advanceSpaceport, createSpaceport, placeFacility, storePropellant,
-  type Facility, type SpaceportState,
-} from './spaceport.ts';
+import { type SpaceportState } from './spaceport.ts';
 
 export const START_EPOCH_MS = Date.UTC(1951, 0, 1);
 export const DAY_SEC = 86_400;
@@ -34,11 +33,15 @@ export interface TestStandRunResult {
   readonly startupReliability: number; readonly burnReliability120S: number; readonly failureProbability120S: number;
   readonly masteryEarned: Readonly<Partial<Record<TechDisciplineId, number>>>;
 }
+export type FlightOutcome = 'recovered' | 'anomaly-survived' | 'lost';
 export interface FlightDebriefInput {
   readonly craftName: string; readonly siteId: SiteId; readonly durationSec: number;
   readonly peakAltitudeM: number; readonly peakMach: number;
   readonly peakDynamicPressurePa: number; readonly peakGLoad: number;
   readonly telemetrySamples?: readonly FlightTelemetrySample[]; readonly anomalyCause?: string;
+  readonly crewed?: boolean; readonly outcome?: FlightOutcome;
+  readonly regimeExposureSec?: Partial<Record<ScienceRegimeId, number>>;
+  readonly regimeSampleCount?: number;
 }
 export interface TechUnlockResult { readonly ok: boolean; readonly reason?: string; }
 
@@ -161,33 +164,6 @@ export function isValidProgramState(v: unknown): v is ProgramState {
   return DISCIPLINES.every((d) => typeof levels[d] === 'number' && Number.isInteger(levels[d]) && levels[d] >= 1);
 }
 
-const STARTER_TANK_CAPACITY = {
-  lox: 120_000, 'rp-1': 60_000, lh2: 20_000, methane: 40_000, 'jet-a': 50_000, ethanol: 30_000,
-} as const;
-
-export function createStarterCapeSpaceport(): SpaceportState {
-  const def = LAUNCH_SITES.cape;
-  const base = createSpaceport({ siteId: def.id, bodyId: 'earth', latDeg: def.latDeg, lonDeg: def.lonDeg });
-  const starter: readonly Facility[] = [
-    { id: 'vab-1', type: 'vab', xM: -260, zM: 0 },
-    { id: 'hangar-1', type: 'hangar', xM: -260, zM: 140 },
-    { id: 'habitat-1', type: 'habitat', xM: -400, zM: 70 },
-    { id: 'dsn-1', type: 'dsn-dish', xM: -380, zM: -130 },
-    { id: 'power-1', type: 'power-tower', xM: -140, zM: -120 },
-    { id: 'farm-1', type: 'tank-farm', xM: -40, zM: 0, capacityKg: STARTER_TANK_CAPACITY },
-    { id: 'pad-1', type: 'launch-pad', class: 'light', xM: 260, zM: 0, farmId: 'farm-1' },
-    { id: 'stand-1', type: 'test-stand', class: 'light', xM: 120, zM: -240, farmId: 'farm-1' },
-    { id: 'runway-1', type: 'runway', class: 'medium', xM: -120, zM: 320, farmId: 'farm-1' },
-    { id: 'crawler-1', type: 'crawlerway', assemblyId: 'vab-1', padId: 'pad-1', xM: 0, zM: 0 },
-  ];
-  let site = advanceSpaceport(starter.reduce(placeFacility, base), 90);
-  site = storePropellant(site, 'farm-1', 'lox', 45_000);
-  site = storePropellant(site, 'farm-1', 'rp-1', 22_000);
-  site = storePropellant(site, 'farm-1', 'jet-a', 18_000);
-  site = storePropellant(site, 'farm-1', 'ethanol', 9_000);
-  return site;
-}
-
 export function isValidSpaceportState(v: unknown): v is SpaceportState {
   return isObj(v) && typeof v.siteId === 'string' && v.siteId.trim().length > 0
     && (v.bodyId === 'earth' || v.bodyId === 'moon' || v.bodyId === 'mars')
@@ -196,25 +172,25 @@ export function isValidSpaceportState(v: unknown): v is SpaceportState {
     && Number.isFinite(v.cargoKg) && Number.isFinite(v.isruKgPerKWh);
 }
 
-export function isValidKnowledgeState(v: unknown): v is KnowledgeState {
-  if (!isObj(v) || !isObj(v.regimes) || !Number.isFinite(v.totalSamplesRecorded)) return false;
-  return SCIENCE_REGIME_IDS.every((id) => {
-    const regime = (v.regimes as Record<string, unknown>)[id];
-    return isObj(regime) && regime.regimeId === id && Number.isFinite(regime.uncertaintyPct)
-      && Number.isFinite(regime.exposure) && Number.isFinite(regime.sampleCount);
-  });
-}
-
 export function migrateHeritageState(raw: unknown): HeritageState {
   if (!isObj(raw)) return createInitialHeritageState();
   return deserializeHeritageState(JSON.stringify({ version: 1, ...raw }));
+}
+
+function isWorkbenchDesign(v: unknown): v is WorkbenchDesign {
+  return isObj(v) && typeof v.id === 'string' && typeof v.name === 'string'
+    && typeof v.templateId === 'string' && isObj(v.spec) && Array.isArray(v.slots)
+    && isObj(v.buses) && Array.isArray(v.rules);
 }
 
 export function migrateSavedComponents(raw: unknown): SavedComponentEntry[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((item) => {
     if (!isObj(item) || typeof item.id !== 'string' || typeof item.name !== 'string') return [];
-    return [{ id: item.id, name: item.name, spec: item.spec ?? null, design: item.design ?? item }];
+    const design = isWorkbenchDesign(item.design) ? item.design : isWorkbenchDesign(item) ? item : null;
+    if (!design) return [];
+    const { evaluation: _evaluation, ...stored } = design as WorkbenchDesign & { evaluation?: unknown };
+    return [{ id: item.id, name: item.name, design: stored }];
   });
 }
 
@@ -226,8 +202,13 @@ export function applySlice2FlightUpdates(
   calendarDate: string,
 ): { knowledge: KnowledgeState; heritage: HeritageState } {
   const samples = input.telemetrySamples ?? [];
+  const nextKnowledge = input.regimeExposureSec
+    ? recordFlightExposure(knowledge, input.regimeExposureSec, input.regimeSampleCount ?? samples.length)
+    : recordFlightKnowledge(knowledge, samples);
+  if (!input.crewed) return { knowledge: nextKnowledge, heritage };
+  const outcome = input.outcome ?? (input.anomalyCause?.trim() ? 'anomaly-survived' : 'recovered');
   return {
-    knowledge: recordFlightKnowledge(knowledge, samples),
+    knowledge: nextKnowledge,
     heritage: recordCrewFlightOutcome(heritage, {
       crewIds: heritage.assignedCrewIds,
       missionTitle: milestonesHit[0] ?? `${input.craftName} Flight`,
@@ -238,28 +219,23 @@ export function applySlice2FlightUpdates(
       peakAltitudeM: input.peakAltitudeM,
       peakGLoad: input.peakGLoad,
       milestones: milestonesHit,
-      anomalySurvived: Boolean(input.anomalyCause?.trim()),
+      anomalySurvived: outcome === 'anomaly-survived',
+      fatalLoss: outcome === 'lost',
+      ...(outcome === 'lost' && input.anomalyCause ? { fatalCause: input.anomalyCause } : {}),
     }),
   };
 }
 
-export function assignSessionCrew(heritage: HeritageState, crewIds: readonly string[]): HeritageState {
-  return assignCrewToMission(heritage, crewIds);
-}
-
-export function retireSessionCraft(heritage: HeritageState, input: RetireCraftInput): HeritageState {
-  return retireCraftToHall(heritage, input);
-}
-
 export function normalizeSavedComponent(entry: {
-  readonly id?: string; readonly name: string; readonly spec?: unknown; readonly design?: unknown;
+  readonly id?: string; readonly name: string; readonly design: WorkbenchDesign;
 }): SavedComponentEntry {
   const name = entry.name.trim();
   if (!name) throw new RangeError('Component name is required');
-  const id = entry.id?.trim() || `comp-${slugify(name)}`;
-  return { id, name, spec: entry.spec ?? null, design: structuredClone(entry.design ?? entry.spec ?? null) };
+  const design = structuredClone(entry.design);
+  const id = entry.id?.trim() || design.id.trim() || `comp-${Date.now()}-${slugify(name)}`;
+  return { id, name, design: { ...design, id, name } };
 }
 
 export {
-  createInitialHeritageState, createInitialKnowledgeState,
+  createInitialHeritageState, createInitialKnowledgeState, migrateKnowledgeState,
 };

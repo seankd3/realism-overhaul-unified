@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { Mesh, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu';
 import { getMaterial } from '../../src/hardware/materials.ts';
 import {
-  connections, createSpaceport, PRICE_PER_KG, type GroundFluid,
+  connections, createSpaceport, PRICE_PER_KG, purchasePropellant, type GroundFluid,
 } from '../../src/program/spaceport.ts';
 import {
-  buildCandidateFacility, buyPropellant, CATALOG_BY_KEY, commitPlacement,
+  buildCandidateFacility, CATALOG_BY_KEY, commitPlacement,
   createStarterSpaceport, fastForwardConstruction, getMaxPurchasableKg, getPadReadiness,
   getSpaceportLinks, previewPlacement, SpaceportBuilderScene,
 } from '../../src/facilities/spaceportBuilder/index.ts';
@@ -146,7 +146,7 @@ describe('Spaceport Builder state & validation', () => {
     for (const [fluid, kg] of fluids) {
       const beforeStock = site.farms['farm-1']?.[fluid] ?? 0;
       const beforeFunds = funds;
-      const res = buyPropellant(site, 'farm-1', fluid, kg, funds);
+      const res = purchasePropellant(site, 'farm-1', fluid, kg, funds);
       expect(res.cost).toBeCloseTo(kg * PRICE_PER_KG[fluid], 6);
       expect(res.funds).toBeCloseTo(beforeFunds - res.cost, 6);
       expect(res.site.farms['farm-1']?.[fluid]).toBeCloseTo(beforeStock + kg, 6);
@@ -156,8 +156,8 @@ describe('Spaceport Builder state & validation', () => {
 
     const maxLox = getMaxPurchasableKg(site, 'farm-1', 'lox', funds);
     expect(maxLox).toBeGreaterThan(0);
-    expect(() => buyPropellant(site, 'farm-1', 'lox', maxLox + 50_000, 10_000_000)).toThrow(/capacity/);
-    expect(() => buyPropellant(site, 'farm-1', 'lh2', 1000, 50)).toThrow(/funds/);
+    expect(() => purchasePropellant(site, 'farm-1', 'lox', maxLox + 50_000, 10_000_000)).toThrow(/capacity/);
+    expect(() => purchasePropellant(site, 'farm-1', 'lh2', 1000, 50)).toThrow(/funds/);
 
     const loxBefore = site.farms['farm-1']!.lox!;
     const afterBoil = fastForwardConstruction(site, 10);

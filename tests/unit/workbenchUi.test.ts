@@ -4,13 +4,17 @@ import { MATERIAL_IDS } from '../../src/data/materials.ts';
 import { BASE_CAPABILITIES, type ProgramCapabilities } from '../../src/data/tech.ts';
 import { getMaterial } from '../../src/hardware/materials.ts';
 import { evaluateWorkbenchComponent, recordWorkbenchTest } from '../../src/program/workbench.ts';
+import { GameSession } from '../../src/program/session.ts';
 import {
   addModuleToRail,
   createWorkbenchDesign,
+  deriveRailBase,
   evaluateWorkbenchDesign,
+  mintSavedComponentId,
   moveSlotToRail,
   removeSlot,
   sanitizeWorkbenchSpec,
+  syncSpecFromSlots,
   toggleSafetyRule,
   updateSlotOffset,
   WORKBENCH_TEMPLATE_LIST,
@@ -142,6 +146,49 @@ describe('Component Workbench Model & Physics Parity', () => {
     expect(afterRemove.slots.length).toBe(shielded.slots.length - 1);
   });
 
+  it('keeps battery and oxygen mass exact after five add/remove cycles and drops seats to zero', () => {
+    let design = createWorkbenchDesign('mercury-capsule');
+    const battery0 = design.spec.batteryKg;
+    const oxygen0 = design.spec.oxygenKg;
+    for (let i = 0; i < 5; i++) {
+      design = addModuleToRail(design, 'battery', 'dorsal');
+      design = addModuleToRail(design, 'o2-tank', 'starboard');
+      const batt = design.slots.filter(s => s.kind === 'battery').at(-1)!;
+      const o2 = design.slots.filter(s => s.kind === 'o2-tank').at(-1)!;
+      design = removeSlot(design, batt.slotId);
+      design = removeSlot(design, o2.slotId);
+    }
+    expect(design.spec.batteryKg).toBe(battery0);
+    expect(design.spec.oxygenKg).toBe(oxygen0);
+
+    const seat = design.slots.find(s => s.kind === 'crew-seat')!;
+    design = removeSlot(design, seat.slotId);
+    expect(design.spec.seats).toBe(0);
+  });
+
+  it('saves two variants from one template without overwrite and reloads both', () => {
+    const session = new GameSession();
+    let first = createWorkbenchDesign('mercury-capsule');
+    first = addModuleToRail(first, 'battery', 'dorsal');
+    first = { ...first, id: mintSavedComponentId(first.name), name: 'Mercury Batt A' };
+    let second = createWorkbenchDesign('mercury-capsule');
+    second = addModuleToRail(second, 'o2-tank', 'starboard');
+    second = { ...second, id: mintSavedComponentId(first.name), name: 'Mercury O2 B' };
+    expect(first.id).not.toBe(second.id);
+    session.saveComponent({ id: first.id, name: first.name, design: first });
+    session.saveComponent({ id: second.id, name: second.name, design: second });
+    const saved = session.getSavedComponents();
+    expect(saved).toHaveLength(2);
+    expect(saved.map(s => s.id).sort()).toEqual([first.id, second.id].sort());
+    expect(saved.find(s => s.id === first.id)?.design.spec.batteryKg).toBe(first.spec.batteryKg);
+    expect(saved.find(s => s.id === second.id)?.design.spec.oxygenKg).toBe(second.spec.oxygenKg);
+
+    // Lowering flight computers to 1 via spec update stays at 1 even with an avionics slot on the rail
+    const oneCompSpec = sanitizeWorkbenchSpec({ ...first.spec, computers: 1 });
+    const oneComp = syncSpecFromSlots({ ...first, spec: oneCompSpec, railBase: deriveRailBase(oneCompSpec, first.slots) });
+    expect(oneComp.spec.computers).toBe(1);
+  });
+
   it('evaluates 3-bus redundancy vs single-point-failure checks and bus mass/power draw', () => {
     const base = createWorkbenchDesign('mercury-capsule');
     const redundant = evaluateWorkbenchDesign(base, BASE_CAPABILITIES);
@@ -212,6 +259,29 @@ describe('3D Cutaway WorkbenchScene', () => {
         const meshes = assertZeroNaNVertices(scene);
         expect(meshes).toBeGreaterThan(8);
         expect(Boolean(scene.getObjectByName('hull-inner-liner'))).toBe(mode === 'cutaway');
+        if (mode === 'cutaway') {
+          const walls: THREE.Mesh[] = [];
+          scene.traverse(obj => { if (obj instanceof THREE.Mesh && obj.name === 'cutaway-wall-thickness') walls.push(obj); });
+          expect(walls).toHaveLength(2);
+          const outerMesh = scene.getObjectByName('hull-outer') as THREE.Mesh;
+          const outerPos = outerMesh.geometry.getAttribute('position');
+          for (const wall of walls) {
+            const wPos = wall.geometry.getAttribute('position');
+            // Every outer-edge vertex of the cutaway strip must coincide with a LatheGeometry outer vertex
+            for (let vi = 0; vi < wPos.count; vi += 2) {
+              let bestDist = Infinity;
+              for (let oi = 0; oi < outerPos.count; oi++) {
+                const d = Math.hypot(
+                  wPos.getX(vi) - outerPos.getX(oi),
+                  wPos.getY(vi) - outerPos.getY(oi),
+                  wPos.getZ(vi) - outerPos.getZ(oi),
+                );
+                if (d < bestDist) bestDist = d;
+              }
+              expect(bestDist).toBeLessThan(1e-5);
+            }
+          }
+        }
       }
     }
 

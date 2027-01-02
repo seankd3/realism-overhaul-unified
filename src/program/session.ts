@@ -7,24 +7,29 @@ import type {
 import { SOUNDING_0, XPLANE_0 } from '../data/craft.ts';
 import { DISCIPLINES, TECH_TREE, type ProgramCapabilities } from '../data/tech.ts';
 import { analyzeEngine, designKey, runStaticFire } from './engineArchitect.ts';
-import type { HeritageState, RetireCraftInput } from './crew.ts';
+import { assignCrewToMission, retireCraftToHall, type HeritageState, type RetireCraftInput } from './crew.ts';
 import {
   createInitialProgramState, investigateAnomaly, masteryPoints, recordDiscovery, recordFlight,
   recordStaticFire, research, resolveCapabilities, scientificDiscovery,
   type Anomaly, type ProgramState, type StaticFireRecord,
 } from './progression.ts';
 import type { KnowledgeState } from './simFidelity.ts';
-import type { SpaceportState } from './spaceport.ts';
+import { migrateKnowledgeState } from './simFidelity.ts';
 import {
-  applySlice2FlightUpdates, assertRunnable, assignSessionCrew, classifyAnomaly,
-  createInitialHeritageState, createInitialKnowledgeState, createStarterCapeSpaceport,
-  DAY_SEC, engineDesignToSpec, formatDate, isAirborneSample, isObj, isValidKnowledgeState,
+  advanceSpaceport, createStarterCapeSpaceport, facilityCostFunds, placeFacility, purchasePropellant,
+  type Facility, type GroundFluid, type SpaceportState,
+} from './spaceport.ts';
+import {
+  applySlice2FlightUpdates, assertRunnable, classifyAnomaly,
+  createInitialHeritageState, createInitialKnowledgeState,
+  DAY_SEC, engineDesignToSpec, formatDate, isAirborneSample, isObj,
   isValidProgramState, isValidSpaceportState, LAB_COST, MILESTONES, masteryDelta,
   migrateHeritageState, migrateSavedComponents, normalizeSavedComponent, parseTechTarget,
-  qualificationFor, retireSessionCraft, SCHEMA_VERSION, slugify, STARTER_ENGINES,
+  qualificationFor, SCHEMA_VERSION, slugify, STARTER_ENGINES,
   hitAtmoMach,
   type FlightDebriefInput, type TechUnlockResult, type TestStandOutcome, type TestStandRunResult,
 } from './sessionState.ts';
+import type { WorkbenchDesign } from '../contracts/workbench.ts';
 
 export {
   engineDesignToSpec, STARTER_ENGINES,
@@ -61,7 +66,9 @@ export class GameSession {
   }
 
   private advanceDays(days: number): void {
+    if (!Number.isFinite(days) || days < 0) throw new RangeError('Invalid calendar advance');
     this.programState = { ...this.programState, epochSec: this.programState.epochSec + days * DAY_SEC };
+    this.spaceport = advanceSpaceport(this.spaceport, days);
   }
   getProgramState(): ProgramState { return this.programState; }
   getCapabilities(): ProgramCapabilities { return resolveCapabilities(this.programState); }
@@ -84,18 +91,39 @@ export class GameSession {
     };
   }
 
-  updateSpaceport(site: SpaceportState, fundsDelta?: number): SpaceportState {
+  updateSpaceport(site: SpaceportState): SpaceportState {
     if (!isValidSpaceportState(site)) throw new RangeError('Invalid spaceport state');
     this.spaceport = structuredClone(site);
-    if (fundsDelta !== undefined) {
-      if (!Number.isFinite(fundsDelta)) throw new RangeError('Invalid funds delta');
-      this.programState = { ...this.programState, funds: this.programState.funds + fundsDelta };
-    }
     return this.getSpaceport();
   }
 
+  private spaceportCommandResult() {
+    return { site: this.getSpaceport(), funds: this.programState.funds, calendarDate: formatDate(this.programState.epochSec) };
+  }
+
+  buildSpaceportFacility(facility: Facility, costFunds?: number): { site: SpaceportState; funds: number; calendarDate: string } {
+    const cost = costFunds ?? facilityCostFunds(facility.type, 'class' in facility ? facility.class : undefined);
+    if (!Number.isFinite(cost) || cost < 0) throw new RangeError('Invalid facility cost');
+    if (this.programState.funds < cost) throw new RangeError(`Insufficient funds: requires $${cost.toLocaleString()}`);
+    this.spaceport = placeFacility(this.spaceport, facility);
+    this.programState = { ...this.programState, funds: this.programState.funds - cost };
+    return this.spaceportCommandResult();
+  }
+
+  buySpaceportPropellant(farmId: string, fluid: GroundFluid, kg: number) {
+    const purchased = purchasePropellant(this.spaceport, farmId, fluid, kg, this.programState.funds);
+    this.spaceport = purchased.site;
+    this.programState = { ...this.programState, funds: purchased.funds };
+    return this.spaceportCommandResult();
+  }
+
+  waitDays(days: number) {
+    this.advanceDays(days);
+    return this.spaceportCommandResult();
+  }
+
   assignCrew(crewIds: readonly string[]): HeritageState {
-    this.heritage = assignSessionCrew(this.heritage, crewIds);
+    this.heritage = assignCrewToMission(this.heritage, crewIds);
     return this.getHeritage();
   }
 
@@ -103,7 +131,7 @@ export class GameSession {
     const craft = this.getActiveCraft();
     const debrief = this.lastDebrief;
     const assigned = this.heritage.roster.filter((a) => this.heritage.assignedCrewIds.includes(a.id));
-    this.heritage = retireSessionCraft(this.heritage, {
+    this.heritage = retireCraftToHall(this.heritage, {
       craftName: overrides.craftName ?? craft.name,
       missionTitle: overrides.missionTitle ?? debrief?.craftName ?? `${craft.name} Record Flight`,
       retiredDate: overrides.retiredDate ?? formatDate(this.programState.epochSec),
@@ -118,14 +146,8 @@ export class GameSession {
     return this.getHeritage();
   }
 
-  saveWorkbenchComponent(entry: {
-    readonly id?: string; readonly name: string; readonly spec?: unknown; readonly design?: unknown;
-  }): SavedComponentEntry {
-    return this.saveComponent(entry);
-  }
-
   saveComponent(entry: {
-    readonly id?: string; readonly name: string; readonly spec?: unknown; readonly design?: unknown;
+    readonly id?: string; readonly name: string; readonly design: WorkbenchDesign;
   }): SavedComponentEntry {
     const saved = normalizeSavedComponent(entry);
     const idx = this.savedComponents.findIndex((c) => c.id === saved.id);
@@ -331,7 +353,7 @@ export class GameSession {
       s.achievedMilestones = new Set(Array.isArray(p.achievedMilestones) ? p.achievedMilestones.filter((m): m is string => typeof m === 'string') : []);
       s.flightCount = typeof p.flightCount === 'number' && Number.isInteger(p.flightCount) && p.flightCount >= 0 ? p.flightCount : 0;
       s.spaceport = isValidSpaceportState(p.spaceport) ? structuredClone(p.spaceport) : createStarterCapeSpaceport();
-      s.knowledge = isValidKnowledgeState(p.knowledge) ? structuredClone(p.knowledge) : createInitialKnowledgeState();
+      s.knowledge = migrateKnowledgeState(p.knowledge);
       s.heritage = migrateHeritageState(p.heritage);
       s.savedComponents = migrateSavedComponents(p.savedComponents);
       return s;

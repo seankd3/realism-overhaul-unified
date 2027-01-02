@@ -32,6 +32,21 @@ function buildHullProfile(shape: WorkbenchDesign['spec']['shape'], r: number, h:
   ];
 }
 
+function buildCutawayStrip(outer: readonly THREE.Vector2[], inner: readonly THREE.Vector2[], ang: number): THREE.BufferGeometry {
+  const s = Math.sin(ang), c = Math.cos(ang), n = Math.min(outer.length, inner.length);
+  const pos: number[] = [], idx: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const o = outer[i]!, inn = inner[i]!;
+    pos.push(o.x * s, o.y, o.x * c, inn.x * s, inn.y, inn.x * c);
+    if (i < n - 1) idx.push(2 * i, 2 * i + 1, 2 * (i + 1), 2 * i + 1, 2 * (i + 1) + 1, 2 * (i + 1));
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 export interface WorkbenchSceneOptions {
   readonly scene: THREE.Scene; readonly camera: THREE.PerspectiveCamera; readonly canvas: HTMLElement;
   readonly onSelectSlot?: (slotId: string | null) => void; readonly onSelectRail?: (rail: RailId) => void;
@@ -75,7 +90,7 @@ export class WorkbenchScene {
       water: this.trackMat(new THREE.MeshStandardMaterial({ color: 0x2d94bf, roughness: 0.28, metalness: 0.15, transparent: true, opacity: 0.85 })),
       mfd: this.trackMat(new THREE.MeshBasicMaterial({ color: 0x4be3ff })),
       led: this.trackMat(new THREE.MeshBasicMaterial({ color: 0x89e8bc })),
-      flange: this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd7c08a, roughness: 0.28, metalness: 0.82 })),
+      flange: this.trackMat(new THREE.MeshStandardMaterial({ color: 0xd7c08a, roughness: 0.28, metalness: 0.82, side: THREE.DoubleSide })),
       seat: this.trackMat(new THREE.MeshStandardMaterial({ color: 0x2a3138, roughness: 0.62, metalness: 0.18 })),
     };
     this.setupBayAndLights();
@@ -141,17 +156,18 @@ export class WorkbenchScene {
     const r = spec.diameterM * 0.5, h = spec.lengthM;
     const arc = viewMode === 'cutaway' ? CUTAWAY_ARC : Math.PI * 2, start = viewMode === 'cutaway' ? CUTAWAY_START : 0;
     const scaleLifting = (m: THREE.Object3D) => { if (spec.shape === 'lifting-body') m.scale.set(1.12, 1, 0.72); };
-    const outer = new THREE.Mesh(new THREE.LatheGeometry(buildHullProfile(spec.shape, r, h, 1), 38, start, arc), viewMode === 'xray' ? this.mats.xray : getMaterial(spec.alloy));
+    const outerProfile = buildHullProfile(spec.shape, r, h, 1);
+    const outer = new THREE.Mesh(new THREE.LatheGeometry(outerProfile, 38, start, arc), viewMode === 'xray' ? this.mats.xray : getMaterial(spec.alloy));
     outer.name = 'hull-outer'; outer.castShadow = viewMode !== 'xray'; outer.receiveShadow = true; scaleLifting(outer); this.dynamicGroup.add(outer);
     if (viewMode === 'cutaway') {
-      const inner = new THREE.Mesh(new THREE.LatheGeometry(buildHullProfile(spec.shape, r, h, 0.94).reverse(), 38, start, arc), getMaterial('al-bare'));
+      const innerProfile = buildHullProfile(spec.shape, r, h, 0.94);
+      const inner = new THREE.Mesh(new THREE.LatheGeometry([...innerProfile].reverse(), 38, start, arc), getMaterial('al-bare'));
       inner.name = 'hull-inner-liner'; scaleLifting(inner); this.dynamicGroup.add(inner);
       for (const ang of [start, start + arc]) {
-        const flange = new THREE.Mesh(new THREE.BoxGeometry(r * 1.02, h * 0.98, 0.028), this.mats.flange);
-        flange.name = 'cutaway-rim-flange'; flange.position.set(Math.cos(ang) * r * 0.48, h * 0.5, Math.sin(ang) * r * 0.48);
-        flange.rotation.y = -ang; scaleLifting(flange); this.dynamicGroup.add(flange);
-        const lip = new THREE.Mesh(new THREE.BoxGeometry(r * 1.04, h * 0.98, 0.012), getMaterial('stainless'));
-        lip.position.copy(flange.position); lip.rotation.y = flange.rotation.y; scaleLifting(lip); this.dynamicGroup.add(lip);
+        const wall = new THREE.Mesh(buildCutawayStrip(outerProfile, innerProfile, ang), this.mats.flange);
+        wall.name = 'cutaway-wall-thickness';
+        scaleLifting(wall);
+        this.dynamicGroup.add(wall);
       }
     }
     if (spec.heatshieldMm > 0) {
@@ -165,7 +181,7 @@ export class WorkbenchScene {
     for (const frac of [0.22, 0.52, 0.78]) {
       const rr = spec.shape === 'conical' ? r * (1 - 0.62 * frac) * 0.94 : spec.shape === 'spherical' ? Math.max(0.18, Math.sin(frac * Math.PI) * r * 0.94) : r * 0.94;
       const rib = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.016, 8, 32, arc), getMaterial('nozzle-alloy'));
-      rib.rotation.set(Math.PI / 2, 0, -start); rib.position.y = h * frac; this.dynamicGroup.add(rib);
+      rib.rotation.set(-Math.PI / 2, 0, start - Math.PI / 2); rib.position.y = h * frac; scaleLifting(rib); this.dynamicGroup.add(rib);
     }
   }
 

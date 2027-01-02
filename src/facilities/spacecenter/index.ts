@@ -69,6 +69,7 @@ export function createSpaceCenterWorkspace(
     snapshot: currentSnapshot,
     onSelectFacility: navigateFacility,
     onOpenShowroom: () => options.onNavigate(resolveShowroomRoute(options.time)),
+    onNavigate: options.onNavigate,
     onToggleTime: () => {
       const nextTime: TimeOfDay = options.time === 'day' ? 'twilight' : 'day';
       options.onNavigate({

@@ -1,16 +1,12 @@
-import type { FlightTelemetrySample } from '../contracts/sim.ts';
-import type { BodyId } from '../contracts/world.ts';
-import { EARTH_BODY } from '../data/worlds.ts';
+import {
+  SCIENCE_REGIME_IDS,
+  sampleRegimeExcitation,
+  type KnowledgeTelemetrySample,
+  type ScienceRegimeId,
+} from '../data/science.ts';
 
-export type ScienceRegimeId =
-  | 'earth-lower-atmo'
-  | 'transonic-aero'
-  | 'earth-upper-atmo'
-  | 'hypersonic-heating'
-  | 'orbital-environment'
-  | 'lunar-surface'
-  | 'mars-entry-atmo'
-  | 'deep-space-rad';
+export type { KnowledgeTelemetrySample, ScienceRegimeId };
+export { SCIENCE_REGIME_IDS, sampleRegimeExcitation };
 
 export type RegimeStatus = 'UNMEASURED' | 'PARTIAL' | 'MEASURED' | 'VERIFIED';
 
@@ -24,23 +20,22 @@ export interface ScienceRegimeMeta {
   readonly sensorAdvice: string;
 }
 
+/** Raw measured facts only. Uncertainty and confidence are derived on read. */
 export interface RegimeKnowledge {
   readonly regimeId: ScienceRegimeId;
-  readonly confidence: number;
+  readonly exposureSec: number;
+  readonly samples: number;
+}
+
+export interface RegimeMetrics {
   readonly uncertaintyPct: number;
-  readonly exposure: number;
-  readonly sampleCount: number;
+  readonly confidence: number;
+  readonly status: RegimeStatus;
 }
 
 export interface KnowledgeState {
   readonly regimes: Readonly<Record<ScienceRegimeId, RegimeKnowledge>>;
   readonly totalSamplesRecorded: number;
-}
-
-export interface KnowledgeTelemetrySample extends FlightTelemetrySample {
-  readonly dtSec?: number;
-  readonly bodyId?: BodyId | 'mars' | 'deep-space';
-  readonly radiationFlux?: number;
 }
 
 export interface RegimeSummary {
@@ -81,17 +76,6 @@ export interface SimPerturbationSet {
 
 export const MIN_UNCERTAINTY_PCT = 1;
 const MAX_BASELINE_UNCERTAINTY_PCT = 75;
-
-export const SCIENCE_REGIME_IDS: readonly ScienceRegimeId[] = [
-  'earth-lower-atmo',
-  'transonic-aero',
-  'earth-upper-atmo',
-  'hypersonic-heating',
-  'orbital-environment',
-  'lunar-surface',
-  'mars-entry-atmo',
-  'deep-space-rad',
-];
 
 export const SCIENCE_REGIME_META: Readonly<Record<ScienceRegimeId, ScienceRegimeMeta>> = {
   'earth-lower-atmo': {
@@ -152,137 +136,119 @@ export function classifyRegimeStatus(uncertaintyPct: number): RegimeStatus {
   return 'UNMEASURED';
 }
 
-function makeRegimeKnowledge(id: ScienceRegimeId, exposure: number, sampleCount: number): RegimeKnowledge {
-  const meta = SCIENCE_REGIME_META[id];
-  const safeExposure = Math.max(0, exposure);
-  const raw =
-    meta.minUncertaintyPct +
-    (meta.baselineUncertaintyPct - meta.minUncertaintyPct) * Math.exp(-safeExposure / meta.exposureScale);
-  const uncertaintyPct = round2(clamp(raw, meta.minUncertaintyPct, meta.baselineUncertaintyPct));
-  return {
-    regimeId: id,
-    confidence: uncertaintyToConfidence(uncertaintyPct),
-    uncertaintyPct,
-    exposure: round2(safeExposure),
-    sampleCount,
-  };
+function rawExposure(entry: RegimeKnowledge | Record<string, unknown> | undefined): number {
+  if (!entry) return 0;
+  const rec = entry as Record<string, unknown>;
+  const value = rec.exposureSec ?? rec.exposure;
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
-/** 1951 program baseline: lower atmosphere measured, upper/supersonic/space regimes highly uncertain. */
+function rawSamples(entry: RegimeKnowledge | Record<string, unknown> | undefined): number {
+  if (!entry) return 0;
+  const rec = entry as Record<string, unknown>;
+  const value = rec.samples ?? rec.sampleCount;
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+}
+
+export function getRegimeMetrics(state: KnowledgeState, id: ScienceRegimeId): RegimeMetrics {
+  const meta = SCIENCE_REGIME_META[id];
+  const exposure = rawExposure(state.regimes[id]);
+  const raw = meta.minUncertaintyPct
+    + (meta.baselineUncertaintyPct - meta.minUncertaintyPct) * Math.exp(-exposure / meta.exposureScale);
+  const uncertaintyPct = round2(clamp(raw, meta.minUncertaintyPct, meta.baselineUncertaintyPct));
+  return { uncertaintyPct, confidence: uncertaintyToConfidence(uncertaintyPct), status: classifyRegimeStatus(uncertaintyPct) };
+}
+
+function makeRegimeKnowledge(id: ScienceRegimeId, exposureSec: number, samples: number): RegimeKnowledge {
+  return { regimeId: id, exposureSec: round2(Math.max(0, exposureSec)), samples: Math.max(0, Math.round(samples)) };
+}
+
 export function createInitialKnowledgeState(): KnowledgeState {
   const regimes = {} as Record<ScienceRegimeId, RegimeKnowledge>;
   for (const id of SCIENCE_REGIME_IDS) regimes[id] = makeRegimeKnowledge(id, 0, 0);
   return { regimes, totalSamplesRecorded: 0 };
 }
 
-/** Fully verified (±1%) science baseline across all 8 aerospace regimes. */
 export function createVerifiedKnowledgeState(): KnowledgeState {
   const regimes = {} as Record<ScienceRegimeId, RegimeKnowledge>;
   for (const id of SCIENCE_REGIME_IDS) {
-    const meta = SCIENCE_REGIME_META[id];
-    regimes[id] = {
-      regimeId: id, confidence: 1, uncertaintyPct: meta.minUncertaintyPct,
-      exposure: meta.exposureScale * 10, sampleCount: 500,
-    };
+    regimes[id] = makeRegimeKnowledge(id, SCIENCE_REGIME_META[id].exposureScale * 10, 500);
   }
   return { regimes, totalSamplesRecorded: 4000 };
 }
 
-function sampleRegimeExcitation(sample: KnowledgeTelemetrySample): Partial<Record<ScienceRegimeId, number>> {
-  const out: Partial<Record<ScienceRegimeId, number>> = {};
-  const body = sample.bodyId ?? 'earth';
-  if (body === 'moon') { out['lunar-surface'] = 1.0; return out; }
-  if (body === 'mars') { out['mars-entry-atmo'] = 1.0; return out; }
-  if (body === 'deep-space') { out['deep-space-rad'] = 1.0; return out; }
-
-  if (
-    sample.onGround || sample.clampsAttached ||
-    sample.phase === 'pad-clamped' || sample.phase === 'runway' || sample.phase === 'landed'
-  ) return out;
-
-  const alt = Number.isFinite(sample.altitudeM) ? sample.altitudeM : 0;
-  const mach = Number.isFinite(sample.mach) ? sample.mach : 0;
-  const q = Number.isFinite(sample.dynamicPressurePa) ? sample.dynamicPressurePa : 0;
-  const heat = Number.isFinite(sample.stagnationHeatFluxWM2) ? sample.stagnationHeatFluxWM2 : 0;
-
-  if (alt >= 200 && alt <= 35_000 && q >= 250) {
-    out['earth-lower-atmo'] = 0.5 + 0.5 * clamp(alt / 25_000, 0, 1);
+export function migrateKnowledgeState(raw: unknown): KnowledgeState {
+  if (!raw || typeof raw !== 'object') return createInitialKnowledgeState();
+  const rec = raw as Record<string, unknown>;
+  if (!rec.regimes || typeof rec.regimes !== 'object') return createInitialKnowledgeState();
+  const regimes = {} as Record<ScienceRegimeId, RegimeKnowledge>;
+  const src = rec.regimes as Record<string, unknown>;
+  for (const id of SCIENCE_REGIME_IDS) {
+    const entry = src[id];
+    if (!entry || typeof entry !== 'object') return createInitialKnowledgeState();
+    regimes[id] = makeRegimeKnowledge(id, rawExposure(entry as RegimeKnowledge), rawSamples(entry as RegimeKnowledge));
   }
-  if (alt > 35_000 && alt <= EARTH_BODY.atmosphereHeightM) {
-    out['earth-upper-atmo'] = alt <= 105_000 ? 1.0 : 0.45;
-  }
-  if (alt < 85_000 && q >= 500 && mach >= 0.75 && mach <= 3.5) {
-    out['transonic-aero'] = mach >= 0.85 && mach <= 2.2 ? 1.0 : 0.65;
-  }
-  if ((mach >= 3.0 && q >= 150) || heat >= 15_000) {
-    out['hypersonic-heating'] = clamp(Math.max((mach - 2.5) / 2.5, heat / 80_000), 0.35, 1.4);
-  }
-  if (alt >= 100_000 || sample.phase === 'orbit') {
-    out['orbital-environment'] = sample.phase === 'orbit' ? 1.4 : 0.55;
-  }
-  if (sample.radiationFlux !== undefined && Number.isFinite(sample.radiationFlux) && sample.radiationFlux > 0) {
-    out['deep-space-rad'] = clamp(sample.radiationFlux, 0.2, 1.5);
-  }
-  return out;
+  const total = typeof rec.totalSamplesRecorded === 'number' && Number.isFinite(rec.totalSamplesRecorded)
+    ? Math.max(0, rec.totalSamplesRecorded) : 0;
+  return { regimes, totalSamplesRecorded: total };
 }
 
-/** Deterministic pure update: flight telemetry narrows uncertainty with diminishing returns toward ±1%. */
+export function recordFlightExposure(
+  state: KnowledgeState,
+  exposureByRegime: Partial<Record<ScienceRegimeId, number>>,
+  sampleCount: number,
+): KnowledgeState {
+  const nextRegimes = { ...state.regimes } as Record<ScienceRegimeId, RegimeKnowledge>;
+  let touched = false;
+  for (const id of SCIENCE_REGIME_IDS) {
+    const dExp = exposureByRegime[id];
+    if (dExp === undefined || !Number.isFinite(dExp) || dExp <= 0) continue;
+    const prev = state.regimes[id];
+    nextRegimes[id] = makeRegimeKnowledge(id, rawExposure(prev) + dExp, rawSamples(prev) + Math.max(1, sampleCount));
+    touched = true;
+  }
+  if (!touched) return state;
+  return { regimes: nextRegimes, totalSamplesRecorded: state.totalSamplesRecorded + Math.max(0, sampleCount) };
+}
+
 export function recordFlightKnowledge(
   state: KnowledgeState,
   telemetrySamples: readonly KnowledgeTelemetrySample[],
 ): KnowledgeState {
   if (telemetrySamples.length === 0) return state;
-
   const exposureDelta: Partial<Record<ScienceRegimeId, number>> = {};
-  const countDelta: Partial<Record<ScienceRegimeId, number>> = {};
   let validSamples = 0;
-
   for (const sample of telemetrySamples) {
     const excitation = sampleRegimeExcitation(sample);
     const keys = Object.keys(excitation) as ScienceRegimeId[];
     if (keys.length === 0) continue;
-
     validSamples++;
     const dt = clamp(sample.dtSec ?? 1.0, 0.02, 5.0);
     for (const id of keys) {
       const weight = excitation[id] ?? 0;
       if (weight <= 0) continue;
       exposureDelta[id] = (exposureDelta[id] ?? 0) + dt * weight;
-      countDelta[id] = (countDelta[id] ?? 0) + 1;
     }
   }
-
   if (validSamples === 0) return state;
-
-  const nextRegimes = { ...state.regimes } as Record<ScienceRegimeId, RegimeKnowledge>;
-  for (const id of SCIENCE_REGIME_IDS) {
-    const dExp = exposureDelta[id];
-    const dCnt = countDelta[id];
-    if (!dExp || !dCnt) continue;
-    const prev = state.regimes[id];
-    nextRegimes[id] = makeRegimeKnowledge(id, prev.exposure + dExp, prev.sampleCount + dCnt);
-  }
-
-  return { regimes: nextRegimes, totalSamplesRecorded: state.totalSamplesRecorded + validSamples };
+  return recordFlightExposure(state, exposureDelta, validSamples);
 }
 
 export function getRegimeSummary(state: KnowledgeState): readonly RegimeSummary[] {
   return SCIENCE_REGIME_IDS.map((id) => {
     const meta = SCIENCE_REGIME_META[id];
-    const entry = state.regimes[id];
-    const status = classifyRegimeStatus(entry.uncertaintyPct);
-    const advice = status === 'VERIFIED'
-      ? `Verified (±${entry.uncertaintyPct.toFixed(1)}%): simulator matches flight telemetry in this regime.`
+    const metrics = getRegimeMetrics(state, id);
+    const advice = metrics.status === 'VERIFIED'
+      ? `Verified (±${metrics.uncertaintyPct.toFixed(1)}%): simulator matches flight telemetry in this regime.`
       : meta.sensorAdvice;
     return {
-      regimeId: id, name: meta.name, shortName: meta.shortName, status,
-      confidence: entry.confidence, uncertaintyPct: entry.uncertaintyPct,
-      baselineUncertaintyPct: meta.baselineUncertaintyPct, sampleCount: entry.sampleCount, advice,
+      regimeId: id, name: meta.name, shortName: meta.shortName, status: metrics.status,
+      confidence: metrics.confidence, uncertaintyPct: metrics.uncertaintyPct,
+      baselineUncertaintyPct: meta.baselineUncertaintyPct, sampleCount: rawSamples(state.regimes[id]), advice,
     };
   });
 }
 
-/** Derives nominal/optimistic/pessimistic physical perturbation envelopes from measured science knowledge. */
 export function computeSimPerturbations(
   knowledge: KnowledgeState,
   maxAltitudeHintM: number,
@@ -298,11 +264,11 @@ export function computeSimPerturbations(
     ? clamp(Math.max((mach - 2.0) / 2.2, (alt - 55_000) / 70_000), 0, 1.0) : 0;
   const wOrbit = alt >= 90_000 ? clamp((alt - 85_000) / 95_000, 0, 0.85) : 0;
 
-  const uLower = knowledge.regimes['earth-lower-atmo'].uncertaintyPct / 100;
-  const uTrans = knowledge.regimes['transonic-aero'].uncertaintyPct / 100;
-  const uUpper = knowledge.regimes['earth-upper-atmo'].uncertaintyPct / 100;
-  const uHyper = knowledge.regimes['hypersonic-heating'].uncertaintyPct / 100;
-  const uOrbit = knowledge.regimes['orbital-environment'].uncertaintyPct / 100;
+  const uLower = getRegimeMetrics(knowledge, 'earth-lower-atmo').uncertaintyPct / 100;
+  const uTrans = getRegimeMetrics(knowledge, 'transonic-aero').uncertaintyPct / 100;
+  const uUpper = getRegimeMetrics(knowledge, 'earth-upper-atmo').uncertaintyPct / 100;
+  const uHyper = getRegimeMetrics(knowledge, 'hypersonic-heating').uncertaintyPct / 100;
+  const uOrbit = getRegimeMetrics(knowledge, 'orbital-environment').uncertaintyPct / 100;
 
   const lowerAtmoDelta = clamp(0.65 * uLower, 0.005, 0.35);
   const upperAtmoDelta = clamp(0.95 * uUpper, 0.008, 0.60);
@@ -354,7 +320,7 @@ export function computeSimPerturbations(
   const activeRegimes: RegimeContribution[] = candidates
     .filter((c) => c.weight > 0.05)
     .map((c) => {
-      const uncertaintyPct = knowledge.regimes[c.regimeId].uncertaintyPct;
+      const uncertaintyPct = getRegimeMetrics(knowledge, c.regimeId).uncertaintyPct;
       return {
         regimeId: c.regimeId, weight: round2(c.weight),
         uncertaintyPct, contributionPct: round2(c.weight * uncertaintyPct),

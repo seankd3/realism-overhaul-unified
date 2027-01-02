@@ -3,6 +3,7 @@ import {
   type PerspectiveCamera,
 } from 'three';
 import type { SceneRoute, SimSnapshot, TimeOfDay } from '../contracts/index.ts';
+import { TERRAIN_SHADING } from '../data/terrain.ts';
 import { EARTH_BODY, LAUNCH_SITES } from '../data/worlds.ts';
 import { atmosphereAt, type Atmosphere } from './atmosphere.ts';
 import type { WorldScene } from './index.ts';
@@ -121,8 +122,6 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
     farM: { value: camera.far },
     radius: { value: EARTH_BODY.radiusM + site.elevationM },
     earthR: { value: EARTH_BODY.radiusM },
-    phi: { value: site.latDeg * Math.PI / 180 },
-    lambda: { value: site.lonDeg * Math.PI / 180 },
     clock: { value: 0 },
     air: { value: 1 },
     haze: { value: new Color(dusk ? 0xff9861 : 0xd7efff) },
@@ -130,10 +129,10 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
   };
   function shader(vertex: string, fragment: string, terrain = false) {
     const shared = `
-      uniform float farM, radius, earthR, phi, lambda, clock, air;
+      uniform float farM, radius, earthR, clock, air;
       uniform vec3 haze, ground;
       varying vec3 p;
-      ${terrain ? 'varying vec3 sitePoint; varying vec3 radial;' : ''}
+      ${terrain ? 'varying vec3 sitePoint;' : ''}
     `;
     return new ShaderMaterial({
       uniforms,
@@ -146,38 +145,31 @@ export function enableWebGL(world: WorldScene, route: SceneRoute, camera: Perspe
   }
   const earth = shader(`
     vec3 groundPoint = position * radius + (position + vec3(0.,1.,0.)) * terrain.x;
-    sitePoint = vec3(groundPoint.xz, terrain.y);
-    radial = position + vec3(0.,1.,0.);
+    sitePoint = vec3(position.x * earthR, -position.z * earthR, terrain.y);
     p = (modelMatrix * vec4(groundPoint,1.)).xyz;
     vec3 ray = p - cameraPosition;
     vec3 point = cameraPosition + ray * min(1., farM * .94 / max(length(ray), .001));
     gl_Position = projectionMatrix * viewMatrix * vec4(point, 1.);
   `, `
     float d = length(p);
-    vec3 n = normalize(radial);
-    float lat = asin(clamp(n.y * sin(phi) - n.z * cos(phi), -1., 1.));
-    float lon = lambda + atan(n.x, n.y * cos(phi) + n.z * sin(phi));
-    float dl = lon - lambda;
-    float eastM = earthR * cos(lat) * sin(dl);
-    float northM = earthR * (sin(lat) * cos(phi) - cos(lat) * sin(phi) * cos(dl));
+    float eastM = sitePoint.x;
+    float northM = sitePoint.y;
     float range = length(vec2(eastM, northM));
-    float macroGeo = 200. * sin(lat * 18.) * cos(lon * 18.);
-    float fade = smoothstep(80000., 120000., range);
-    float siteMask = smoothstep(120000., 88000., range);
-    vec2 uv = sitePoint.xy;
+    float fade = smoothstep(${TERRAIN_SHADING.siteFadeStartM.toFixed(1)}, ${TERRAIN_SHADING.siteFadeEndM.toFixed(1)}, range);
+    float siteMask = smoothstep(${TERRAIN_SHADING.siteFadeEndM.toFixed(1)}, ${TERRAIN_SHADING.siteMaskInnerM.toFixed(1)}, range);
+    vec2 uv = p.xz;
     float texture = clamp(fbm(uv * .00007) * .72 + fbm(uv * .0014) * .22 + .08, 0., 1.);
     vec3 lit = ${dusk ? 'vec3(1.12,.78,.7)' : 'vec3(1.,.97,.9)'};
     ${desert ? `
-    float ridge = abs(sin(eastM / 3100. + cos(northM / 1800.)) * cos(northM / 2700.))
-      + .28 * abs(sin(eastM / 750. - northM / 1200.));
+    float ridge = abs(sin(eastM / ${TERRAIN_SHADING.desertRidgeFreqX.toFixed(1)} + cos(northM / ${TERRAIN_SHADING.desertRidgeFreqY.toFixed(1)})) * cos(northM / ${TERRAIN_SHADING.desertRidgeFreqZ.toFixed(1)}))
+      + .28 * abs(sin(eastM / ${TERRAIN_SHADING.desertRidgeFineX.toFixed(1)} - northM / ${TERRAIN_SHADING.desertRidgeFineY.toFixed(1)}));
     vec3 salt = mix(vec3(.46,.32,.21), vec3(.89,.77,.58), texture);
     vec3 rock = mix(vec3(.18,.08,.05), vec3(.52,.3,.17), texture * .7 + ridge * .3);
     vec3 terrainCol = mix(salt, rock, smoothstep(4600., 9200., range + (texture - .5) * 3500.)) * lit;
     ` : `
-    float coastRaw = eastM - 2940. + 160. * sin(northM / 1150.);
-    float coastSite = coastRaw * (1. - fade) - macroGeo * fade;
-    float coastFar = mix(1000., -1000., smoothstep(-.02, .02, macroGeo));
-    float coast = mix(coastFar, coastSite, siteMask);
+    float coastRaw = eastM - ${TERRAIN_SHADING.capeShoreOffsetM.toFixed(1)} + ${TERRAIN_SHADING.capeShoreAmpM.toFixed(1)} * sin(northM * ${TERRAIN_SHADING.capeShoreFreq});
+    float coastSite = coastRaw * (1. - fade);
+    float coast = mix(sitePoint.z, coastSite, siteMask);
     float aa = max(fwidth(coast) * 1.35, 2.4);
     vec3 grass = mix(vec3(.038,.082,.03), vec3(.3,.35,.12), texture);
     vec3 scrub = mix(grass, vec3(.18,.24,.09), fbm(uv * .0009));

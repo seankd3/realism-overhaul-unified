@@ -1,4 +1,4 @@
-import { formatSceneRoute, type TimeOfDay } from '../../contracts/scenes.ts';
+import type { SceneRoute, TimeOfDay } from '../../contracts/scenes.ts';
 import type { GameSessionSnapshot } from '../../contracts/session.ts';
 import {
   FACILITIES, FACILITY_IDS, resolveSlice2Route,
@@ -12,7 +12,7 @@ export interface SpaceCenterHudOptions {
   readonly snapshot: GameSessionSnapshot;
   readonly onSelectFacility: (facilityId: SpaceCenterFacilityId) => void;
   readonly onOpenShowroom: () => void;
-  readonly onOpenSlice2?: (scene: SpaceCenterSlice2Scene) => void;
+  readonly onNavigate: (route: SceneRoute) => void;
   readonly onToggleTime: () => void;
   readonly onReset: () => void;
   readonly onDockHover?: (facilityId: SpaceCenterFacilityId | null) => void;
@@ -137,14 +137,10 @@ export class SpaceCenterHud {
       () => options.onOpenShowroom(),
       { signal },
     );
-    const openSlice2 = (scene: SpaceCenterSlice2Scene) => {
-      if (options.onOpenSlice2) options.onOpenSlice2(scene);
-      else window.location.assign(formatSceneRoute(resolveSlice2Route(scene, options.time)));
-    };
-    for (const scene of ['spaceport', 'workbench', 'heritage'] as const) {
+    for (const scene of ['spaceport', 'workbench', 'heritage'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
       this.element.querySelector(`button[data-facility="${scene}"]`)!.addEventListener(
         'click',
-        () => openSlice2(scene),
+        () => options.onNavigate(resolveSlice2Route(scene, options.time)),
         { signal },
       );
     }
