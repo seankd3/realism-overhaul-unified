@@ -163,10 +163,8 @@ try {
     await page.goto(new URL('?scene=flight&site=desert&craft=xplane-0&autostart=1', base).href, { waitUntil: 'domcontentloaded' });
     await verifyBackend(page, currentStep, 'flight');
     await page.waitForFunction(() => Boolean(window.__karman?.getSnapshot?.() && window.__karman?.stepAutostart), { timeout: 20_000 });
-    const flightSnap = await page.evaluate(async () => {
-      await window.__karman.stepAutostart(30);
-      return window.__karman.getSnapshot();
-    });
+    const flightSnap = await page.evaluate(() => window.__karman.stepAutostart(30));
+    await waitFrames(page, 2);
     check(currentStep, 'X-Plane airborne under autostart', Boolean(flightSnap && flightSnap.heightAboveSurfaceM > 50));
     await page.keyboard.press('KeyC');
     await waitFrames(page, 3);
