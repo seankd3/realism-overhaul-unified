@@ -49,6 +49,7 @@ export interface FlightDebriefInput {
   readonly regimeSampleCount?: number;
   readonly achievedOrbit?: AchievedOrbit;
   readonly carriesPayload?: boolean;
+  readonly launched?: boolean;
 }
 export interface TechUnlockResult { readonly ok: boolean; readonly reason?: string; }
 
@@ -285,7 +286,7 @@ export function evaluateContractForDebrief(
   if (input.carriesPayload === false) {
     return { delivery: null, activeContractId, completedContractIds: completed, milestone: null };
   }
-  const launched = input.durationSec > 0 || input.peakAltitudeM > 0 || Boolean(input.achievedOrbit) || input.outcome === 'lost';
+  const launched = input.launched ?? (input.durationSec > 0 || Boolean(input.achievedOrbit) || input.outcome === 'lost');
   if (!launched) {
     return { delivery: null, activeContractId, completedContractIds: completed, milestone: null };
   }
@@ -303,9 +304,9 @@ export function evaluateContractForDebrief(
     return { delivery, activeContractId: null, completedContractIds: completed, milestone: null };
   }
   const isSounding = contract.targetOrbit.minPeriapsisKm < 0;
-  const orbit: AchievedOrbit = input.achievedOrbit ?? (isSounding
+  const orbit: AchievedOrbit = isSounding
     ? { periapsisAltM: -EARTH_BODY.radiusM * 0.5, apoapsisAltM: input.peakAltitudeM, inclinationRad: 0 }
-    : { periapsisAltM: -EARTH_BODY.radiusM, apoapsisAltM: input.peakAltitudeM, inclinationRad: 0 });
+    : (input.achievedOrbit ?? { periapsisAltM: -EARTH_BODY.radiusM, apoapsisAltM: input.peakAltitudeM, inclinationRad: 0 });
   const res = evaluatePayloadDelivery(contract, orbit, input.peakGLoad, input.peakDynamicPressurePa);
   const delivery: PayloadDeliverySummary = {
     contractId: contract.id,

@@ -163,8 +163,41 @@ describe('Wave 5 Orbital Playable Experience', () => {
     expect(payloadSim.getSnapshot().currentStage).toBe(2);
     expect(payloadSim.getSnapshot().dryMassKg - baseSim.getSnapshot().dryMassKg).toBeCloseTo(helios.massKg, 6);
 
-    // Suborbital abort below target apogee incurs penaltyOnLossFunds and clears activeContractId
+    // Recovering while still clamped on the pad (launched: false, pad elevation > 0) does NOT fail the contract (N1)
     const sonde = getPayloadContract('ozone-sonde')!;
+    const fundsBeforePadRecover = restored.getSnapshot().funds;
+    const padRecover = restored.recordFlightDebrief({
+      craftName: ORBITER_1.name,
+      siteId: 'cape',
+      durationSec: 0,
+      peakAltitudeM: 12,
+      peakMach: 0,
+      peakDynamicPressurePa: 0,
+      peakGLoad: 1,
+      launched: false,
+      outcome: 'recovered',
+    });
+    expect(padRecover.payloadDelivery).toBeUndefined();
+    expect(restored.getSnapshot().funds).toBe(fundsBeforePadRecover);
+    expect(restored.getActiveContractId()).toBe('ozone-sonde');
+
+    // Sounding contracts score strictly on peakAltitudeM, never an inflated mid-atmosphere vacuum osculating AP (N2)
+    const soundingSession = new GameSession('Sounding Scoring Agency');
+    expect(soundingSession.acceptContract('ozone-sonde')).toBe(true);
+    const soundingScore = soundingSession.recordFlightDebrief({
+      craftName: SOUNDING_0.name,
+      siteId: 'cape',
+      durationSec: 180,
+      peakAltitudeM: 68_000,
+      peakMach: 2.2,
+      peakDynamicPressurePa: 22_000,
+      peakGLoad: 7,
+      launched: true,
+      achievedOrbit: { periapsisAltM: -6_100_000, apoapsisAltM: 115_000, inclinationRad: 0.5 },
+    });
+    expect(soundingScore.payloadDelivery?.status).toBe('delivered');
+
+    // Suborbital abort below target apogee incurs penaltyOnLossFunds and clears activeContractId
     const fundsBeforeAbort = restored.getSnapshot().funds;
     const abortDebrief = restored.recordFlightDebrief({
       craftName: SOUNDING_0.name,

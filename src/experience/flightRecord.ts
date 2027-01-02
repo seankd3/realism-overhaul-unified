@@ -21,6 +21,7 @@ export interface FlightRecord {
   readonly milestonesHit: readonly string[]; readonly regimeSamples: readonly FlightTelemetrySample[];
   readonly regimeExposureSec: Partial<Record<ScienceRegimeId, number>>;
   readonly regimeSampleCount: number;
+  readonly launched: boolean;
   readonly outcome: FlightOutcome;
   readonly achievedOrbit?: AchievedOrbitRecord;
 }
@@ -120,7 +121,8 @@ export class FlightRecordTracker {
       const pe = el?.periapsisAltM ?? snapshot.perigeeAltM;
       const ap = el?.apoapsisAltM ?? snapshot.apogeeAltM;
       const inc = el?.inclinationRad ?? 0;
-      if (Number.isFinite(pe) && Number.isFinite(ap) && Number.isFinite(inc)) {
+      const exoatmosphericOrOrbital = snapshot.altitudeM >= EARTH_BODY.atmosphereHeightM || pe > 0;
+      if (exoatmosphericOrOrbital && Number.isFinite(pe) && Number.isFinite(ap) && Number.isFinite(inc)) {
         const better = !this.bestOrbit
           || (pe > 0 && pe >= this.bestOrbit.periapsisAltM)
           || (this.bestOrbit.periapsisAltM <= 0 && (pe > 0 || ap >= this.bestOrbit.apoapsisAltM));
@@ -199,6 +201,7 @@ export class FlightRecordTracker {
       milestonesHit: this.milestonesHit, regimeSamples,
       regimeExposureSec: { ...this._regimeExposureSec },
       regimeSampleCount: this._regimeSampleCount,
+      launched: this.launched,
       outcome,
       ...(this.bestOrbit ? { achievedOrbit: this.bestOrbit } : {}),
     };

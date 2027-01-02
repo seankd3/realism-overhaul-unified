@@ -254,6 +254,7 @@ describe('FlightRecordTracker', () => {
       regimeSamples: [],
       regimeExposureSec: {},
       regimeSampleCount: 0,
+      launched: false,
       outcome: 'recovered',
     });
   });

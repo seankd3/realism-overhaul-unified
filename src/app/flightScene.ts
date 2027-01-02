@@ -60,6 +60,7 @@ export async function mountFlightOrGallery(ctx: SceneMountContext): Promise<Moun
         telemetrySamples: rec.regimeSamples,
         crewed: isCrewedBlueprint(blueprint),
         carriesPayload,
+        launched: rec.launched,
         outcome: rec.outcome,
         regimeExposureSec: rec.regimeExposureSec,
         regimeSampleCount: rec.regimeSampleCount,
