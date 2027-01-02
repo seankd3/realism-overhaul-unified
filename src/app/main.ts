@@ -143,7 +143,7 @@ function boot(): void {
   root.innerHTML = `
     <div class="shell">
       <div class="header">
-        <h1 class="title">Kármán · Slice 0 Spine</h1>
+        <h1 class="title">Karman · Slice 0 Spine</h1>
         <span class="badge">${program.agencyName} · scene=${route.scene} · site=${route.site} · craft=${route.craft} · time=${route.time}</span>
       </div>
       <nav class="nav">${navHtml}</nav>
