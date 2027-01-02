@@ -1,6 +1,12 @@
 import { formatSceneRoute, type SceneId, type SceneRoute } from '../../contracts/scenes.ts';
 import type { Discipline } from '../../data/tech.ts';
+import type { FactoryState } from '../../program/factoryAndTooling.ts';
 import type { Anomaly, ProgramState } from '../../program/progression.ts';
+import {
+  handleLabFactoryClick,
+  LabFactoryController,
+  renderLabFactoryPanel,
+} from './labFactoryPanel.ts';
 import {
   buildLabViewModel,
   LAB_RESEARCH_COST_FUNDS,
@@ -17,10 +23,16 @@ export interface LabWorkspaceOptions {
   readonly onNavigate: (scene: SceneId, route: SceneRoute) => void;
   readonly onInvestigateAnomaly?: (anomaly: Anomaly) => void;
   readonly calendarDate?: string;
+  readonly factoryState?: FactoryState;
+  readonly getAvailableFunds?: () => number;
+  readonly onSpendFunds?: (amountFunds: number, reason: string) => boolean | void;
+  readonly onFactoryStateChange?: (state: FactoryState) => void;
 }
 
 export interface LabWorkspaceHandle {
   setProgramState(state: ProgramState): void;
+  getFactoryState(): FactoryState;
+  setFactoryState(state: FactoryState): void;
   dispose(): void;
 }
 
@@ -177,13 +189,26 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
   container.setAttribute('aria-label', 'Engineering and Materials Lab');
 
   let state = options.programState;
-  let activeFilter: Discipline | 'all' = 'all';
+  let activeFilter: Discipline | 'all' | 'factory' = 'all';
+  const factory = new LabFactoryController({
+    initialState: options.factoryState,
+    initialFunds: state.funds,
+    getAvailableFunds: options.getAvailableFunds ?? (() => state.funds),
+    onSpendFunds: options.onSpendFunds,
+    onStateChange: options.onFactoryStateChange,
+  });
 
   const render = () => {
     const vm = buildLabViewModel(state);
     const visibleDisciplines = activeFilter === 'all'
       ? vm.disciplines
-      : vm.disciplines.filter(d => d.id === activeFilter);
+      : activeFilter === 'factory'
+        ? []
+        : vm.disciplines.filter(d => d.id === activeFilter);
+    const displayFunds = factory.getAvailableFunds();
+    const factorySection = activeFilter === 'factory' || activeFilter === 'all'
+      ? renderLabFactoryPanel(factory)
+      : '';
 
     const anomalyBanner = vm.pendingAnomalies.length > 0
       ? `<section class="km-lab-panel km-lab-anomalies" aria-label="Pending anomaly investigations">
@@ -206,7 +231,7 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
           <h1 class="km-lab-title">Engineering &amp; Materials Lab</h1>
         </div>
         <div class="km-lab-stats">
-          <div class="km-lab-stat"><span>Funds</span><strong class="is-funds">${formatFunds(vm.funds)}</strong></div>
+          <div class="km-lab-stat"><span>Funds</span><strong class="is-funds">${formatFunds(displayFunds)}</strong></div>
           <div class="km-lab-stat"><span>Prestige</span><strong class="is-prestige">${vm.prestige}</strong></div>
           <div class="km-lab-stat"><span>Breakthroughs</span><strong>${vm.totalUnlockedNodes} / ${vm.totalNodes}</strong></div>
         </div>
@@ -227,10 +252,13 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
             <strong style="color:${d.accentColor}">${d.shortCode}</strong> ${escapeHtml(d.name)} (${d.masteryPoints})
           </button>`,
         ).join('')}
+        <button type="button" class="km-lab-tab" role="tab" data-tab="factory" aria-selected="${activeFilter === 'factory'}">
+          <strong style="color:var(--green)">FAC</strong> Rocket Factory &amp; Tooling
+        </button>
       </div>
-      <div class="km-lab-grid${activeFilter !== 'all' ? ' is-single' : ''}">
+      ${activeFilter === 'factory' ? factorySection : `<div class="km-lab-grid${activeFilter !== 'all' ? ' is-single' : ''}">
         ${visibleDisciplines.map(renderDisciplineCard).join('')}
-      </div>
+      </div>${factorySection}`}
     </div>`;
   };
 
@@ -247,7 +275,11 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
 
     if (!(target instanceof HTMLButtonElement)) return;
     if (target.dataset.tab) {
-      activeFilter = target.dataset.tab as Discipline | 'all';
+      activeFilter = target.dataset.tab as Discipline | 'all' | 'factory';
+      render();
+      return;
+    }
+    if (handleLabFactoryClick(factory, target)) {
       render();
       return;
     }
@@ -269,6 +301,14 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
   return {
     setProgramState(nextState: ProgramState) {
       state = nextState;
+      factory.syncExternalFunds(nextState.funds);
+      render();
+    },
+    getFactoryState() {
+      return factory.getState();
+    },
+    setFactoryState(nextFactory: FactoryState) {
+      factory.setState(nextFactory);
       render();
     },
     dispose() {

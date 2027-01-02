@@ -13,6 +13,15 @@ export {
   type PendingAnomalyModel,
 } from './labModel.ts';
 export {
+  FACTORY_LINE_TEMPLATES,
+  handleLabFactoryClick,
+  LabFactoryController,
+  renderLabFactoryPanel,
+  type FactoryLineTemplate,
+  type LabFactoryActionResult,
+  type LabFactoryControllerOptions,
+} from './labFactoryPanel.ts';
+export {
   createLabWorkspace,
   type LabWorkspaceHandle,
   type LabWorkspaceOptions,

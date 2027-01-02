@@ -2,7 +2,13 @@ import type { EngineAnalysis, EngineDesign, LiquidPropellantId } from '../../con
 import type { TechDisciplineId } from '../../contracts/program.ts';
 import type { SceneId, TimeOfDay } from '../../contracts/scenes.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
+import type { TestStandInstrumentLevel } from '../../program/factoryAndTooling.ts';
 import type { EngineFaultState, EngineMaturity, HardwareFaultId } from '../../program/hardwareFaults.ts';
+import {
+  TestStandArchitecturePanel,
+  type TestStandArchitectureSelection,
+  type TestStandArchitectureViewModel,
+} from './testStandArchitectureUi.ts';
 import { TestStandStripCharts } from './testStandCharts.ts';
 import { DEFAULT_JET_DESIGN, DEFAULT_ROCKET_DESIGN } from './testStandConfig.ts';
 import { renderJetFields, renderRocketFields, renderSpecGrid } from './testStandDeck.ts';
@@ -27,6 +33,8 @@ export interface TestStandUiCallbacks {
   readonly onToggleSpeed: () => void;
   readonly onCertify: () => void;
   readonly onApplyFaultFix?: (faultId: HardwareFaultId) => void;
+  readonly onArchitectureChange?: (selection: TestStandArchitectureSelection, vm: TestStandArchitectureViewModel) => void;
+  readonly onInstrumentationChange?: (level: TestStandInstrumentLevel) => void;
   readonly onToggleMute: () => boolean;
   readonly onNavigate?: (scene: SceneId) => void;
 }
@@ -69,6 +77,7 @@ export class TestStandUi {
   private readonly bannerEl: HTMLElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly faultPanel: TestStandFaultPanel;
+  private readonly archPanel: TestStandArchitecturePanel;
 
   private design: EngineDesign;
   private lastRocket: Extract<EngineDesign, { kind: 'rocket' }> = DEFAULT_ROCKET_DESIGN;
@@ -78,6 +87,10 @@ export class TestStandUi {
   private canCertify = false;
   private alreadyCertified = false;
   private firing = false;
+  private throttle01 = 1;
+  private targetBurnSec = 30;
+  private instrumentLevel: TestStandInstrumentLevel;
+  private hasInjectorBaffles = false;
   private lastActiveFaults: readonly EngineFaultState[] = [];
 
   constructor(
@@ -88,7 +101,9 @@ export class TestStandUi {
     initialName: string,
     certifiedCount: number,
     private readonly cb: TestStandUiCallbacks,
+    initialInstrumentLevel: TestStandInstrumentLevel = 1,
   ) {
+    this.instrumentLevel = initialInstrumentLevel;
     this.design = initialDesign;
     if (initialDesign.kind === 'rocket') {
       this.lastRocket = initialDesign;
@@ -120,6 +135,7 @@ export class TestStandUi {
           <button type="button" data-kind="jet">JET</button>
         </div>
         <div class="ts-deck-fields"></div>
+        <div class="ts-arch-panel" data-arch-panel></div>
         <div class="ts-lock-note" hidden></div>
         <div class="ts-maturity" data-maturity-badge></div>
         <div class="ts-specs"></div>
@@ -175,9 +191,27 @@ export class TestStandUi {
       this.root.querySelector<HTMLElement>('[data-fault-cards]')!,
       (faultId) => this.cb.onApplyFaultFix?.(faultId),
     );
+    this.archPanel = new TestStandArchitecturePanel(
+      this.root.querySelector<HTMLElement>('[data-arch-panel]')!,
+      {
+        onSelectionChange: (selection, vm, hardwareChanged) => {
+          if (hardwareChanged && vm.profile) {
+            this.design = vm.profile.effectiveDesign;
+            this.lastRocket = vm.profile.effectiveDesign;
+            this.cb.onDesignChange(this.design, this.engineName);
+          }
+          this.cb.onArchitectureChange?.(selection, vm);
+        },
+        onInstrumentationChange: (level) => {
+          if (this.cb.onInstrumentationChange) this.cb.onInstrumentationChange(level);
+          else this.setInstrumentationLevel(level);
+        },
+      },
+    );
 
     this.bindStaticEvents();
     this.rebuildDeckControls();
+    this.syncArchitecture();
     container.append(this.root);
   }
 
@@ -203,7 +237,9 @@ export class TestStandUi {
     this.throttleInput.addEventListener('input', () => {
       const pct = Number(this.throttleInput.value);
       this.throttleVal.textContent = `${pct}%`;
-      this.cb.onThrottle(pct / 100);
+      this.throttle01 = pct / 100;
+      this.cb.onThrottle(this.throttle01);
+      this.syncArchitecture();
     });
     this.igniteBtn.addEventListener('click', () => this.cb.onIgnite());
     this.abortBtn.addEventListener('click', () => this.cb.onAbort());
@@ -217,6 +253,7 @@ export class TestStandUi {
     this.engineName = kind === 'rocket' ? 'K-1A Ethanol Sustainer' : 'K-12 Axial Turbojet';
     this.nameInput.value = this.engineName;
     this.rebuildDeckControls();
+    this.syncArchitecture();
     this.cb.onDesignChange(this.design, this.engineName);
   }
 
@@ -239,6 +276,7 @@ export class TestStandUi {
           this.lastJet = next;
         }
         if (rebuild) this.rebuildDeckControls();
+        this.syncArchitecture();
         this.cb.onDesignChange(next, this.engineName);
       },
     };
@@ -249,6 +287,27 @@ export class TestStandUi {
   setCapabilities(capabilities: ProgramCapabilities): void {
     this.capabilities = capabilities;
     this.rebuildDeckControls();
+    this.syncArchitecture();
+  }
+
+  setInstrumentationLevel(level: TestStandInstrumentLevel): void {
+    this.instrumentLevel = level;
+    this.syncArchitecture();
+  }
+
+  getArchitectureView(): TestStandArchitectureViewModel {
+    return this.archPanel.getViewModel() ?? this.syncArchitecture();
+  }
+
+  private syncArchitecture(): TestStandArchitectureViewModel {
+    return this.archPanel.update({
+      design: this.design,
+      capabilities: this.capabilities,
+      instrumentLevel: this.instrumentLevel,
+      throttle: this.throttle01,
+      burnSec: this.targetBurnSec,
+      hasInjectorBaffles: this.hasInjectorBaffles,
+    }, this.firing);
   }
 
   updateAnalysis(
@@ -262,7 +321,11 @@ export class TestStandUi {
     this.alreadyCertified = alreadyCertified;
     this.certifiedPill.textContent = `Certified: ${certifiedCount}`;
     renderSpecGrid(this.specsEl, analysis, maturity);
-    if (maturity) this.faultPanel.update(maturity, this.lastActiveFaults, this.firing);
+    if (maturity) {
+      this.hasInjectorBaffles = maturity.faults.some(f => f.id === 'combustion-instability' && f.status === 'resolved');
+      this.faultPanel.update(maturity, this.lastActiveFaults, this.firing);
+    }
+    this.syncArchitecture();
     this.lockNoteEl.hidden = analysis.unlocked;
     if (!analysis.unlocked) {
       this.lockNoteEl.textContent = 'Design uses locked hardware — select unlocked options or research in Engineering Lab.';
@@ -273,6 +336,9 @@ export class TestStandUi {
   updateTelemetry(state: TestStandRunnerSnapshot, unlocked: boolean): void {
     const active = state.state === 'igniting' || state.state === 'firing';
     this.firing = active;
+    this.throttle01 = state.throttle;
+    this.targetBurnSec = state.targetBurnSec;
+    this.hasInjectorBaffles = state.maturity.faults.some(f => f.id === 'combustion-instability' && f.status === 'resolved');
     this.lastActiveFaults = state.activeFaults;
     this.lampEl.textContent = STATE_LABELS[state.state];
     this.lampEl.dataset.state = state.state;
@@ -284,6 +350,7 @@ export class TestStandUi {
     this.speedBtn.textContent = state.speedMultiplier === 4 ? '4x SPEED' : '1x SPEED';
     this.charts.update(state);
     this.faultPanel.update(state.maturity, state.activeFaults, active);
+    this.syncArchitecture();
     this.syncCertifyButton();
   }
 

@@ -9,6 +9,7 @@ import {
   maxTankPropellantKg, STAGE_FINISHES,
   type StageFinishId, type VabEditor, type VabPartPresetKind,
 } from './vabEditor.ts';
+import { VabEnvelopePanel } from './vabEnvelopePanel.ts';
 import {
   createStageSelectorDom, getEffectivePartStage, renderAssemblyTreeDom, renderStageSummaryDom,
 } from './vabStaging.ts';
@@ -68,6 +69,8 @@ export class VabUi {
   private readonly redoBtn: HTMLButtonElement;
   private readonly launchBtn: HTMLButtonElement;
   private readonly simBtn: HTMLButtonElement;
+  private readonly envelopeBtn: HTMLButtonElement;
+  private readonly envelopePanel: VabEnvelopePanel;
   private readonly saveToast: HTMLSpanElement;
   private readonly treeList: HTMLDivElement;
   private readonly statsGrid: HTMLDivElement;
@@ -132,13 +135,15 @@ export class VabUi {
     this.launchBtn = mkBtn('LAUNCH', () => {
       if (this.editor.getFlightIssues().length === 0) this.callbacks.onLaunchCraft?.(this.editor.getBlueprint(), this.editor.getMode());
     }, 'km-vab-launch');
+    this.envelopeBtn = mkBtn('CoM/CoT Sweep', () => this.envelopePanel.toggle(), 'km-vab-env-trigger');
+    this.envelopeBtn.dataset.action = 'com-cot-sweep';
     this.simBtn = mkBtn('Blueprint Sim', () => {
       if (this.editor.getFlightIssues().length === 0) this.callbacks.onBlueprintSim?.();
     });
     this.simBtn.dataset.action = 'blueprint-sim';
     top.append(
       mkBtn('← Space Center', () => this.callbacks.onNavigate?.('spacecenter')),
-      this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, this.simBtn, this.launchBtn,
+      this.nameInput, modeSeg, templateSel, this.undoBtn, this.redoBtn, saveBtn, this.saveToast, this.envelopeBtn, this.simBtn, this.launchBtn,
     );
 
     const partGrid = el('div', 'km-vab-part-grid');
@@ -236,6 +241,7 @@ export class VabUi {
       cardSection('Part Inspector', this.inspectorBody),
     );
     this.host.append(top, left, right);
+    this.envelopePanel = new VabEnvelopePanel(this.host, open => this.envelopeBtn.classList.toggle('is-active', open));
 
     window.addEventListener('keydown', e => {
       if (!(e.ctrlKey || e.metaKey)) return;
@@ -289,6 +295,7 @@ export class VabUi {
     this.wtMargin.textContent = `${s}${wt.staticMarginM.toFixed(2)} m (${s}${wt.staticMarginPercentMac.toFixed(0)}% MAC)`;
     this.wtAero.textContent = `Cl ${wt.cl.toFixed(2)} · Cd ${wt.cd.toFixed(3)} · L/D ${wt.liftToDrag.toFixed(1)}`;
     this.wtAdvice.textContent = wt.advice;
+    this.envelopePanel.update(bp);
     this.renderInspector(selected);
   }
 
@@ -372,6 +379,7 @@ export class VabUi {
   }
 
   dispose(): void {
+    this.envelopePanel.dispose();
     this.events.abort();
     this.host.remove();
   }

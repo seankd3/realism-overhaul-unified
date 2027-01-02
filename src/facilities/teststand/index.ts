@@ -8,15 +8,26 @@ import type { ProgramCapabilities } from '../../data/tech.ts';
 import { EARTH_BODY } from '../../data/worlds.ts';
 import { KarmanAudioEngine } from '../../experience/audio.ts';
 import { designKey } from '../../program/engineArchitect.ts';
+import type { TestStandInstrumentLevel } from '../../program/factoryAndTooling.ts';
 import {
   createEngineMaturity,
   type BurnEvaluationResult,
   type EngineMaturity,
   type HardwareFaultId,
 } from '../../program/hardwareFaults.ts';
+import type { EngineArchitectureProfile } from '../../program/propulsionDesign.ts';
 import type { StaticFireRecord } from '../../program/progression.ts';
 import { engineDesignToSpec } from '../../program/session.ts';
 import { applyMaturityToAnalysis } from '../../program/sessionWave6.ts';
+import {
+  DEFAULT_TEST_STAND_ARCHITECTURE,
+  TEST_ENVIRONMENT_OPTIONS,
+  TestStandArchitecturePanel,
+  evaluateTestStandArchitectureView,
+  renderTestStandArchitectureHtml,
+  type TestStandArchitectureSelection,
+  type TestStandArchitectureViewModel,
+} from './testStandArchitectureUi.ts';
 import { DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
 import { formatMaturityBadgeText, TestStandFaultPanel } from './testStandFaultUi.ts';
 import { TestStandRunner, type TestStandRunnerSnapshot } from './testStandRunner.ts';
@@ -24,6 +35,15 @@ import { TestStandScene } from './testStandScene.ts';
 import { TestStandUi } from './testStandUi.ts';
 
 export { DEFAULT_JET_DESIGN, DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
+export {
+  DEFAULT_TEST_STAND_ARCHITECTURE,
+  TEST_ENVIRONMENT_OPTIONS,
+  TestStandArchitecturePanel,
+  evaluateTestStandArchitectureView,
+  renderTestStandArchitectureHtml,
+  type TestStandArchitectureSelection,
+  type TestStandArchitectureViewModel,
+};
 export { formatMaturityBadgeText, TestStandFaultPanel };
 export {
   TestStandRunner,
@@ -76,8 +96,11 @@ export interface TestStandWorkspaceOptions {
   readonly certifiedEngines: readonly CertifiedEngineEntry[];
   readonly qualifiedSeconds?: Readonly<Record<string, number>>;
   readonly initialDesign?: EngineDesign;
+  readonly initialInstrumentLevel?: TestStandInstrumentLevel;
   readonly getEngineMaturity?: (design: EngineDesign) => EngineMaturity | undefined;
   readonly onMaturityChange?: (maturity: EngineMaturity) => void;
+  readonly onArchitectureChange?: (selection: TestStandArchitectureSelection, profile: EngineArchitectureProfile | null) => void;
+  readonly onUpgradeInstrumentation?: (targetLevel: TestStandInstrumentLevel) => TestStandInstrumentLevel | boolean | void;
   readonly onRecordBurn?: (event: TestStandBurnResult) => TestStandBurnFeedback | void;
   readonly onCertifyEngine?: (entry: TestStandCertifyPayload) => CertifiedEngineEntry | void;
   readonly onNavigate?: (scene: SceneId) => void;
@@ -87,6 +110,8 @@ export interface TestStandWorkspace {
   update(dtSec: number): void;
   getRunnerState(): TestStandRunnerSnapshot;
   getEngineMaturity(): EngineMaturity;
+  getArchitectureView(): TestStandArchitectureViewModel;
+  setInstrumentationLevel(level: TestStandInstrumentLevel): void;
   applyFaultFix(faultId: HardwareFaultId): EngineMaturity | null;
   dispose(): void;
 }
@@ -99,6 +124,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
   let design: EngineDesign = options.initialDesign ?? DEFAULT_ROCKET_DESIGN;
   let engineName = design.kind === 'rocket' ? 'K-1A Ethanol Sustainer' : 'K-12 Axial Turbojet';
   let capabilities: ProgramCapabilities = options.capabilities;
+  let instrumentLevel: TestStandInstrumentLevel = options.initialInstrumentLevel ?? 1;
   const certifiedList: CertifiedEngineEntry[] = [...options.certifiedEngines];
   const qualifiedMap = new Map<string, number>(Object.entries(options.qualifiedSeconds ?? {}));
   const maturityMap = new Map<string, EngineMaturity>();
@@ -230,6 +256,15 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
       onApplyFaultFix(faultId) {
         applyFix(faultId);
       },
+      onArchitectureChange(selection, vm) {
+        options.onArchitectureChange?.(selection, vm.profile);
+      },
+      onInstrumentationChange(targetLevel) {
+        const res = options.onUpgradeInstrumentation?.(targetLevel);
+        if (res === false) return;
+        instrumentLevel = res === 1 || res === 2 || res === 3 ? res : targetLevel;
+        ui.setInstrumentationLevel(instrumentLevel);
+      },
       onToggleMute() {
         if (!audio) return true;
         audio.setMuted(!audio.muted);
@@ -237,6 +272,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
       },
       ...(options.onNavigate ? { onNavigate: options.onNavigate } : {}),
     },
+    instrumentLevel,
   );
 
   function applyFix(faultId: HardwareFaultId): EngineMaturity | null {
@@ -325,6 +361,13 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
     },
     getEngineMaturity() {
       return runner.getMaturity();
+    },
+    getArchitectureView() {
+      return ui.getArchitectureView();
+    },
+    setInstrumentationLevel(level: TestStandInstrumentLevel) {
+      instrumentLevel = level;
+      ui.setInstrumentationLevel(level);
     },
     applyFaultFix(faultId: HardwareFaultId) {
       return applyFix(faultId);
