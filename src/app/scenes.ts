@@ -6,7 +6,7 @@ import type {
   VabMode,
   VesselBlueprint,
 } from '../contracts/index.ts';
-import { createLabWorkspace } from '../facilities/lab/index.ts';
+import { createLabWorkspace, type FactoryCommandPort } from '../facilities/lab/index.ts';
 import { createSpaceCenterWorkspace } from '../facilities/spacecenter/index.ts';
 import { createTestStandWorkspace } from '../facilities/teststand/index.ts';
 import { createVabWorkspace } from '../facilities/vab/index.ts';
@@ -59,6 +59,31 @@ function selectInitialVabCraft(session: GameSession, route: SceneRoute): { mode:
   return { mode: route.mode, blueprint: matching ? matching.blueprint : active.blueprint };
 }
 
+function createSessionFactoryPort(
+  getSession: () => GameSession,
+  onChange: () => void,
+): FactoryCommandPort {
+  const run = <T>(fn: (s: GameSession) => T): T => {
+    const active = getSession();
+    const res = fn(active);
+    saveSession(active);
+    onChange();
+    return res;
+  };
+  return {
+    getState: () => getSession().getFactory(),
+    getFunds: () => getSession().getProgramState().funds,
+    getCalendarDate: () => getSession().getSnapshot().calendarDate,
+    unlockTooling: (id) => run((s) => s.unlockFactoryTooling(id)),
+    upgradeTestStand: (lvl) => run((s) => s.upgradeTestStandInstrumentation(lvl)),
+    deliver: (d) => run((s) => s.deliverFactoryMaterials(d)),
+    assignLine: (input) => run((s) => s.assignFactoryProductionLine(input)),
+    advanceDays: (days) => run((s) => s.advanceFactoryDays(days)),
+    togglePause: (id, paused) => run((s) => s.setFactoryProductionLinePaused(id, paused)),
+    removeLine: (id) => run((s) => s.removeFactoryProductionLine(id)),
+  };
+}
+
 export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> {
   const { route, root, canvas, scene, camera, getSession, setSession } = ctx;
 
@@ -101,6 +126,7 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         certifiedEngines: session.getSnapshot().certifiedEngines,
         qualifiedSeconds: session.getProgramState().qualifiedSeconds,
         testStandLevel: session.getFactory().testStandInstrumentLevel,
+        getFunds: () => getSession().getProgramState().funds,
         getEngineMaturity: (design) => getSession().getEngineMaturity(design),
         onUpgradeTestStand(targetLevel) {
           const active = getSession();
@@ -110,8 +136,8 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
             active.upgradeTestStandInstrumentation(targetLevel);
             saveSession(active);
             return active.getFactory().testStandInstrumentLevel;
-          } catch {
-            return false;
+          } catch (err) {
+            return err instanceof Error ? err.message : false;
           }
         },
         onMaturityChange(maturity) {
@@ -203,54 +229,8 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         root,
         programState: session.getProgramState(),
         calendarDate: session.getSnapshot().calendarDate,
-        getCalendarDate: () => getSession().getSnapshot().calendarDate,
-        getFactory: () => getSession().getFactory(),
-        getAvailableFunds: () => getSession().getProgramState().funds,
-        onUnlockTooling(toolingId) {
-          const active = getSession();
-          const res = active.unlockFactoryTooling(toolingId);
-          saveSession(active);
-          return res;
-        },
-        onUpgradeTestStand(targetLevel) {
-          const active = getSession();
-          const res = active.upgradeTestStandInstrumentation(targetLevel);
-          saveSession(active);
-          return res;
-        },
-        onDeliverMaterials(delivery) {
-          const active = getSession();
-          const next = active.deliverFactoryMaterials(delivery);
-          saveSession(active);
-          return next;
-        },
-        onAssignLine(input) {
-          const active = getSession();
-          const next = active.assignFactoryProductionLine(input);
-          saveSession(active);
-          return next;
-        },
-        onAdvanceFactoryDays(days) {
-          const active = getSession();
-          const res = active.advanceFactoryDays(days);
-          saveSession(active);
-          return res;
-        },
-        onTogglePauseLine(lineId, paused) {
-          const active = getSession();
-          const next = active.setFactoryProductionLinePaused(lineId, paused);
-          saveSession(active);
-          return next;
-        },
-        onRemoveLine(lineId) {
-          const active = getSession();
-          const next = active.removeFactoryProductionLine(lineId);
-          saveSession(active);
-          return next;
-        },
-        onFactoryStateChange() {
-          lab.setProgramState(getSession().getProgramState());
-        },
+        getCapabilities: () => getSession().getCapabilities(),
+        factoryPort: createSessionFactoryPort(getSession, () => lab.setProgramState(getSession().getProgramState())),
         onUnlockTech(discipline, nodeId) {
           const active = getSession();
           const target = nodeId.endsWith(':analysis') ? discipline : nodeId;

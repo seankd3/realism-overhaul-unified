@@ -15,74 +15,52 @@ import {
   type EngineMaturity,
   type HardwareFaultId,
 } from '../../program/hardwareFaults.ts';
-import type { EngineArchitectureProfile } from '../../program/propulsionDesign.ts';
+import {
+  REFERENCE_AMBIENT_PRESSURES_PA,
+  type EngineArchitectureProfile,
+  type ReferenceEnvironmentId,
+} from '../../program/propulsionDesign.ts';
 import type { StaticFireRecord } from '../../program/progression.ts';
 import { engineDesignToSpec } from '../../program/session.ts';
 import { applyMaturityToAnalysis } from '../../program/sessionWave6.ts';
 import {
   DEFAULT_TEST_STAND_ARCHITECTURE,
-  TEST_ENVIRONMENT_OPTIONS,
-  TestStandArchitecturePanel,
-  evaluateTestStandArchitectureView,
-  renderTestStandArchitectureHtml,
   type TestStandArchitectureSelection,
   type TestStandArchitectureViewModel,
 } from './testStandArchitectureUi.ts';
 import { DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
-import { formatMaturityBadgeText, TestStandFaultPanel } from './testStandFaultUi.ts';
 import { TestStandRunner, type TestStandRunnerSnapshot } from './testStandRunner.ts';
 import { TestStandScene } from './testStandScene.ts';
 import { TestStandUi } from './testStandUi.ts';
 
 export { DEFAULT_JET_DESIGN, DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
 export {
-  DEFAULT_TEST_STAND_ARCHITECTURE,
-  TEST_ENVIRONMENT_OPTIONS,
-  TestStandArchitecturePanel,
-  evaluateTestStandArchitectureView,
-  renderTestStandArchitectureHtml,
-  type TestStandArchitectureSelection,
-  type TestStandArchitectureViewModel,
-};
-export { formatMaturityBadgeText, TestStandFaultPanel };
+  DEFAULT_TEST_STAND_ARCHITECTURE, TEST_ENVIRONMENT_OPTIONS, TestStandArchitecturePanel,
+  evaluateTestStandArchitectureView, renderTestStandArchitectureHtml,
+  type TestStandArchitectureSelection, type TestStandArchitectureViewModel,
+} from './testStandArchitectureUi.ts';
+export { formatMaturityBadgeText, TestStandFaultPanel } from './testStandFaultUi.ts';
 export {
-  TestStandRunner,
-  type StandFailureKind,
-  type TelemetrySample,
-  type TestStandOutcome,
-  type TestStandRunnerSnapshot,
-  type TestStandState,
-  type TestStandStepResult,
+  TestStandRunner, type StandFailureKind, type TelemetrySample, type TestStandOutcome,
+  type TestStandRunnerSnapshot, type TestStandState, type TestStandStepResult,
 } from './testStandRunner.ts';
 export { TestStandScene } from './testStandScene.ts';
 
 export interface TestStandBurnResult {
-  readonly engineName: string;
-  readonly design: EngineDesign;
-  readonly analysis: EngineAnalysis;
-  readonly record: StaticFireRecord;
-  readonly outcome: 'completed' | 'aborted' | 'failed';
-  readonly burnSec: number;
-  readonly peakTempK: number;
-  readonly peakPressureBar: number;
-  readonly anomalyCause?: string;
-  readonly maturity?: EngineMaturity;
-  readonly burnEvaluation?: BurnEvaluationResult;
+  readonly engineName: string; readonly design: EngineDesign; readonly analysis: EngineAnalysis;
+  readonly record: StaticFireRecord; readonly outcome: 'completed' | 'aborted' | 'failed';
+  readonly burnSec: number; readonly peakTempK: number; readonly peakPressureBar: number;
+  readonly anomalyCause?: string; readonly maturity?: EngineMaturity; readonly burnEvaluation?: BurnEvaluationResult;
 }
 
 export interface TestStandBurnFeedback {
   readonly masteryEarned?: Readonly<Partial<Record<TechDisciplineId, number>>>;
-  readonly qualifiedSeconds?: number;
-  readonly capabilities?: ProgramCapabilities;
+  readonly qualifiedSeconds?: number; readonly capabilities?: ProgramCapabilities;
 }
 
 export interface TestStandCertifyPayload {
-  readonly name: string;
-  readonly design: EngineDesign;
-  readonly analysis: EngineAnalysis;
-  readonly spec: EngineSpec;
-  readonly totalTestBurnSec: number;
-  readonly testRuns: number;
+  readonly name: string; readonly design: EngineDesign; readonly analysis: EngineAnalysis;
+  readonly spec: EngineSpec; readonly totalTestBurnSec: number; readonly testRuns: number;
 }
 
 export interface TestStandWorkspaceOptions {
@@ -96,13 +74,13 @@ export interface TestStandWorkspaceOptions {
   readonly certifiedEngines: readonly CertifiedEngineEntry[];
   readonly qualifiedSeconds?: Readonly<Record<string, number>>;
   readonly initialDesign?: EngineDesign;
-  readonly initialInstrumentLevel?: TestStandInstrumentLevel;
   readonly testStandLevel?: TestStandInstrumentLevel;
+  readonly availableFunds?: number;
+  readonly getFunds?: () => number;
   readonly getEngineMaturity?: (design: EngineDesign) => EngineMaturity | undefined;
   readonly onMaturityChange?: (maturity: EngineMaturity) => void;
   readonly onArchitectureChange?: (selection: TestStandArchitectureSelection, profile: EngineArchitectureProfile | null) => void;
-  readonly onUpgradeInstrumentation?: (targetLevel: TestStandInstrumentLevel) => TestStandInstrumentLevel | boolean | void;
-  readonly onUpgradeTestStand?: (targetLevel: TestStandInstrumentLevel) => TestStandInstrumentLevel | boolean | void;
+  readonly onUpgradeTestStand?: (targetLevel: TestStandInstrumentLevel) => TestStandInstrumentLevel | boolean | string | void;
   readonly onRecordBurn?: (event: TestStandBurnResult) => TestStandBurnFeedback | void;
   readonly onCertifyEngine?: (entry: TestStandCertifyPayload) => CertifiedEngineEntry | void;
   readonly onNavigate?: (scene: SceneId) => void;
@@ -126,7 +104,9 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
   let design: EngineDesign = options.initialDesign ?? DEFAULT_ROCKET_DESIGN;
   let engineName = design.kind === 'rocket' ? 'K-1A Ethanol Sustainer' : 'K-12 Axial Turbojet';
   let capabilities: ProgramCapabilities = options.capabilities;
-  let instrumentLevel: TestStandInstrumentLevel = options.testStandLevel ?? options.initialInstrumentLevel ?? 1;
+  let instrumentLevel: TestStandInstrumentLevel = options.testStandLevel ?? 1;
+  let testEnv: ReferenceEnvironmentId = DEFAULT_TEST_STAND_ARCHITECTURE.environment;
+  const ambientPa = () => REFERENCE_AMBIENT_PRESSURES_PA[testEnv];
   const certifiedList: CertifiedEngineEntry[] = [...options.certifiedEngines];
   const qualifiedMap = new Map<string, number>(Object.entries(options.qualifiedSeconds ?? {}));
   const maturityMap = new Map<string, EngineMaturity>();
@@ -155,8 +135,10 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
     options.onMaturityChange?.(next);
   };
 
-  let analysis: EngineAnalysis = analyzeForStand(design, capabilities, currentQualifiedSec());
-  const runner = new TestStandRunner(design, analysis, capabilities, 30, resolveMaturity(design));
+  let analysis: EngineAnalysis = analyzeForStand(design, capabilities, currentQualifiedSec(), ambientPa());
+  const runner = new TestStandRunner(
+    design, analysis, capabilities, 30, resolveMaturity(design), instrumentLevel, testEnv,
+  );
   const standScene = new TestStandScene(options.scene, options.time, options.backend ?? 'webgpu', options.camera.far);
   standScene.attachCamera(options.camera, options.canvas);
   standScene.setDesign(design, analysis, engineName);
@@ -180,7 +162,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
       onDesignChange(nextDesign, nextName) {
         design = nextDesign;
         engineName = nextName;
-        analysis = analyzeForStand(design, capabilities, currentQualifiedSec());
+        analysis = analyzeForStand(design, capabilities, currentQualifiedSec(), ambientPa());
         const nextMaturity = resolveMaturity(design);
         runner.configure(design, analysis, capabilities, nextMaturity);
         standScene.setDesign(design, analysis, engineName);
@@ -259,15 +241,29 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
         applyFix(faultId);
       },
       onArchitectureChange(selection, vm) {
+        if (selection.environment !== testEnv) {
+          testEnv = selection.environment;
+          runner.setEnvironment(testEnv);
+          analysis = analyzeForStand(design, capabilities, currentQualifiedSec(), ambientPa());
+          runner.updateCapabilities(analysis, capabilities);
+          ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length, runner.getMaturity());
+          ui.updateTelemetry(runner.getState(), analysis.unlocked);
+        }
         options.onArchitectureChange?.(selection, vm.profile);
       },
       onInstrumentationChange(targetLevel) {
-        const upgradeCb = options.onUpgradeTestStand ?? options.onUpgradeInstrumentation;
-        const res = upgradeCb?.(targetLevel);
-        if (res === false) return;
+        const res = options.onUpgradeTestStand?.(targetLevel);
+        if (res === false || typeof res === 'string') return res;
         instrumentLevel = res === 1 || res === 2 || res === 3 ? res : targetLevel;
+        runner.setInstrumentLevel(instrumentLevel);
         ui.setInstrumentationLevel(instrumentLevel);
+        return instrumentLevel;
       },
+      ...(options.getFunds
+        ? { getFunds: options.getFunds }
+        : options.availableFunds !== undefined
+          ? { getFunds: () => options.availableFunds! }
+          : {}),
       onToggleMute() {
         if (!audio) return true;
         audio.setMuted(!audio.muted);
@@ -320,7 +316,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
       ?? ((qualifiedMap.get(key) ?? 0) + (outcome === 'failed' ? 0 : state.burnSec));
     qualifiedMap.set(key, qualifiedSec);
 
-    analysis = analyzeForStand(design, capabilities, qualifiedSec);
+    analysis = analyzeForStand(design, capabilities, qualifiedSec, ambientPa());
     runner.updateCapabilities(analysis, capabilities);
     ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length, updatedMaturity);
 
@@ -370,6 +366,7 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
     },
     setInstrumentationLevel(level: TestStandInstrumentLevel) {
       instrumentLevel = level;
+      runner.setInstrumentLevel(level);
       ui.setInstrumentationLevel(level);
     },
     applyFaultFix(faultId: HardwareFaultId) {

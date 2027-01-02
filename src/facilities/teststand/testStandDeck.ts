@@ -47,7 +47,9 @@ function makeSelect(label: string): { wrap: HTMLElement; select: HTMLSelectEleme
 
 export interface DeckContext {
   readonly capabilities: ProgramCapabilities;
+  readonly getDesign: () => EngineDesign;
   readonly getLastLiquidProp: () => LiquidPropellantId;
+  readonly getArchitectureDefaults?: () => { readonly minThrottle: number; readonly restarts: number; readonly gimbalDeg: number };
   readonly onCommit: (next: EngineDesign, rebuild: boolean) => void;
 }
 
@@ -57,6 +59,10 @@ export function renderRocketFields(
   ctx: DeckContext,
 ): void {
   const caps = ctx.capabilities;
+  const current = (): Extract<EngineDesign, { kind: 'rocket' }> => {
+    const live = ctx.getDesign();
+    return live.kind === 'rocket' ? live : d;
+  };
   const cycleSel = makeSelect('Engine Cycle');
   for (const opt of ROCKET_CYCLES) {
     const req = requirementForCycle(opt.id, caps);
@@ -67,21 +73,26 @@ export function renderRocketFields(
     cycleSel.select.append(option);
   }
   cycleSel.select.addEventListener('change', () => {
+    const cur = current();
     const cycle = cycleSel.select.value as RocketCycle;
     if (cycle === 'solid') {
       ctx.onCommit({
         kind: 'rocket', cycle: 'solid', propellant: 'composite-solid', cooling: 'ablative',
-        chamberPressureBar: d.chamberPressureBar, throatDiameterM: d.throatDiameterM,
-        expansionRatio: d.expansionRatio, nozzleAlloy: d.nozzleAlloy, gimbalDeg: d.gimbalDeg,
+        chamberPressureBar: cur.chamberPressureBar, throatDiameterM: cur.throatDiameterM,
+        expansionRatio: cur.expansionRatio, nozzleAlloy: cur.nozzleAlloy, gimbalDeg: cur.gimbalDeg,
       }, true);
     } else {
       const cooling: Cooling = cycle === 'expander' ? 'regenerative'
-        : (d.cycle === 'solid' ? 'film' : d.cooling);
+        : (cur.cycle === 'solid' ? 'film' : cur.cooling);
+      const prev = cur.cycle === 'solid' ? undefined : cur;
+      const arch = ctx.getArchitectureDefaults?.();
       ctx.onCommit({
         kind: 'rocket', cycle, propellant: ctx.getLastLiquidProp(), cooling,
-        chamberPressureBar: d.chamberPressureBar, throatDiameterM: d.throatDiameterM,
-        expansionRatio: d.expansionRatio, nozzleAlloy: d.nozzleAlloy,
-        gimbalDeg: d.gimbalDeg ?? 4, minThrottle: Math.max(caps.minThrottle, 0.6),
+        chamberPressureBar: cur.chamberPressureBar, throatDiameterM: cur.throatDiameterM,
+        expansionRatio: cur.expansionRatio, nozzleAlloy: cur.nozzleAlloy,
+        gimbalDeg: cur.gimbalDeg ?? arch?.gimbalDeg ?? 4,
+        minThrottle: prev?.minThrottle ?? arch?.minThrottle ?? 0.6,
+        restarts: prev?.restarts ?? arch?.restarts ?? 0,
       }, true);
     }
   });
@@ -98,7 +109,8 @@ export function renderRocketFields(
       propSel.select.append(option);
     }
     propSel.select.addEventListener('change', () => {
-      ctx.onCommit({ ...d, propellant: propSel.select.value as LiquidPropellantId }, false);
+      const cur = current();
+      if (cur.cycle !== 'solid') ctx.onCommit({ ...cur, propellant: propSel.select.value as LiquidPropellantId }, false);
     });
     host.append(propSel.wrap);
   }
@@ -116,7 +128,7 @@ export function renderRocketFields(
   pRange.input.addEventListener('input', () => {
     const chamberPressureBar = Number(pRange.input.value);
     syncP(chamberPressureBar);
-    ctx.onCommit({ ...d, chamberPressureBar }, false);
+    ctx.onCommit({ ...current(), chamberPressureBar }, false);
   });
   host.append(pRange.wrap);
 
@@ -125,7 +137,7 @@ export function renderRocketFields(
   tRange.input.addEventListener('input', () => {
     const throatDiameterM = Number(tRange.input.value);
     tRange.val.textContent = `${(throatDiameterM * 100).toFixed(0)} cm`;
-    ctx.onCommit({ ...d, throatDiameterM }, false);
+    ctx.onCommit({ ...current(), throatDiameterM }, false);
   });
   host.append(tRange.wrap);
 
@@ -134,7 +146,7 @@ export function renderRocketFields(
   eRange.input.addEventListener('input', () => {
     const expansionRatio = Number(eRange.input.value);
     eRange.val.textContent = `${expansionRatio}:1`;
-    ctx.onCommit({ ...d, expansionRatio }, false);
+    ctx.onCommit({ ...current(), expansionRatio }, false);
   });
   host.append(eRange.wrap);
 
@@ -150,7 +162,8 @@ export function renderRocketFields(
       coolSel.select.append(option);
     }
     coolSel.select.addEventListener('change', () => {
-      ctx.onCommit({ ...d, cooling: coolSel.select.value as Cooling }, false);
+      const cur = current();
+      if (cur.cycle !== 'solid') ctx.onCommit({ ...cur, cooling: coolSel.select.value as Cooling }, false);
     });
     host.append(coolSel.wrap);
   }
@@ -165,7 +178,7 @@ export function renderRocketFields(
     alloySel.select.append(option);
   }
   alloySel.select.addEventListener('change', () => {
-    ctx.onCommit({ ...d, nozzleAlloy: alloySel.select.value as 'stainless' | 'nozzle-alloy' }, false);
+    ctx.onCommit({ ...current(), nozzleAlloy: alloySel.select.value as 'stainless' | 'nozzle-alloy' }, false);
   });
   host.append(alloySel.wrap);
 }
@@ -176,6 +189,10 @@ export function renderJetFields(
   ctx: DeckContext,
 ): void {
   const caps = ctx.capabilities;
+  const current = (): Extract<EngineDesign, { kind: 'jet' }> => {
+    const live = ctx.getDesign();
+    return live.kind === 'jet' ? live : d;
+  };
   const cycleSel = makeSelect('Jet Cycle');
   for (const opt of JET_CYCLES) {
     const req = requirementForCycle(opt.id, caps);
@@ -186,13 +203,14 @@ export function renderJetFields(
     cycleSel.select.append(option);
   }
   cycleSel.select.addEventListener('change', () => {
+    const cur = current();
     const cycle = cycleSel.select.value as JetCycle;
     if (cycle === 'ramjet') {
-      ctx.onCommit({ kind: 'jet', cycle: 'ramjet', airFlowKgS: d.airFlowKgS, combustorTempK: 1850, inletMach: 2.0 }, true);
+      ctx.onCommit({ kind: 'jet', cycle: 'ramjet', airFlowKgS: cur.airFlowKgS, combustorTempK: 1850, inletMach: 2.0 }, true);
     } else if (cycle === 'turbofan') {
-      ctx.onCommit({ kind: 'jet', cycle: 'turbofan', airFlowKgS: d.airFlowKgS, pressureRatio: 12, turbineInletTempK: 1080, bypassRatio: 4 }, true);
+      ctx.onCommit({ kind: 'jet', cycle: 'turbofan', airFlowKgS: cur.airFlowKgS, pressureRatio: 12, turbineInletTempK: 1080, bypassRatio: 4 }, true);
     } else {
-      ctx.onCommit({ kind: 'jet', cycle, airFlowKgS: d.airFlowKgS, pressureRatio: 9, turbineInletTempK: 1080 }, true);
+      ctx.onCommit({ kind: 'jet', cycle, airFlowKgS: cur.airFlowKgS, pressureRatio: 9, turbineInletTempK: 1080 }, true);
     }
   });
   host.append(cycleSel.wrap);
@@ -202,7 +220,7 @@ export function renderJetFields(
   flowRange.input.addEventListener('input', () => {
     const airFlowKgS = Number(flowRange.input.value);
     flowRange.val.textContent = `${airFlowKgS} kg/s`;
-    ctx.onCommit({ ...d, airFlowKgS }, false);
+    ctx.onCommit({ ...current(), airFlowKgS }, false);
   });
   host.append(flowRange.wrap);
 
@@ -212,14 +230,16 @@ export function renderJetFields(
     mRange.input.addEventListener('input', () => {
       const inletMach = Number(mRange.input.value);
       mRange.val.textContent = `M ${inletMach.toFixed(1)}`;
-      ctx.onCommit({ ...d, inletMach }, false);
+      const cur = current();
+      if (cur.cycle === 'ramjet') ctx.onCommit({ ...cur, inletMach }, false);
     });
     const cRange = makeRange('Combustor Temp', 1300, 2200, 25, d.combustorTempK);
     cRange.val.textContent = `${d.combustorTempK} K`;
     cRange.input.addEventListener('input', () => {
       const combustorTempK = Number(cRange.input.value);
       cRange.val.textContent = `${combustorTempK} K`;
-      ctx.onCommit({ ...d, combustorTempK }, false);
+      const cur = current();
+      if (cur.cycle === 'ramjet') ctx.onCommit({ ...cur, combustorTempK }, false);
     });
     host.append(mRange.wrap, cRange.wrap);
     return;
@@ -230,7 +250,8 @@ export function renderJetFields(
   prRange.input.addEventListener('input', () => {
     const pressureRatio = Number(prRange.input.value);
     prRange.val.textContent = `${pressureRatio.toFixed(1)}:1`;
-    ctx.onCommit({ ...d, pressureRatio }, false);
+    const cur = current();
+    if (cur.cycle !== 'ramjet') ctx.onCommit({ ...cur, pressureRatio }, false);
   });
   host.append(prRange.wrap);
 
@@ -247,7 +268,8 @@ export function renderJetFields(
   titRange.input.addEventListener('input', () => {
     const turbineInletTempK = Number(titRange.input.value);
     syncTit(turbineInletTempK);
-    ctx.onCommit({ ...d, turbineInletTempK }, false);
+    const cur = current();
+    if (cur.cycle !== 'ramjet') ctx.onCommit({ ...cur, turbineInletTempK }, false);
   });
   host.append(titRange.wrap);
 }

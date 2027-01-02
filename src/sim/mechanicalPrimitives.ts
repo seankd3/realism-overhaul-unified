@@ -46,20 +46,25 @@ export function stepMechanicalJoint(
 ): MechanicalJointState {
   const locked = input.locked ?? state.locked;
   const unbounded = spec.kind === 'rotor' && spec.continuous === true;
-  const rawTarget = input.targetValue ?? state.targetValue;
+  const safeDt = Number.isFinite(dtSec) ? dtSec : 0;
+  const rawTarget = input.targetValue !== undefined && Number.isFinite(input.targetValue)
+    ? input.targetValue : state.targetValue;
   const targetValue = unbounded ? rawTarget : clamp(rawTarget, spec.minValue, spec.maxValue);
-  const targetRate = input.targetRate !== undefined ? input.targetRate : state.targetRate;
+  const targetRate = input.targetRate !== undefined
+    ? (Number.isFinite(input.targetRate) ? input.targetRate : state.targetRate)
+    : state.targetRate;
   const tol = spec.tolerance ?? (spec.kind === 'canadarm-axis' ? 1e-4 : 1e-3);
   const velMode = spec.kind === 'rotor' && targetRate !== undefined;
 
-  if (locked || dtSec <= 0) {
+  if (locked || safeDt <= 0) {
     return {
       ...state, targetValue, targetRate, locked, velocity: 0, stalled: false, stallReason: 'none', powerDrawW: 0,
       atTarget: velMode ? Math.abs(targetRate) <= tol : Math.abs(targetValue - state.value) <= tol,
     };
   }
 
-  const absLoad = Math.abs(input.externalLoad);
+  const absLoad = Number.isFinite(input.externalLoad) ? Math.abs(input.externalLoad) : Infinity;
+  const availPowerW = Number.isFinite(input.availablePowerW) ? Math.max(0, input.availablePowerW) : 0;
   const eff = clamp(spec.efficiency ?? 0.78, 0.05, 1);
   const noLoadW = Math.max(0, spec.noLoadPowerW ?? 12);
   const maxAccel = Math.max(1e-6, spec.maxAccel ?? spec.maxRate * 4);
@@ -73,37 +78,37 @@ export function stepMechanicalJoint(
   let nextVel = 0, nextValue = state.value, atTarget = false, requiredPowerW = 0;
   if (velMode) {
     const desiredVel = clamp(targetRate, -spec.maxRate, spec.maxRate);
-    nextVel = moveToward(state.velocity, desiredVel, maxAccel * dtSec);
+    nextVel = moveToward(state.velocity, desiredVel, maxAccel * safeDt);
     const speedSI = Math.abs(nextVel) * rateToSI;
     if (speedSI > 1e-9 || absLoad > 0) {
       requiredPowerW = (speedSI > 1e-9 ? noLoadW : 0)
         + (absLoad * Math.max(speedSI, 0.02 * spec.maxRate * rateToSI)) / eff;
     }
-    const rawNext = state.value + nextVel * dtSec;
+    const rawNext = state.value + nextVel * safeDt;
     nextValue = unbounded ? rawNext : clamp(rawNext, spec.minValue, spec.maxValue);
     atTarget = Math.abs(nextVel - desiredVel) <= tol;
   } else {
     const error = targetValue - state.value;
-    if (Math.abs(error) <= tol && Math.abs(state.velocity) <= maxAccel * dtSec) {
+    if (Math.abs(error) <= tol && Math.abs(state.velocity) <= maxAccel * safeDt) {
       nextValue = targetValue;
       atTarget = true;
       if (absLoad > 0) requiredPowerW = (absLoad * 0.02 * spec.maxRate * rateToSI) / eff;
     } else {
-      const desiredSpeed = Math.min(spec.maxRate, Math.sqrt(2 * maxAccel * Math.abs(error)), Math.abs(error) / dtSec);
-      nextVel = moveToward(state.velocity, Math.sign(error) * desiredSpeed, maxAccel * dtSec);
-      if (Math.sign(nextVel) === Math.sign(error) && Math.abs(nextVel * dtSec) > Math.abs(error)) nextVel = error / dtSec;
+      const desiredSpeed = Math.min(spec.maxRate, Math.sqrt(2 * maxAccel * Math.abs(error)), Math.abs(error) / safeDt);
+      nextVel = moveToward(state.velocity, Math.sign(error) * desiredSpeed, maxAccel * safeDt);
+      if (Math.sign(nextVel) === Math.sign(error) && Math.abs(nextVel * safeDt) > Math.abs(error)) nextVel = error / safeDt;
       requiredPowerW = noLoadW + (absLoad * Math.abs(nextVel) * rateToSI) / eff;
-      const rawNext = state.value + nextVel * dtSec;
+      const rawNext = state.value + nextVel * safeDt;
       nextValue = unbounded ? rawNext : clamp(rawNext, spec.minValue, spec.maxValue);
       if (Math.abs(nextValue - targetValue) <= tol) { nextValue = targetValue; nextVel = 0; atTarget = true; }
     }
   }
 
-  if (requiredPowerW > Math.max(0, input.availablePowerW) + 1e-9) return stall('insufficient-power');
+  if (requiredPowerW > availPowerW + 1e-9) return stall('insufficient-power');
   return {
     ...state, value: nextValue, velocity: nextVel, targetValue, targetRate, locked: false,
     stalled: false, stallReason: 'none', powerDrawW: requiredPowerW,
-    energyConsumedJ: state.energyConsumedJ + requiredPowerW * dtSec, atTarget,
+    energyConsumedJ: state.energyConsumedJ + requiredPowerW * safeDt, atTarget,
   };
 }
 
@@ -277,9 +282,12 @@ export function sweepBurnEnvelope(
   const controllableAcrossFullBurn = samples.every((s) => s.controllable);
   const dir = Math.abs(comShiftBodyM[2]) < 0.01 ? 'neutral' : comShiftBodyM[2] > 0 ? 'forward' : 'aft';
   const lat = Math.hypot(comShiftBodyM[0], comShiftBodyM[1]);
-  const dryStaticMarginNote = controllableAcrossFullBurn
-    ? `Dry CoM shifts ${Math.abs(comShiftBodyM[2]).toFixed(2)} m ${dir} (${lat.toFixed(2)} m lateral); full burn inside TVC authority (${dry.gimbalMarginDeg.toFixed(2)}° dry margin).`
-    : `Dry CoM shifts ${Math.abs(comShiftBodyM[2]).toFixed(2)} m ${dir} (${lat.toFixed(2)} m lateral); TVC saturated at ${Math.round(worst.fillFraction * 100)}% fill (needs ${worst.requiredGimbalDeg.toFixed(2)}° vs ${worst.availableGimbalDeg.toFixed(2)}° available).`;
+  const hasActiveEngine = samples.some((s) => s.totalThrustN > 0);
+  const dryStaticMarginNote = !hasActiveEngine
+    ? 'No active engine on this stage'
+    : controllableAcrossFullBurn
+      ? `Dry CoM shifts ${Math.abs(comShiftBodyM[2]).toFixed(2)} m ${dir} (${lat.toFixed(2)} m lateral); full burn inside TVC authority (${dry.gimbalMarginDeg.toFixed(2)}° dry margin).`
+      : `Dry CoM shifts ${Math.abs(comShiftBodyM[2]).toFixed(2)} m ${dir} (${lat.toFixed(2)} m lateral); TVC saturated at ${Math.round(worst.fillFraction * 100)}% fill (needs ${worst.requiredGimbalDeg.toFixed(2)}° vs ${worst.availableGimbalDeg.toFixed(2)}° available).`;
 
   return {
     stage, samples, maxRequiredGimbalDeg: worst.requiredGimbalDeg,

@@ -237,6 +237,23 @@ describe('Karman Wave 10-2: Mechanical Primitives', () => {
     }
     expect(a.atTarget).toBe(true);
     expect(Math.abs(a.value - 12.345)).toBeLessThanOrEqual(1e-4);
+
+    // Guards against non-finite (NaN) dtSec, externalLoad, availablePowerW, and targets
+    const nanDt = stepMechanicalJoint(arm, a, { externalLoad: 25, availablePowerW: 500, targetValue: 40 }, Number.NaN);
+    expect(Number.isFinite(nanDt.value)).toBe(true);
+    expect(Number.isFinite(nanDt.powerDrawW)).toBe(true);
+    expect(nanDt.value).toBe(a.value);
+
+    const nanLoad = stepMechanicalJoint(arm, a, { externalLoad: Number.NaN, availablePowerW: 500, targetValue: 40 }, 0.5);
+    expect(nanLoad.stalled).toBe(true);
+    expect(nanLoad.stallReason).toBe('overload');
+    expect(Number.isFinite(nanLoad.value)).toBe(true);
+
+    const nanPower = stepMechanicalJoint(arm, a, { externalLoad: 25, availablePowerW: Number.NaN, targetValue: Number.NaN }, 0.5);
+    expect(nanPower.stalled).toBe(true);
+    expect(nanPower.stallReason).toBe('insufficient-power');
+    expect(Number.isFinite(nanPower.value)).toBe(true);
+    expect(Number.isFinite(nanPower.targetValue)).toBe(true);
   });
 });
 
@@ -351,6 +368,15 @@ describe('Karman Wave 10-2: Asymmetric Full-Burn CoM/CoT Envelope Sweeper', () =
     expect(engineOut.controllableAcrossFullBurn).toBe(false);
     expect(engineOut.worstFillFraction).toBeCloseTo(0, 6);
     expect(engineOut.samples[4]!.yawTorqueMarginNm).toBeLessThan(0);
+
+    // Zero-engine stage reports clean note without misleading TVC saturation message
+    const unpoweredStage: VesselBlueprint = {
+      ...SOUNDING_0,
+      parts: SOUNDING_0.parts.filter((p) => p.kind !== 'engine'),
+    };
+    const noEngReport = sweepBurnEnvelope(unpoweredStage, { sampleCount: 4 });
+    expect(noEngReport.controllableAcrossFullBurn).toBe(false);
+    expect(noEngReport.dryStaticMarginNote).toBe('No active engine on this stage');
   });
 });
 

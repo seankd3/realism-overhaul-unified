@@ -222,6 +222,24 @@ try {
     await verifyBackend(page, currentStep, 'teststand');
     await page.click('button[data-arch-injector="pintle"]');
     await page.click('button[data-arch-igniter="hypergolic-teateb"]');
+    await waitFrames(page, 2);
+
+    const aureliaStandInfo = await page.evaluate(() => {
+      const igniteBtn = document.querySelector('button[data-ignite]');
+      return {
+        igniteDisabled: Boolean(igniteBtn?.disabled),
+        unpricedLevelBtnCount: document.querySelectorAll('button[data-stand-level]').length,
+        tierBadgeCount: document.querySelectorAll('[data-stand-tier]').length,
+      };
+    });
+    check(
+      currentStep,
+      'IGNITE stays enabled in Aurelia SL with Pintle + TEA-TEB selected and unpriced level buttons are removed',
+      aureliaStandInfo.igniteDisabled === false
+        && aureliaStandInfo.unpricedLevelBtnCount === 0
+        && aureliaStandInfo.tierBadgeCount === 3,
+    );
+
     await page.click('button[data-arch-env="vacuum"]');
     await page.evaluate(() => {
       document.querySelector('[data-propulsion-arch]')?.scrollIntoView({ block: 'center' });
@@ -231,6 +249,7 @@ try {
     const standInfo = await page.evaluate(() => {
       const vm = window.__karman.workspace.getArchitectureView();
       const panelText = document.querySelector('.ts-deck [data-propulsion-arch]')?.textContent ?? '';
+      const igniteBtn = document.querySelector('button[data-ignite]');
       return {
         injector: vm.selection.injector,
         igniter: vm.selection.igniter,
@@ -238,11 +257,12 @@ try {
         minThrottle: vm.profile?.minThrottle ?? null,
         restarts: vm.profile?.restarts ?? null,
         vacuumCellLocked: vm.vacuumCellLocked,
+        vacuumIgniteDisabled: Boolean(igniteBtn?.disabled),
         instrumentLevel: vm.instrumentLevel,
         panelText,
       };
     });
-    currentStep.testStand = standInfo;
+    currentStep.testStand = { ...standInfo, aureliaIgniteDisabled: aureliaStandInfo.igniteDisabled };
     check(
       currentStep,
       'Pintle 12% injector and TEA-TEB 5 restarts active in live architecture view',
@@ -253,9 +273,10 @@ try {
     );
     check(
       currentStep,
-      'Vacuum Cell environment & Summerfield Flow panel rendered inside .ts-deck',
+      'Vacuum Cell preview at Lv 1 locks IGNITE and renders Summerfield Flow panel inside .ts-deck',
       standInfo.environment === 'vacuum'
         && standInfo.vacuumCellLocked === true
+        && standInfo.vacuumIgniteDisabled === true
         && standInfo.panelText.includes('Summerfield Flow')
         && standInfo.panelText.includes('Vacuum')
         && standInfo.panelText.includes('Lv 3 Vacuum Cell'),

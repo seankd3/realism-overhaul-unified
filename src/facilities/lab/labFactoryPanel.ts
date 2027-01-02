@@ -17,19 +17,55 @@ export interface FactoryLineTemplate {
 export interface LabFactoryActionResult {
   readonly ok: boolean; readonly message: string; readonly state: FactoryState; readonly advanceResult?: AdvanceFactoryResult;
 }
+export interface FactoryCommandPort {
+  getState(): FactoryState;
+  getFunds(): number;
+  getCalendarDate?(): string;
+  unlockTooling(toolingId: FactoryToolingId): FactoryUpgradeResult;
+  upgradeTestStand(targetLevel: TestStandInstrumentLevel): FactoryUpgradeResult;
+  deliver(delivery: MaterialRecipe): FactoryState;
+  assignLine(input: AssignProductionLineInput): FactoryState;
+  advanceDays(days: number): AdvanceFactoryResult;
+  togglePause(lineId: string, paused: boolean): FactoryState;
+  removeLine(lineId: string): FactoryState;
+  onStateChange?(state: FactoryState): void;
+}
+export interface LocalFactoryPort extends FactoryCommandPort {
+  setState(next: FactoryState): void;
+  setFunds(funds: number): void;
+}
 export interface LabFactoryControllerOptions {
-  readonly initialState?: FactoryState; readonly initialFunds?: number;
-  readonly getFactory?: () => FactoryState;
-  readonly getAvailableFunds?: () => number;
-  readonly onSpendFunds?: (amountFunds: number, reason: string) => boolean | void;
+  readonly factoryPort?: FactoryCommandPort;
   readonly onStateChange?: (state: FactoryState) => void;
-  readonly onUnlockTooling?: (toolingId: FactoryToolingId) => FactoryUpgradeResult;
-  readonly onUpgradeTestStand?: (targetLevel: TestStandInstrumentLevel) => FactoryUpgradeResult;
-  readonly onDeliverMaterials?: (delivery: MaterialRecipe) => FactoryState;
-  readonly onAssignLine?: (input: AssignProductionLineInput) => FactoryState;
-  readonly onAdvanceFactoryDays?: (days: number) => AdvanceFactoryResult;
-  readonly onTogglePauseLine?: (lineId: string, paused: boolean) => FactoryState;
-  readonly onRemoveLine?: (lineId: string) => FactoryState;
+}
+
+export function createLocalFactoryPort(
+  initialFunds = 500_000,
+  initialState: FactoryState = createInitialFactoryState(),
+): LocalFactoryPort {
+  let state = initialState;
+  let funds = initialFunds;
+  return {
+    getState: () => state,
+    getFunds: () => funds,
+    setState: (next) => { state = next; },
+    setFunds: (nextFunds) => { funds = Math.max(0, nextFunds); },
+    unlockTooling(toolingId) {
+      const res = unlockFactoryTooling(state, toolingId, funds);
+      state = res.state; funds = res.remainingFunds;
+      return res;
+    },
+    upgradeTestStand(targetLevel) {
+      const res = upgradeTestStandInstrumentation(state, targetLevel, funds);
+      state = res.state; funds = res.remainingFunds;
+      return res;
+    },
+    deliver(delivery) { state = deliverMaterials(state, delivery); return state; },
+    assignLine(input) { state = assignProductionLine(state, input); return state; },
+    advanceDays(days) { const res = advanceFactoryDays(state, days); state = res.state; return res; },
+    togglePause(lineId, paused) { state = setProductionLinePaused(state, lineId, paused); return state; },
+    removeLine(lineId) { state = removeProductionLine(state, lineId); return state; },
+  };
 }
 
 export const FACTORY_LINE_TEMPLATES: readonly FactoryLineTemplate[] = [
@@ -56,36 +92,31 @@ function fmtFunds(n: number): string {
 }
 
 export class LabFactoryController {
-  private state: FactoryState;
-  private localFunds: number;
-  private localSpentFunds = 0;
+  private readonly port: FactoryCommandPort;
+  private readonly localPort: LocalFactoryPort | null;
   private lastNotice = '';
   private lineCounter = 1;
 
   constructor(private readonly options: LabFactoryControllerOptions = {}) {
-    this.state = options.getFactory?.() ?? options.initialState ?? createInitialFactoryState();
-    this.localFunds = options.initialFunds ?? 500_000;
-  }
-
-  getState(): FactoryState { return this.options.getFactory ? this.options.getFactory() : this.state; }
-  getLastNotice(): string { return this.lastNotice; }
-  setState(next: FactoryState): void { this.state = next; }
-
-  getAvailableFunds(): number {
-    if (this.options.getAvailableFunds) {
-      const externalCharges = Boolean(this.options.onSpendFunds || this.options.onUnlockTooling || this.options.onUpgradeTestStand);
-      return externalCharges ? this.options.getAvailableFunds() : Math.max(0, this.options.getAvailableFunds() - this.localSpentFunds);
+    if (options.factoryPort) {
+      this.port = options.factoryPort;
+      this.localPort = null;
+    } else {
+      this.localPort = createLocalFactoryPort();
+      this.port = this.localPort;
     }
-    return this.localFunds;
   }
 
-  syncExternalFunds(funds: number): void {
-    if (!this.options.getAvailableFunds) this.localFunds = Math.max(0, funds - this.localSpentFunds);
-  }
+  getState(): FactoryState { return this.port.getState(); }
+  getAvailableFunds(): number { return this.port.getFunds(); }
+  getCalendarDate(): string | undefined { return this.port.getCalendarDate?.(); }
+  getLastNotice(): string { return this.lastNotice; }
+  setState(next: FactoryState): void { this.localPort?.setState(next); }
+  syncExternalFunds(funds: number): void { this.localPort?.setFunds(funds); }
 
   private commit(next: FactoryState, message: string, advanceResult?: AdvanceFactoryResult): LabFactoryActionResult {
-    this.state = next;
     this.lastNotice = message;
+    this.port.onStateChange?.(next);
     this.options.onStateChange?.(next);
     return { ok: true, message, state: next, ...(advanceResult ? { advanceResult } : {}) };
   }
@@ -95,50 +126,24 @@ export class LabFactoryController {
     return { ok: false, message: this.lastNotice, state: this.getState() };
   }
 
-  private chargeFunds(costFunds: number, reason: string): boolean {
-    if (this.options.onSpendFunds) return this.options.onSpendFunds(costFunds, reason) !== false;
-    if (this.options.getAvailableFunds) {
-      if (this.getAvailableFunds() < costFunds) return false;
-      this.localSpentFunds += costFunds;
-      return true;
-    }
-    if (this.localFunds < costFunds) return false;
-    this.localFunds = Math.max(0, Math.round((this.localFunds - costFunds) * 100) / 100);
-    return true;
-  }
-
   unlockTooling(toolingId: FactoryToolingId): LabFactoryActionResult {
     try {
       const name = FACTORY_TOOLING_CATALOG[toolingId].name;
-      if (this.options.onUnlockTooling) {
-        const upgraded = this.options.onUnlockTooling(toolingId);
-        return this.commit(upgraded.state, `Installed ${name} (-${fmtFunds(upgraded.costFunds)}).`);
-      }
-      const upgraded = unlockFactoryTooling(this.getState(), toolingId, this.getAvailableFunds());
-      if (!this.chargeFunds(upgraded.costFunds, `Unlock ${name}`)) return this.fail(null, `Insufficient funds for ${name}.`);
+      const upgraded = this.port.unlockTooling(toolingId);
       return this.commit(upgraded.state, `Installed ${name} (-${fmtFunds(upgraded.costFunds)}).`);
     } catch (err) { return this.fail(err, 'Unable to unlock tooling.'); }
   }
 
   upgradeTestStand(targetLevel: TestStandInstrumentLevel): LabFactoryActionResult {
     try {
-      if (this.options.onUpgradeTestStand) {
-        const upgraded = this.options.onUpgradeTestStand(targetLevel);
-        return this.commit(upgraded.state, `Upgraded Test Stand to Lv ${targetLevel}: ${TEST_STAND_INSTRUMENTATION[targetLevel].name}.`);
-      }
-      const upgraded = upgradeTestStandInstrumentation(this.getState(), targetLevel, this.getAvailableFunds());
-      if (!this.chargeFunds(upgraded.costFunds, `Upgrade Test Stand Lv ${targetLevel}`)) {
-        return this.fail(null, `Insufficient funds for Test Stand Lv ${targetLevel}.`);
-      }
+      const upgraded = this.port.upgradeTestStand(targetLevel);
       return this.commit(upgraded.state, `Upgraded Test Stand to Lv ${targetLevel}: ${TEST_STAND_INSTRUMENTATION[targetLevel].name}.`);
     } catch (err) { return this.fail(err, 'Unable to upgrade test stand.'); }
   }
 
   deliver(delivery: MaterialRecipe): LabFactoryActionResult {
     try {
-      const next = this.options.onDeliverMaterials
-        ? this.options.onDeliverMaterials(delivery)
-        : deliverMaterials(this.getState(), delivery);
+      const next = this.port.deliver(delivery);
       const msg = FACTORY_MATERIAL_KEYS.filter(k => (delivery[k] ?? 0) > 0).map(k => `+${delivery[k]} kg ${MATERIAL_META[k].label}`).join(', ');
       return this.commit(next, msg ? `Delivered ${msg}.` : 'No materials delivered.');
     } catch (err) { return this.fail(err, 'Unable to deliver materials.'); }
@@ -151,23 +156,18 @@ export class LabFactoryController {
       const existingIds = new Set(this.getState().productionLines.map(l => l.id));
       let id = `line-${tpl.id}-${this.lineCounter++}`;
       while (existingIds.has(id)) id = `line-${tpl.id}-${this.lineCounter++}`;
-      const input: AssignProductionLineInput = {
+      const next = this.port.assignLine({
         id, designId: tpl.designId, designName: tpl.designName,
         kind: tpl.kind, proven: true, baseCostFunds: tpl.baseCostFunds, baseBuildDays: tpl.baseBuildDays,
         materialsPerUnit: tpl.materialsPerUnit, requiredAlloys: tpl.requiredAlloys,
-      };
-      const next = this.options.onAssignLine
-        ? this.options.onAssignLine(input)
-        : assignProductionLine(this.getState(), input);
+      });
       return this.commit(next, `Assigned serial line for ${tpl.designName}.`);
     } catch (err) { return this.fail(err, 'Unable to assign production line.'); }
   }
 
   advanceDays(days: number): LabFactoryActionResult {
     try {
-      const res = this.options.onAdvanceFactoryDays
-        ? this.options.onAdvanceFactoryDays(days)
-        : advanceFactoryDays(this.getState(), days);
+      const res = this.port.advanceDays(days);
       const n = res.completedUnits.length;
       return this.commit(res.state, n > 0 ? `Advanced +${days}d: completed ${n} serial unit${n > 1 ? 's' : ''}.` : `Advanced +${days}d (Day ${res.state.day}).`, res);
     } catch (err) { return this.fail(err, 'Unable to advance factory clock.'); }
@@ -176,17 +176,14 @@ export class LabFactoryController {
   togglePauseLine(lineId: string): LabFactoryActionResult {
     const line = this.getState().productionLines.find(l => l.id === lineId);
     if (!line) return this.fail(null, `Unknown line: ${lineId}`);
+    if (line.status === 'completed') return this.fail(null, `${line.designName} is already completed.`);
     const paused = line.status !== 'paused';
-    const next = this.options.onTogglePauseLine
-      ? this.options.onTogglePauseLine(lineId, paused)
-      : setProductionLinePaused(this.getState(), lineId, paused);
+    const next = this.port.togglePause(lineId, paused);
     return this.commit(next, `${paused ? 'Paused' : 'Resumed'} ${line.designName}.`);
   }
 
   removeLine(lineId: string): LabFactoryActionResult {
-    const next = this.options.onRemoveLine
-      ? this.options.onRemoveLine(lineId)
-      : removeProductionLine(this.getState(), lineId);
+    const next = this.port.removeLine(lineId);
     return this.commit(next, `Removed production line ${lineId}.`);
   }
 }
@@ -234,6 +231,9 @@ export function renderLabFactoryPanel(controller: LabFactoryController): string 
       const pct = Math.min(100, Math.round((line.progressDays / Math.max(0.5, line.currentUnitBuildDays)) * 100));
       const ready = state.inventory[line.designId]?.unitsReady ?? 0;
       const miss = line.missingMaterials.length > 0 ? `<span class="km-fac-miss">Needs: ${line.missingMaterials.map(k => MATERIAL_META[k].label).join(', ')}</span>` : '';
+      const pauseBtn = line.status === 'completed'
+        ? ''
+        : `<button type="button" class="km-lab-btn is-secondary" data-factory-pause="${esc(line.id)}">${line.status === 'paused' ? 'Resume' : 'Pause'}</button>`;
       return `<article class="km-fac-line" data-line-id="${esc(line.id)}" data-status="${line.status}">
         <div class="km-fac-line-top"><div><strong>${esc(line.designName)}</strong> <em class="km-lab-pill">${line.kind.toUpperCase()}</em></div><span class="km-lab-badge is-${line.status === 'active' || line.status === 'completed' ? 'unlocked' : 'available'}">${line.status.toUpperCase()}</span></div>
         <div class="km-fac-line-metrics">
@@ -244,7 +244,7 @@ export function renderLabFactoryPanel(controller: LabFactoryController): string 
           <span>Ready <strong>${ready}</strong> (${line.unitsCompleted} built)</span>
         </div>
         <div class="km-lab-bar"><i style="width:${pct}%"></i></div>
-        <div class="km-fac-line-actions">${miss}<div><button type="button" class="km-lab-btn is-secondary" data-factory-pause="${esc(line.id)}">${line.status === 'paused' ? 'Resume' : 'Pause'}</button><button type="button" class="km-lab-btn is-secondary" data-factory-remove="${esc(line.id)}">Remove</button></div></div>
+        <div class="km-fac-line-actions">${miss}<div>${pauseBtn}<button type="button" class="km-lab-btn is-secondary" data-factory-remove="${esc(line.id)}">Remove</button></div></div>
       </article>`;
     }).join('');
 

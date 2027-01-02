@@ -6,6 +6,9 @@ import { BASE_CAPABILITIES, type ProgramCapabilities } from '../data/tech.ts';
 import { STANDARD_GRAVITY_MS2 as g0 } from '../data/worlds.ts';
 import { analyzeRocket } from './engineArchitect.ts';
 import { HARDWARE_FAULT_CATALOG } from './hardwareFaults.ts';
+import { SUMMERFIELD_SEPARATION_RATIO } from './rocket.ts';
+
+export { SUMMERFIELD_SEPARATION_RATIO };
 
 export const INJECTOR_KINDS = ['impinging-plate', 'coaxial-swirl', 'pintle'] as const;
 export type InjectorKind = (typeof INJECTOR_KINDS)[number];
@@ -15,9 +18,6 @@ export const GIMBAL_ACTUATOR_KINDS = ['fixed', 'hydraulic-tvc', 'electromechanic
 export type GimbalActuatorKind = (typeof GIMBAL_ACTUATOR_KINDS)[number];
 export type NozzleFlowRegime = 'vacuum' | 'under-expanded' | 'matched' | 'over-expanded' | 'separated';
 export type SootLevel = 'none' | 'trace' | 'low' | 'heavy' | 'slag';
-
-/** Summerfield criterion threshold: nozzle flow separates when p_exit / p_ambient < 0.35. */
-export const SUMMERFIELD_SEPARATION_RATIO = 0.35;
 
 const CRYOGENIC_BOILING_LIMIT_K = 150;
 const BAFFLE_SPEC = HARDWARE_FAULT_CATALOG['combustion-instability'];

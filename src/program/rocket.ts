@@ -38,7 +38,14 @@ function exitPressureRatio(area: number, gamma: number): number {
   return (1 + (gamma - 1) * lo ** 2 / 2) ** (-gamma / (gamma - 1));
 }
 
-export function rocketPoint(design: RocketDesign, caps: ProgramCapabilities) {
+/** Summerfield criterion threshold: nozzle flow separates when p_exit / p_ambient < 0.35. */
+export const SUMMERFIELD_SEPARATION_RATIO = 0.35;
+
+export function rocketPoint(
+  design: RocketDesign,
+  caps: ProgramCapabilities,
+  ambientPressurePa = EARTH_BODY.seaLevelPressurePa,
+) {
   const { chamberPressureBar: bar, throatDiameterM: diameter, expansionRatio: area,
     gimbalDeg = 0, cycle, cooling, propellant, nozzleAlloy } = design;
   const solid = cycle === 'solid';
@@ -69,9 +76,11 @@ export function rocketPoint(design: RocketDesign, caps: ProgramCapabilities) {
   const gamma = chemistry.gamma;
   const pePc = exitPressureRatio(area, gamma);
   const exitPressurePa = pc * pePc;
-  const ambientPa = EARTH_BODY.seaLevelPressurePa;
-  const sepPc = 0.4 * ambientPa / pc;
-  const flowSeparation = pePc < sepPc;
+  const slAmbientPa = EARTH_BODY.seaLevelPressurePa;
+  const slSepPc = SUMMERFIELD_SEPARATION_RATIO * slAmbientPa / pc;
+  const slFlowSeparation = pePc < slSepPc;
+  const testAmbientPa = Number.isFinite(ambientPressurePa) ? Math.max(0, ambientPressurePa) : slAmbientPa;
+  const flowSeparation = testAmbientPa > 0 && exitPressurePa / testAmbientPa < SUMMERFIELD_SEPARATION_RATIO;
 
   // Constant-gamma momentum coefficient plus exit pressure force (NASA Glenn thrust equation).
   function thrust(pressureRatio: number, expansion: number, ambient: number): number {
@@ -83,12 +92,12 @@ export function rocketPoint(design: RocketDesign, caps: ProgramCapabilities) {
   }
 
   const maxThrustVacN = thrust(pePc, area, 0);
-  // Approximate a separated bell by truncating at Pe = 0.4 Pa. Full-area back pressure
-  // would predict negative thrust for large vacuum bells fired on the ground.
-  const separationMach = Math.sqrt(2 * (sepPc ** ((1 - gamma) / gamma) - 1) / (gamma - 1));
-  const maxThrustSLN = flowSeparation
-    ? thrust(sepPc, areaRatio(separationMach, gamma), ambientPa)
-    : thrust(pePc, area, ambientPa);
+  // Approximate a separated bell by truncating at the Summerfield ratio (0.35 Pa).
+  // Full-area back pressure would predict negative thrust for large vacuum bells fired on the ground.
+  const separationMach = Math.sqrt(2 * (slSepPc ** ((1 - gamma) / gamma) - 1) / (gamma - 1));
+  const maxThrustSLN = slFlowSeparation
+    ? thrust(slSepPc, areaRatio(separationMach, gamma), slAmbientPa)
+    : thrust(pePc, area, slAmbientPa);
 
   // Bartz-like scaling, normalized at a 100 mm throat and 50 bar. Cooling limits
   // are program tuning values, not material ratings for uncooled bulk metal.
@@ -106,8 +115,7 @@ export function rocketPoint(design: RocketDesign, caps: ProgramCapabilities) {
   const dryMassKg = (6 + 4.1 * massFlowKgS ** 0.91 * feed.mass * jacket.mass
     + 2.5 * exitAreaM2 * 0.0015 * alloy.densityKgM3) * options;
   const unlocked = caps.propellants.includes(propellant) && caps.cycles.includes(cycle)
-    && caps.cooling.includes(cooling) && caps.materials.includes(nozzleAlloy)
-    && minThrottle >= caps.minThrottle && restarts <= caps.maxRestarts;
+    && caps.cooling.includes(cooling) && caps.materials.includes(nozzleAlloy);
   return {
     kind: 'rocket' as const, unlocked, chamberPressureBar: bar, chamberPressurePa: pc,
     minThrottle, mixtureRatio: ratio, cStarMS, combustionTempK, throatAreaM2, exitAreaM2,

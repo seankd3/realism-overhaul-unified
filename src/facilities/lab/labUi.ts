@@ -1,14 +1,13 @@
 import { formatSceneRoute, type SceneId, type SceneRoute } from '../../contracts/scenes.ts';
-import type { Discipline } from '../../data/tech.ts';
-import type {
-  AdvanceFactoryResult, AssignProductionLineInput, FactoryState, FactoryToolingId,
-  FactoryUpgradeResult, MaterialRecipe, TestStandInstrumentLevel,
-} from '../../program/factoryAndTooling.ts';
-import type { Anomaly, ProgramState } from '../../program/progression.ts';
+import type { Discipline, ProgramCapabilities } from '../../data/tech.ts';
+import { getFactoryCapabilities, type FactoryState } from '../../program/factoryAndTooling.ts';
+import { resolveCapabilities, type Anomaly, type ProgramState } from '../../program/progression.ts';
 import {
+  createLocalFactoryPort,
   handleLabFactoryClick,
   LabFactoryController,
   renderLabFactoryPanel,
+  type FactoryCommandPort,
 } from './labFactoryPanel.ts';
 import {
   buildLabViewModel,
@@ -26,19 +25,8 @@ export interface LabWorkspaceOptions {
   readonly onNavigate: (scene: SceneId, route: SceneRoute) => void;
   readonly onInvestigateAnomaly?: (anomaly: Anomaly) => void;
   readonly calendarDate?: string;
-  readonly getCalendarDate?: () => string;
-  readonly factoryState?: FactoryState;
-  readonly getFactory?: () => FactoryState;
-  readonly getAvailableFunds?: () => number;
-  readonly onSpendFunds?: (amountFunds: number, reason: string) => boolean | void;
-  readonly onFactoryStateChange?: (state: FactoryState) => void;
-  readonly onUnlockTooling?: (toolingId: FactoryToolingId) => FactoryUpgradeResult;
-  readonly onUpgradeTestStand?: (targetLevel: TestStandInstrumentLevel) => FactoryUpgradeResult;
-  readonly onDeliverMaterials?: (delivery: MaterialRecipe) => FactoryState;
-  readonly onAssignLine?: (input: AssignProductionLineInput) => FactoryState;
-  readonly onAdvanceFactoryDays?: (days: number) => AdvanceFactoryResult;
-  readonly onTogglePauseLine?: (lineId: string, paused: boolean) => FactoryState;
-  readonly onRemoveLine?: (lineId: string) => FactoryState;
+  readonly factoryPort?: FactoryCommandPort;
+  readonly getCapabilities?: () => ProgramCapabilities;
 }
 
 export interface LabWorkspaceHandle {
@@ -202,24 +190,21 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
 
   let state = options.programState;
   let activeFilter: Discipline | 'all' | 'factory' = 'all';
+  const localPort = options.factoryPort ? null : createLocalFactoryPort(state.funds);
   const factory = new LabFactoryController({
-    initialState: options.factoryState,
-    initialFunds: state.funds,
-    getFactory: options.getFactory,
-    getAvailableFunds: options.getAvailableFunds ?? (() => state.funds),
-    onSpendFunds: options.onSpendFunds,
-    onStateChange: options.onFactoryStateChange,
-    onUnlockTooling: options.onUnlockTooling,
-    onUpgradeTestStand: options.onUpgradeTestStand,
-    onDeliverMaterials: options.onDeliverMaterials,
-    onAssignLine: options.onAssignLine,
-    onAdvanceFactoryDays: options.onAdvanceFactoryDays,
-    onTogglePauseLine: options.onTogglePauseLine,
-    onRemoveLine: options.onRemoveLine,
+    factoryPort: options.factoryPort ?? localPort!,
   });
 
+  const effectiveCapabilities = (): ProgramCapabilities => {
+    if (options.getCapabilities) return options.getCapabilities();
+    const base = resolveCapabilities(state);
+    const tankFactor = getFactoryCapabilities(factory.getState()).tankDryMassFactor;
+    return tankFactor === 1 ? base
+      : { ...base, tankDryMassMultiplier: Math.round(base.tankDryMassMultiplier * tankFactor * 10_000) / 10_000 };
+  };
+
   const render = () => {
-    const vm = buildLabViewModel(state);
+    const vm = buildLabViewModel(state, effectiveCapabilities());
     const visibleDisciplines = activeFilter === 'all'
       ? vm.disciplines
       : activeFilter === 'factory'
@@ -244,7 +229,7 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
         </section>`
       : '';
 
-    const displayDate = options.getCalendarDate?.() ?? calendarDate;
+    const displayDate = factory.getCalendarDate() ?? calendarDate;
     container.innerHTML = `<div class="km-lab-shell">
       <header class="km-lab-panel km-lab-header">
         <div class="km-lab-brand">
@@ -322,14 +307,14 @@ export function createLabWorkspace(options: LabWorkspaceOptions): LabWorkspaceHa
   return {
     setProgramState(nextState: ProgramState) {
       state = nextState;
-      factory.syncExternalFunds(nextState.funds);
+      localPort?.setFunds(nextState.funds);
       render();
     },
     getFactoryState() {
       return factory.getState();
     },
     setFactoryState(nextFactory: FactoryState) {
-      factory.setState(nextFactory);
+      localPort?.setState(nextFactory);
       render();
     },
     dispose() {

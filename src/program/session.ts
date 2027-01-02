@@ -42,8 +42,11 @@ import {
 } from './sessionWave6.ts';
 import type { ControlCenterLevel, ExplorationFogState, ExplorationWorldId, SatelliteRole } from './explorationFog.ts';
 import {
-  applyControlCenterUpgrade, applyDebriefWave8Updates, applyFactoryAdvance, applyFactoryAssignLine,
-  applyFactoryDeliverMaterials, applyFactoryRemoveLine, applyFactoryTogglePause, applyFactoryToolingUnlock,
+  advanceFactoryDays as advanceFactoryStateDays, assignProductionLine, deliverMaterials,
+  getFactoryCapabilities, removeProductionLine, setProductionLinePaused,
+} from './factoryAndTooling.ts';
+import {
+  applyControlCenterUpgrade, applyDebriefWave8Updates, applyFactoryToolingUnlock,
   applyRecordManualDocking, applyRecordProvenLaunch, applyRetireActiveCraft, applyRevealExplorationByFlight,
   applySatelliteScanWithFrontier, applyTestStandInstrumentationUpgrade, buildCertifiedEngineEntry,
   createInitialFactoryState, createInitialWave8State, evaluateDebriefProgramState, getProvenLaunchFamilyCount,
@@ -99,12 +102,17 @@ export class GameSession {
     if (!Number.isFinite(days) || days < 0) throw new RangeError('Invalid calendar advance');
     this.programState = { ...this.programState, epochSec: this.programState.epochSec + days * DAY_SEC };
     this.spaceport = advanceSpaceport(this.spaceport, days);
-    const out = applyFactoryAdvance(this.factory, days);
+    const out = advanceFactoryStateDays(this.factory, days);
     this.factory = out.state;
     return out;
   }
   getProgramState(): ProgramState { return this.programState; }
-  getCapabilities(): ProgramCapabilities { return resolveCapabilities(this.programState); }
+  getCapabilities(): ProgramCapabilities {
+    const base = resolveCapabilities(this.programState);
+    const tankFactor = getFactoryCapabilities(this.factory).tankDryMassFactor;
+    return tankFactor === 1 ? base
+      : { ...base, tankDryMassMultiplier: Math.round(base.tankDryMassMultiplier * tankFactor * 10_000) / 10_000 };
+  }
   getQualifiedSeconds(design: EngineDesign): number { return this.programState.qualifiedSeconds[designKey(design)] ?? 0; }
   getSpaceport(): SpaceportState { return structuredClone(this.spaceport); }
   getKnowledge(): KnowledgeState { return structuredClone(this.knowledge); }
@@ -129,16 +137,16 @@ export class GameSession {
     return structuredClone(out.result);
   }
   deliverFactoryMaterials(delivery: MaterialRecipe): FactoryState {
-    this.factory = applyFactoryDeliverMaterials(this.factory, delivery); return this.getFactory();
+    this.factory = deliverMaterials(this.factory, delivery); return this.getFactory();
   }
   assignFactoryProductionLine(input: AssignProductionLineInput): FactoryState {
-    this.factory = applyFactoryAssignLine(this.factory, input); return this.getFactory();
+    this.factory = assignProductionLine(this.factory, input); return this.getFactory();
   }
   setFactoryProductionLinePaused(lineId: string, paused: boolean): FactoryState {
-    this.factory = applyFactoryTogglePause(this.factory, lineId, paused); return this.getFactory();
+    this.factory = setProductionLinePaused(this.factory, lineId, paused); return this.getFactory();
   }
   removeFactoryProductionLine(lineId: string): FactoryState {
-    this.factory = applyFactoryRemoveLine(this.factory, lineId); return this.getFactory();
+    this.factory = removeProductionLine(this.factory, lineId); return this.getFactory();
   }
   advanceFactoryDays(days: number): AdvanceFactoryResult { return structuredClone(this.advanceDays(days)); }
 

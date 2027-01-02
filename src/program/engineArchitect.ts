@@ -22,8 +22,13 @@ function reliability(margin: number, qualifiedSeconds: number) {
     failureProbability120S: 1 - startupReliability * burnReliability120S };
 }
 
-export function analyzeRocket(design: RocketDesign, caps: ProgramCapabilities, qualifiedSeconds = 0): RocketAnalysis {
-  const point = rocketPoint(design, caps);
+export function analyzeRocket(
+  design: RocketDesign,
+  caps: ProgramCapabilities,
+  qualifiedSeconds = 0,
+  ambientPressurePa?: number,
+): RocketAnalysis {
+  const point = rocketPoint(design, caps, ambientPressurePa);
   return { ...point, ...reliability(point.designMargin, qualifiedSeconds) };
 }
 

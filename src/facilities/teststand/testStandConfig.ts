@@ -126,9 +126,10 @@ export function analyzeForStand(
   design: EngineDesign,
   capabilities: ProgramCapabilities,
   qualifiedSeconds = 0,
+  ambientPressurePa?: number,
 ): EngineAnalysis {
   return design.kind === 'rocket'
-    ? analyzeRocket(design, capabilities, qualifiedSeconds)
+    ? analyzeRocket(design, capabilities, qualifiedSeconds, ambientPressurePa)
     : analyzeJet(design, capabilities, qualifiedSeconds);
 }
 

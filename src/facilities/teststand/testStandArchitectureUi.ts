@@ -28,18 +28,21 @@ export interface TestStandArchitectureViewModel {
   readonly instrumentSpec: TestStandInstrumentSpec;
   readonly nextInstrumentSpec: TestStandInstrumentSpec | null;
   readonly standCapability: TestStandCapabilityEval;
+  readonly availableFunds: number | null; readonly canAffordNextUpgrade: boolean;
+  readonly upgradeStatus: string | null;
   readonly ambientPressurePa: number; readonly vacuumCellLocked: boolean;
   readonly profile: EngineArchitectureProfile | null;
 }
 export interface EvaluateArchitectureViewInput {
   readonly design: EngineDesign; readonly capabilities: ProgramCapabilities;
   readonly selection: TestStandArchitectureSelection; readonly instrumentLevel: TestStandInstrumentLevel;
+  readonly availableFunds?: number; readonly upgradeStatus?: string | null;
   readonly throttle?: number; readonly burnSec?: number;
   readonly hasInjectorBaffles?: boolean; readonly qualifiedSeconds?: number;
 }
 export interface TestStandArchitectureCallbacks {
   readonly onSelectionChange: (selection: TestStandArchitectureSelection, vm: TestStandArchitectureViewModel, hardwareChanged: boolean) => void;
-  readonly onInstrumentationChange: (level: TestStandInstrumentLevel) => void;
+  readonly onInstrumentationChange: (level: TestStandInstrumentLevel) => TestStandInstrumentLevel | boolean | string | void;
 }
 
 export const DEFAULT_TEST_STAND_ARCHITECTURE: TestStandArchitectureSelection = {
@@ -83,15 +86,21 @@ export function evaluateTestStandArchitectureView(input: EvaluateArchitectureVie
   const nextLevel = instrumentLevel === 1 ? 2 : instrumentLevel === 2 ? 3 : null;
   const nextInstrumentSpec = nextLevel ? TEST_STAND_INSTRUMENTATION[nextLevel] : null;
   const standCapability = evaluateTestStandCapability(instrumentLevel, Math.max(0, input.burnSec ?? 30));
+  const availableFunds = input.availableFunds !== undefined && Number.isFinite(input.availableFunds)
+    ? input.availableFunds : null;
+  const canAffordNextUpgrade = nextInstrumentSpec !== null
+    && (availableFunds === null || availableFunds >= nextInstrumentSpec.upgradeCostFunds);
+  const upgradeStatus = input.upgradeStatus ?? null;
   const vacuumCellLocked = selection.environment === 'vacuum' && !standCapability.vacuumCellEnabled;
 
   if (design.kind !== 'rocket') {
     return {
       isRocket: false, isSolid: false, selection, instrumentLevel, instrumentSpec, nextInstrumentSpec,
-      standCapability, ambientPressurePa, vacuumCellLocked, profile: null,
+      standCapability, availableFunds, canAffordNextUpgrade, upgradeStatus,
+      ambientPressurePa, vacuumCellLocked, profile: null,
     };
   }
-  const profile = evaluateEngineArchitecture(design, {
+  const profile = evaluateEngineArchitecture({ ...design, gimbalDeg: undefined }, {
     injector: selection.injector, igniter: selection.igniter, gimbalActuator: selection.gimbalActuator,
     hasInjectorBaffles: input.hasInjectorBaffles, ambientPressurePa,
     throttle: Math.max(0.05, Math.min(1, input.throttle ?? 1)),
@@ -99,18 +108,27 @@ export function evaluateTestStandArchitectureView(input: EvaluateArchitectureVie
   });
   return {
     isRocket: true, isSolid: design.cycle === 'solid', selection, instrumentLevel, instrumentSpec,
-    nextInstrumentSpec, standCapability, ambientPressurePa, vacuumCellLocked, profile,
+    nextInstrumentSpec, standCapability, availableFunds, canAffordNextUpgrade, upgradeStatus,
+    ambientPressurePa, vacuumCellLocked, profile,
   };
 }
 
 export function renderTestStandArchitectureHtml(vm: TestStandArchitectureViewModel, lockedControls = false): string {
   const dis = lockedControls ? ' disabled' : '';
-  const standBtns = TEST_STAND_INSTRUMENT_LEVELS.map(lvl =>
-    `<button type="button" data-stand-level="${lvl}" aria-pressed="${vm.instrumentLevel === lvl}">${STAND_LEVEL_SHORT[lvl]}</button>`,
+  const standTiers = TEST_STAND_INSTRUMENT_LEVELS.map(lvl =>
+    `<span class="ts-arch-tier" data-stand-tier="${lvl}" data-active="${vm.instrumentLevel === lvl}" data-unlocked="${vm.instrumentLevel >= lvl}">${STAND_LEVEL_SHORT[lvl]}</span>`,
   ).join('');
+  const upgradeDisabled = lockedControls || !vm.canAffordNextUpgrade ? ' disabled' : '';
   const upgradeBtn = vm.nextInstrumentSpec
-    ? `<button type="button" class="ts-arch-upgrade" data-stand-upgrade="${vm.nextInstrumentSpec.level}">Upgrade → ${STAND_LEVEL_SHORT[vm.nextInstrumentSpec.level]} (${fmtFunds(vm.nextInstrumentSpec.upgradeCostFunds)})</button>`
+    ? `<button type="button" class="ts-arch-upgrade" data-stand-upgrade="${vm.nextInstrumentSpec.level}"${upgradeDisabled}>Upgrade → ${STAND_LEVEL_SHORT[vm.nextInstrumentSpec.level]} (${fmtFunds(vm.nextInstrumentSpec.upgradeCostFunds)})</button>`
     : '<span class="ts-arch-maxed">MAX INSTRUMENTATION ✓</span>';
+  const statusMsg = vm.upgradeStatus
+    ?? (vm.nextInstrumentSpec && !vm.canAffordNextUpgrade && vm.availableFunds !== null
+      ? `Insufficient funds: need ${fmtFunds(vm.nextInstrumentSpec.upgradeCostFunds)} (have ${fmtFunds(vm.availableFunds)}).`
+      : null);
+  const statusHtml = statusMsg
+    ? `<div class="ts-arch-warn" data-stand-status data-tone="caution">${esc(statusMsg)}</div>`
+    : '';
   const standBadges = [
     `${vm.standCapability.faultDiscoverySpeedMultiplier.toFixed(1)}× DAQ`,
     `${vm.standCapability.effectiveFaultDiscoveryBurnSec.toFixed(0)}s eff.`,
@@ -120,10 +138,11 @@ export function renderTestStandArchitectureHtml(vm: TestStandArchitectureViewMod
 
   const standHtml = `<div class="ts-arch-block" data-stand-block>
     <div class="ts-arch-head"><span>Test Stand Instrumentation</span><strong>Lv ${vm.instrumentLevel}</strong></div>
-    <div class="ts-arch-seg ts-arch-seg-3">${standBtns}</div>
+    <div class="ts-arch-seg ts-arch-seg-3">${standTiers}</div>
     <div class="ts-arch-meta">${esc(vm.instrumentSpec.name)}</div>
     <div class="ts-arch-pills">${standBadges}</div>
     <div class="ts-arch-upgrade-row">${upgradeBtn}</div>
+    ${statusHtml}
   </div>`;
 
   if (!vm.isRocket || !vm.profile) {
@@ -180,6 +199,7 @@ export class TestStandArchitecturePanel {
   private lastVm: TestStandArchitectureViewModel | null = null;
   private lastRenderKey = '';
   private firing = false;
+  private upgradeStatus: string | null = null;
 
   constructor(
     private readonly hostEl: HTMLElement,
@@ -196,11 +216,16 @@ export class TestStandArchitecturePanel {
   update(input: Omit<EvaluateArchitectureViewInput, 'selection'>, firing = false): TestStandArchitectureViewModel {
     this.lastInput = input;
     this.firing = firing;
-    const vm = evaluateTestStandArchitectureView({ ...input, selection: this.selection });
+    const vm = evaluateTestStandArchitectureView({
+      ...input,
+      selection: this.selection,
+      upgradeStatus: input.upgradeStatus !== undefined ? input.upgradeStatus : this.upgradeStatus,
+    });
     this.lastVm = vm;
     const p = vm.profile;
     const key = [
       vm.isRocket, vm.isSolid, firing, vm.instrumentLevel, Math.round(input.burnSec ?? 30),
+      vm.availableFunds ?? 'na', vm.canAffordNextUpgrade, vm.upgradeStatus ?? '',
       this.selection.injector, this.selection.igniter, this.selection.gimbalActuator, this.selection.environment,
       p ? `${p.minThrottle}|${p.restarts}|${p.gimbalDeg}|${p.dryMassDeltaKg}|${p.nozzleSeparation.pressureRatio.toFixed(2)}|${p.nozzleSeparation.separated}|${p.refurbishment.sootLevel}|${p.refurbishment.turnaroundHours}` : 'jet',
     ].join('#');
@@ -214,10 +239,19 @@ export class TestStandArchitecturePanel {
   private handleClick(event: Event): void {
     const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button');
     if (!btn || btn.disabled) return;
-    const standTarget = btn.dataset.standUpgrade ?? btn.dataset.standLevel;
+    const standTarget = btn.dataset.standUpgrade;
     if (standTarget) {
       const level = Number(standTarget) as TestStandInstrumentLevel;
-      if (level === 1 || level === 2 || level === 3) this.cb.onInstrumentationChange(level);
+      if (level === 2 || level === 3) {
+        const res = this.cb.onInstrumentationChange(level);
+        if (res === false || typeof res === 'string') {
+          this.upgradeStatus = typeof res === 'string' && res.trim()
+            ? res : `Unable to upgrade to Test Stand Lv ${level}: insufficient funds.`;
+        } else {
+          this.upgradeStatus = null;
+        }
+        if (this.lastInput) this.update(this.lastInput, this.firing);
+      }
       return;
     }
     let next: TestStandArchitectureSelection | null = null;

@@ -1,10 +1,14 @@
 import type { EngineAnalysis, EngineDesign } from '../../contracts/engine.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
 import {
+  evaluateTestStandCapability, type TestStandInstrumentLevel,
+} from '../../program/factoryAndTooling.ts';
+import {
   applyRootCauseFix, createEngineMaturity, evaluateBurnTelemetry,
   type BurnEvaluationResult, type BurnTelemetryContext,
   type EngineFaultState, type EngineMaturity, type HardwareFaultId,
 } from '../../program/hardwareFaults.ts';
+import type { ReferenceEnvironmentId } from '../../program/propulsionDesign.ts';
 import type { StaticFireRecord } from '../../program/progression.ts';
 import { jetIspS, tempLimitForDesign } from './testStandConfig.ts';
 
@@ -63,26 +67,23 @@ export class TestStandRunner {
   private history: TelemetrySample[] = [];
   private anomalyCause?: string; private failureKind?: StandFailureKind;
   private finishedEmitted = false;
+  private instrumentLevel: TestStandInstrumentLevel;
+  private environment: ReferenceEnvironmentId;
 
   constructor(
     design: EngineDesign, analysis: EngineAnalysis, capabilities: ProgramCapabilities,
     targetBurnSec = 30, maturity?: EngineMaturity,
+    instrumentLevel: TestStandInstrumentLevel = 1, environment: ReferenceEnvironmentId = 'aurelia',
   ) {
-    this.design = design;
-    this.analysis = analysis;
-    this.capabilities = capabilities;
+    this.design = design; this.analysis = analysis; this.capabilities = capabilities;
     this.targetBurnSec = Math.max(5, targetBurnSec);
     this.maturity = maturity ?? createEngineMaturity(design);
     this.burnStartMaturity = this.maturity;
+    this.instrumentLevel = instrumentLevel; this.environment = environment;
   }
 
-  configure(
-    design: EngineDesign, analysis: EngineAnalysis, capabilities: ProgramCapabilities,
-    maturity?: EngineMaturity,
-  ): void {
-    this.design = design;
-    this.analysis = analysis;
-    this.capabilities = capabilities;
+  configure(design: EngineDesign, analysis: EngineAnalysis, capabilities: ProgramCapabilities, maturity?: EngineMaturity): void {
+    this.design = design; this.analysis = analysis; this.capabilities = capabilities;
     this.maturity = maturity ?? createEngineMaturity(design);
     this.burnStartMaturity = this.maturity;
     this.reset();
@@ -101,6 +102,8 @@ export class TestStandRunner {
 
   getMaturity(): EngineMaturity { return this.maturity; }
   getLastBurnEvaluation(): BurnEvaluationResult | null { return this.lastEvaluation; }
+  setInstrumentLevel(level: TestStandInstrumentLevel): void { this.instrumentLevel = level; }
+  setEnvironment(env: ReferenceEnvironmentId): void { this.environment = env; }
   setTargetBurnSec(seconds: number): void { this.targetBurnSec = clamp(seconds, 5, 180); }
   setSpeedMultiplier(multiplier: 1 | 4): void { this.speedMultiplier = multiplier; }
   setThrottle(value: number): void { this.throttle = clamp(Number.isFinite(value) ? value : 0, 0, 1); }
@@ -143,6 +146,12 @@ export class TestStandRunner {
       this.state = 'failed';
       this.failureKind = 'ignition';
       this.anomalyCause = 'Hardware locked: unlock required propulsion or materials tier first.';
+      return false;
+    }
+    if (this.environment === 'vacuum' && !evaluateTestStandCapability(this.instrumentLevel, 0).vacuumCellEnabled) {
+      this.state = 'failed';
+      this.failureKind = 'ignition';
+      this.anomalyCause = 'Upgrade to Lv 3 Vacuum Cell to fire vacuum tests';
       return false;
     }
     if (this.analysis.kind === 'jet' && !this.analysis.operable) {
@@ -200,10 +209,13 @@ export class TestStandRunner {
 
   buildBurnTelemetryContext(): BurnTelemetryContext {
     const inletMach = this.design.kind === 'jet' && this.design.cycle === 'ramjet' ? this.design.inletMach : 0;
+    const speedMult = evaluateTestStandCapability(this.instrumentLevel, this.burnSec).faultDiscoverySpeedMultiplier;
+    const isVacuum = this.environment === 'vacuum';
     return {
-      burnDurationSec: this.burnSec,
+      burnDurationSec: this.burnSec * speedMult,
       throttle: this.maxThrottle || this.effectiveThrottle(),
-      environment: 'sea-level',
+      environment: isVacuum ? 'vacuum' : 'sea-level',
+      ...(isVacuum ? { isRestart: true } : {}),
       ...(inletMach > 0 ? { inletMach } : {}),
       source: 'test-stand',
     };
@@ -225,7 +237,8 @@ export class TestStandRunner {
     const pressureLimitBar = this.analysis.kind === 'rocket'
       ? this.analysis.pressureLimitBar : Math.max(10, this.capabilities.maxChamberPressureBar * 0.6);
     const maxThrustN = this.analysis.kind === 'rocket'
-      ? Math.max(1, this.analysis.maxThrustSLN) : Math.max(1, this.analysis.thrustN);
+      ? Math.max(1, this.environment === 'vacuum' ? this.analysis.maxThrustVacN : this.analysis.maxThrustSLN)
+      : Math.max(1, this.analysis.thrustN);
     const maturity = this.state === 'firing' && this.lastEvaluation ? this.lastEvaluation.maturity : this.maturity;
     return {
       state: this.state, burnSec: this.burnSec, targetBurnSec: this.targetBurnSec,
@@ -271,9 +284,10 @@ export class TestStandRunner {
     let targetPressureBar = 0, targetThrustN = 0, stressRatio = 0, pressureRatio = 0;
 
     if (this.design.kind === 'rocket' && this.analysis.kind === 'rocket') {
+      const isVacuum = this.environment === 'vacuum';
       targetPressureBar = this.analysis.chamberPressureBar * th;
-      targetThrustN = this.analysis.maxThrustSLN * th;
-      this.ispS = this.analysis.ispSLS;
+      targetThrustN = (isVacuum ? this.analysis.maxThrustVacN : this.analysis.maxThrustSLN) * th;
+      this.ispS = isVacuum ? this.analysis.ispVacS : this.analysis.ispSLS;
       const fluxRatio = (this.analysis.throatHeatFluxWM2 / Math.max(1, this.analysis.heatFluxLimitWM2))
         * Math.pow(Math.max(0.05, th), 0.85);
       pressureRatio = targetPressureBar / Math.max(1, this.analysis.pressureLimitBar);

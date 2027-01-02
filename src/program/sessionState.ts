@@ -104,10 +104,12 @@ export function applyMaturityToAnalysis(analysis: EngineAnalysis, maturity?: Eng
 export function engineDesignToSpec(id: string, name: string, design: EngineDesign, analysis: EngineAnalysis): EngineSpec {
   if (design.kind !== analysis.kind) throw new TypeError('Engine design kind does not match analysis kind');
   if (analysis.kind === 'rocket') {
+    const rocket = design as Extract<EngineDesign, { kind: 'rocket' }>;
     return {
       id, name, kind: 'rocket', dryMassKg: analysis.dryMassKg, maxThrustVacN: analysis.maxThrustVacN,
       maxThrustSLN: analysis.maxThrustSLN, ispVacS: analysis.ispVacS, ispSLS: analysis.ispSLS,
       exitAreaM2: analysis.exitAreaM2, chamberPressurePa: analysis.chamberPressurePa, minThrottle: analysis.minThrottle,
+      gimbalRangeDeg: rocket.gimbalDeg ?? 0,
     };
   }
   const jet = design as Extract<EngineDesign, { kind: 'jet' }>;

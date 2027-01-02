@@ -195,8 +195,10 @@ describe('Rocket thermodynamics', () => {
     const complex = { ...rocket, gimbalDeg: 8, minThrottle: 0.25, restarts: 2 };
     const point = analyzeRocket(complex, caps);
     expect(point.dryMassKg).toBeGreaterThan(analyzeRocket(rocket, caps).dryMassKg);
-    expect(point.unlocked).toBe(false);
-    expect(() => runStaticFire(initial, complex, trial)).toThrow(/unlocked/);
+    expect(point.unlocked).toBe(true);
+    const locked = { ...rocket, cycle: 'gas-generator' as const };
+    expect(analyzeRocket(locked, caps).unlocked).toBe(false);
+    expect(() => runStaticFire(initial, locked, trial)).toThrow(/unlocked/);
     expect(() => analyzeRocket({ ...rocket, expansionRatio: 0.9 }, caps)).toThrow();
     expect(() => analyzeRocket({ ...rocket, chamberPressureBar: NaN }, caps)).toThrow();
     expect(() => analyzeRocket({ ...rocket, cycle: 'expander' }, caps)).toThrow(/regenerative/);

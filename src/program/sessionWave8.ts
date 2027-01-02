@@ -16,13 +16,8 @@ import {
 } from './explorationFog.ts';
 import type { FrontierNetworkState } from './frontierAviation.ts';
 import {
-  advanceFactoryDays as advanceFactoryStateDays,
-  assignProductionLine,
   createInitialFactoryState,
-  deliverMaterials,
   migrateFactoryState,
-  removeProductionLine,
-  setProductionLinePaused,
   unlockFactoryTooling,
   upgradeTestStandInstrumentation,
   type AdvanceFactoryResult,
@@ -276,21 +271,6 @@ export function applyTestStandInstrumentationUpgrade(
     result,
   };
 }
-
-export const applyFactoryDeliverMaterials = (factory: FactoryState, delivery: MaterialRecipe): FactoryState =>
-  deliverMaterials(factory, delivery);
-
-export const applyFactoryAssignLine = (factory: FactoryState, input: AssignProductionLineInput): FactoryState =>
-  assignProductionLine(factory, input);
-
-export const applyFactoryTogglePause = (factory: FactoryState, lineId: string, paused: boolean): FactoryState =>
-  setProductionLinePaused(factory, lineId, paused);
-
-export const applyFactoryRemoveLine = (factory: FactoryState, lineId: string): FactoryState =>
-  removeProductionLine(factory, lineId);
-
-export const applyFactoryAdvance = (factory: FactoryState, days: number): AdvanceFactoryResult =>
-  advanceFactoryStateDays(factory, days);
 
 export function applyRetireActiveCraft(
   heritage: HeritageState, craft: CustomCraftEntry, debrief: FlightDebriefSummary | null,

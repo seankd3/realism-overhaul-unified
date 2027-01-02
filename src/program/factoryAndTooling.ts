@@ -220,7 +220,14 @@ export function evaluateTestStandCapability(level: TestStandInstrumentLevel, bur
 
 export function deliverMaterials(state: FactoryState, delivery: MaterialRecipe): FactoryState {
   const clean = sanitizeRecipe(delivery);
-  return Object.keys(clean).length === 0 ? state : { ...state, materials: mapStock(k => round2(state.materials[k] + (clean[k] ?? 0))) };
+  if (Object.keys(clean).length === 0) return state;
+  let materials = mapStock(k => round2(state.materials[k] + (clean[k] ?? 0)));
+  const productionLines = state.productionLines.map(l => {
+    if (l.status !== 'awaiting-materials' || l.materialsCommittedForCurrentUnit) return l;
+    const started = tryStartNextUnit(l, materials, { ...state, materials });
+    materials = started.materials; return started.line;
+  });
+  return { ...state, materials, productionLines };
 }
 
 export const computeLearningCurveFactor = (unitNumber: number): number =>

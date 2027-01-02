@@ -1,29 +1,40 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RocketDesign } from '../../src/contracts/engine.ts';
+import type { PartBlueprint, VesselBlueprint } from '../../src/contracts/hardware.ts';
+import { SOUNDING_0 } from '../../src/data/craft.ts';
 import { BASE_CAPABILITIES } from '../../src/data/tech.ts';
 import {
+  createLocalFactoryPort,
   FACTORY_LINE_TEMPLATES,
   handleLabFactoryClick,
   LabFactoryController,
   renderLabFactoryPanel,
+  type FactoryCommandPort,
 } from '../../src/facilities/lab/index.ts';
 import {
+  analyzeForStand,
   DEFAULT_JET_DESIGN,
   DEFAULT_ROCKET_DESIGN,
   evaluateTestStandArchitectureView,
   renderTestStandArchitectureHtml,
   TestStandArchitecturePanel,
+  TestStandRunner,
   type TestStandArchitectureSelection,
   type TestStandArchitectureViewModel,
 } from '../../src/facilities/teststand/index.ts';
+import { computeStructuralDryMassKg } from '../../src/facilities/vab/vabParts.ts';
 import {
+  advanceFactoryDays,
+  assignProductionLine,
   computeLearningCurveFactor,
   createInitialFactoryState,
+  deliverMaterials,
   evaluateTestStandCapability,
   FACTORY_TOOLING_CATALOG,
   getFactoryCapabilities,
   TEST_STAND_INSTRUMENTATION,
 } from '../../src/program/factoryAndTooling.ts';
+import { createEngineMaturity } from '../../src/program/hardwareFaults.ts';
 import { GameSession } from '../../src/program/session.ts';
 import {
   GIMBAL_ACTUATOR_SPECS,
@@ -31,6 +42,22 @@ import {
   INJECTOR_SPECS,
   REFERENCE_AMBIENT_PRESSURES_PA,
 } from '../../src/program/propulsionDesign.ts';
+import { sweepBurnEnvelope } from '../../src/sim/mechanicalPrimitives.ts';
+
+function createSessionPort(session: GameSession): FactoryCommandPort {
+  return {
+    getState: () => session.getFactory(),
+    getFunds: () => session.getProgramState().funds,
+    getCalendarDate: () => session.getSnapshot().calendarDate,
+    unlockTooling: (id) => session.unlockFactoryTooling(id),
+    upgradeTestStand: (lvl) => session.upgradeTestStandInstrumentation(lvl),
+    deliver: (d) => session.deliverFactoryMaterials(d),
+    assignLine: (input) => session.assignFactoryProductionLine(input),
+    advanceDays: (days) => session.advanceFactoryDays(days),
+    togglePause: (id, paused) => session.setFactoryProductionLinePaused(id, paused),
+    removeLine: (id) => session.removeFactoryProductionLine(id),
+  };
+}
 
 function makeMockElement() {
   return Object.assign(new EventTarget(), {
@@ -141,11 +168,38 @@ describe('Wave 10-B Test Stand Propulsion Architecture & Instrumentation Wiring'
     expect(host.innerHTML).toContain('12%');
     expect(host.innerHTML).toContain('∞ (Ullage)');
 
-    // Upgrade instrumentation Lv 1 -> Lv 2 -> Lv 3
+    // Upgrade instrumentation via single priced Upgrade button (no clickable data-stand-level buttons)
+    expect(host.innerHTML).not.toContain('data-stand-level');
+    expect(host.innerHTML).toContain('data-stand-tier="1"');
+    expect(host.innerHTML).toContain('data-stand-upgrade="2"');
     dispatchButtonClick(host, { standUpgrade: '2' });
-    dispatchButtonClick(host, { standLevel: '3' });
+    panel.update({
+      design: METHALOX_BOOSTER,
+      capabilities: BASE_CAPABILITIES,
+      instrumentLevel: 2,
+      throttle: 1,
+      burnSec: 30,
+    });
+    expect(host.innerHTML).toContain('data-stand-upgrade="3"');
+    dispatchButtonClick(host, { standUpgrade: '3' });
     expect(instrumentLevels).toEqual([2, 3]);
     expect(selections).toHaveLength(3);
+
+    // Low funds disables the priced upgrade button and shows clear status line
+    const lowFundsHost = makeMockElement();
+    const lowFundsPanel = new TestStandArchitecturePanel(lowFundsHost, {
+      onSelectionChange: () => {},
+      onInstrumentationChange: () => 'Insufficient funds for Test Stand Lv 2',
+    });
+    const lowVm = lowFundsPanel.update({
+      design: DEFAULT_ROCKET_DESIGN,
+      capabilities: BASE_CAPABILITIES,
+      instrumentLevel: 1,
+      availableFunds: 50_000,
+    });
+    expect(lowVm.canAffordNextUpgrade).toBe(false);
+    expect(lowFundsHost.innerHTML).toContain('data-stand-upgrade="2" disabled');
+    expect(lowFundsHost.innerHTML).toContain('Insufficient funds');
   });
 
   it('flags Summerfield flow separation on sea-level vacuum bells and clears in Lv 3 Vacuum Cell', () => {
@@ -258,8 +312,7 @@ describe('Wave 10-B Test Stand Propulsion Architecture & Instrumentation Wiring'
 describe('Wave 10-B Engineering Lab Rocket Factory & Serial Production Wiring', () => {
   it('progresses tooling tiers, test stand instrumentation, material stocks, and Wright\'s Law serial production', () => {
     const controller = new LabFactoryController({
-      initialState: createInitialFactoryState(),
-      initialFunds: 2_500_000,
+      factoryPort: createLocalFactoryPort(2_500_000, createInitialFactoryState()),
     });
 
     // Initial baseline: Manual Lathes (0% reduction, ±3.0%, 28d) and Lv 1 Bunker
@@ -325,39 +378,31 @@ describe('Wave 10-B Engineering Lab Rocket Factory & Serial Production Wiring', 
   });
 
   it('respects live external funds callbacks and rejects unaffordable tooling or stand upgrades', () => {
-    let liveFunds = 200_000;
-    const onSpend = vi.fn((amount: number) => {
-      if (liveFunds < amount) return false;
-      liveFunds -= amount;
-      return true;
-    });
+    const port = createLocalFactoryPort(200_000);
     const onChange = vi.fn();
-
     const controller = new LabFactoryController({
-      getAvailableFunds: () => liveFunds,
-      onSpendFunds: onSpend,
+      factoryPort: port,
       onStateChange: onChange,
     });
 
     // Can afford 5-Axis CNC ($180k) -> leaves $20k
     const cnc = controller.unlockTooling('cnc-5axis');
     expect(cnc.ok).toBe(true);
-    expect(onSpend).toHaveBeenCalledWith(FACTORY_TOOLING_CATALOG['cnc-5axis'].costFunds, expect.any(String));
-    expect(liveFunds).toBe(20_000);
+    expect(controller.getAvailableFunds()).toBe(20_000);
     expect(onChange).toHaveBeenCalledTimes(1);
 
     // Cannot afford Test Stand Lv 2 ($140k) with $20k remaining -> cleanly blocked
     const standFail = controller.upgradeTestStand(2);
     expect(standFail.ok).toBe(false);
     expect(controller.getState().testStandInstrumentLevel).toBe(1);
-    expect(onSpend).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledTimes(1);
 
     // Replenish live funds -> Lv 2 upgrade succeeds and deducts exact $140k
-    liveFunds = 500_000;
+    port.setFunds(500_000);
     const standOk = controller.upgradeTestStand(2);
     expect(standOk.ok).toBe(true);
     expect(controller.getState().testStandInstrumentLevel).toBe(2);
-    expect(liveFunds).toBe(500_000 - TEST_STAND_INSTRUMENTATION[2].upgradeCostFunds);
+    expect(controller.getAvailableFunds()).toBe(500_000 - TEST_STAND_INSTRUMENTATION[2].upgradeCostFunds);
   });
 });
 
@@ -443,15 +488,7 @@ describe('Wave 10 GameSession Factory Persistence & Lab/TestStand Sync', () => {
     const startFunds = session.getSnapshot().funds;
 
     const labController = new LabFactoryController({
-      getFactory: () => session.getFactory(),
-      getAvailableFunds: () => session.getProgramState().funds,
-      onUnlockTooling: (id) => session.unlockFactoryTooling(id),
-      onUpgradeTestStand: (lvl) => session.upgradeTestStandInstrumentation(lvl),
-      onDeliverMaterials: (d) => session.deliverFactoryMaterials(d),
-      onAssignLine: (input) => session.assignFactoryProductionLine(input),
-      onAdvanceFactoryDays: (days) => session.advanceFactoryDays(days),
-      onTogglePauseLine: (id, paused) => session.setFactoryProductionLinePaused(id, paused),
-      onRemoveLine: (id) => session.removeFactoryProductionLine(id),
+      factoryPort: createSessionPort(session),
     });
 
     const standHost = makeMockElement();
@@ -492,13 +529,151 @@ describe('Wave 10 GameSession Factory Persistence & Lab/TestStand Sync', () => {
     expect(labController.assignTemplateLine('k1a-engine').ok).toBe(true);
     const reloaded = GameSession.fromJSON(session.toJSON());
     const reloadedController = new LabFactoryController({
-      getFactory: () => reloaded.getFactory(),
-      getAvailableFunds: () => reloaded.getProgramState().funds,
-      onAssignLine: (input) => reloaded.assignFactoryProductionLine(input),
+      factoryPort: createSessionPort(reloaded),
     });
     const secondLine = reloadedController.assignTemplateLine('k1a-engine');
     expect(secondLine.ok).toBe(true);
     expect(reloaded.getFactory().productionLines).toHaveLength(2);
     expect(new Set(reloaded.getFactory().productionLines.map(l => l.id)).size).toBe(2);
+  });
+});
+
+describe('Wave 10 Root-Cause Integration Checks (B1–B4, N2)', () => {
+  it('B1: keeps Pintle + Spark Torch + Electromechanical TVC unlocked, fires cleanly, and certifies EngineSpec with gimbalRangeDeg > 0', () => {
+    const session = new GameSession('Ruling 21 Propulsion');
+    const caps = session.getCapabilities();
+    const view = evaluateTestStandArchitectureView({
+      design: DEFAULT_ROCKET_DESIGN,
+      capabilities: caps,
+      selection: {
+        injector: 'pintle',
+        igniter: 'spark-torch',
+        gimbalActuator: 'electromechanical-tvc',
+        environment: 'aurelia',
+      },
+      instrumentLevel: 1,
+    });
+    const arch = view.profile!;
+
+    const design = arch.effectiveDesign;
+    expect(design.kind).toBe('rocket');
+    if (design.cycle !== 'solid') {
+      expect(design.minThrottle).toBe(0.12);
+      expect(design.restarts).toBe(99);
+    }
+    expect(design.gimbalDeg).toBe(12);
+
+    // Day-1 rocketPoint does NOT artificially lock out minThrottle / restarts
+    const analysis = analyzeForStand(design, caps, 0, REFERENCE_AMBIENT_PRESSURES_PA.aurelia);
+    expect(analysis.unlocked).toBe(true);
+    expect(analysis.kind === 'rocket' && analysis.flowSeparation).toBe(arch.nozzleSeparation.separated);
+
+    // Runner ignites and completes burn cleanly
+    const runner = new TestStandRunner(design, analysis, caps, 10);
+    expect(runner.ignite()).toBe(true);
+    let step = runner.step(0.5);
+    for (let i = 0; i < 30 && !step.finished; i++) step = runner.step(0.5);
+    expect(step.outcome).toBe('completed');
+
+    // Certifying carries gimbalRangeDeg onto EngineSpec for VAB CoM/CoT sweep & Flight TVC
+    const certified = session.certifyEngine('K-1P Pintle TVC', design, 30, 1);
+    expect(certified.spec.gimbalRangeDeg).toBe(12);
+    const bp: VesselBlueprint = {
+      ...SOUNDING_0,
+      parts: SOUNDING_0.parts.map((p): PartBlueprint => (p.kind === 'engine' ? { ...p, engine: certified.spec } : p)),
+    };
+    const sweep = sweepBurnEnvelope(bp, { sampleCount: 5 });
+    expect(sweep.maxAvailableGimbalDeg).toBe(12);
+    expect(sweep.controllableAcrossFullBurn).toBe(true);
+  });
+
+  it('B2: accelerates fault discovery on Lv 2/Lv 3, blocks Lv 1 vacuum burns, and qualifies vacuum-valve-freeze in Lv 3 Vacuum Cell', () => {
+    const design: RocketDesign = {
+      ...DEFAULT_ROCKET_DESIGN,
+      restarts: 5,
+      minThrottle: 0.12,
+      gimbalDeg: 12,
+    };
+    const analysisSl = analyzeForStand(design, BASE_CAPABILITIES, 0, REFERENCE_AMBIENT_PRESSURES_PA.aurelia);
+
+    // Lv 1 blocks vacuum ignition with clear upgrade status
+    const lv1Vac = new TestStandRunner(design, analysisSl, BASE_CAPABILITIES, 10, createEngineMaturity(design), 1, 'vacuum');
+    expect(lv1Vac.ignite()).toBe(false);
+    expect(lv1Vac.getState().state).toBe('failed');
+    expect(lv1Vac.getState().anomalyCause).toBe('Upgrade to Lv 3 Vacuum Cell to fire vacuum tests');
+
+    // Lv 1 7s burn does NOT cross combustion-instability (>15s), whereas Lv 2 (2.5x -> 17.5s eff) DOES!
+    const lv1Short = new TestStandRunner(design, analysisSl, BASE_CAPABILITIES, 7, createEngineMaturity(design), 1, 'aurelia');
+    expect(lv1Short.ignite()).toBe(true);
+    let r1 = lv1Short.step(0.5);
+    for (let i = 0; i < 25 && !r1.finished; i++) r1 = lv1Short.step(0.5);
+    expect(r1.outcome).toBe('completed');
+    expect(r1.burnEvaluation?.newlyDiscovered.map(f => f.id)).toEqual([]);
+
+    const lv2Short = new TestStandRunner(design, analysisSl, BASE_CAPABILITIES, 7, createEngineMaturity(design), 2, 'aurelia');
+    expect(lv2Short.ignite()).toBe(true);
+    let r2 = lv2Short.step(0.5);
+    for (let i = 0; i < 25 && !r2.finished; i++) r2 = lv2Short.step(0.5);
+    expect(r2.outcome).toBe('completed');
+    expect(r2.burnEvaluation?.newlyDiscovered.map(f => f.id)).toContain('combustion-instability');
+
+    // Lv 3 Vacuum Cell fires cleanly with attached vacuum flow and discovers vacuum-valve-freeze
+    const analysisVac = analyzeForStand(design, BASE_CAPABILITIES, 0, REFERENCE_AMBIENT_PRESSURES_PA.vacuum);
+    expect(analysisVac.kind === 'rocket' && analysisVac.flowSeparation).toBe(false);
+    const lv3Vac = new TestStandRunner(design, analysisVac, BASE_CAPABILITIES, 7, createEngineMaturity(design), 3, 'vacuum');
+    expect(lv3Vac.ignite()).toBe(true);
+    let r3 = lv3Vac.step(0.5);
+    for (let i = 0; i < 25 && !r3.finished; i++) r3 = lv3Vac.step(0.5);
+    expect(r3.outcome).toBe('completed');
+    expect(r3.burnEvaluation?.newlyDiscovered.map(f => f.id)).toContain('vacuum-valve-freeze');
+    expect(r3.burnEvaluation?.newlyDiscovered.map(f => f.id)).toContain('thermal-soakback');
+
+    // Summerfield flow status matches TestStandArchitecturePanel across every test environment
+    for (const env of ['aurelia', 'veridis', 'kestrel', 'vacuum'] as const) {
+      const standAnalysis = analyzeForStand(VACUUM_UPPER_BELL, BASE_CAPABILITIES, 0, REFERENCE_AMBIENT_PRESSURES_PA[env]);
+      const archView = evaluateTestStandArchitectureView({
+        design: VACUUM_UPPER_BELL,
+        capabilities: BASE_CAPABILITIES,
+        selection: { injector: 'coaxial-swirl', igniter: 'spark-torch', gimbalActuator: 'electromechanical-tvc', environment: env },
+        instrumentLevel: 3,
+      });
+      expect(standAnalysis.kind === 'rocket' && standAnalysis.flowSeparation).toBe(archView.profile!.nozzleSeparation.separated);
+    }
+  });
+
+  it('B4 & N2: folds 5-Axis CNC into GameSession.getCapabilities() & VAB dry mass, keeps alloys tech-gated, and reactivates awaiting lines on delivery', () => {
+    const session = new GameSession('CNC Mass Works');
+    const tankPart = { kind: 'tank' as const, lengthM: 6, radiusM: 1, materialId: 'stainless' as const };
+    const baseCaps = session.getCapabilities();
+    expect(baseCaps.tankDryMassMultiplier).toBe(1);
+    const baseTankMass = computeStructuralDryMassKg(tankPart, baseCaps);
+
+    // Installing 5-Axis CNC immediately drops tankDryMassMultiplier to 0.76 (-24%) without bypassing metallurgy alloy unlocks
+    session.unlockFactoryTooling('cnc-5axis');
+    const cncCaps = session.getCapabilities();
+    expect(cncCaps.tankDryMassMultiplier).toBe(0.76);
+    expect(cncCaps.materials).toEqual(baseCaps.materials);
+    expect(cncCaps.materials).not.toContain('al-bare');
+    expect(computeStructuralDryMassKg(tankPart, cncCaps)).toBeLessThan(baseTankMass);
+    expect(computeStructuralDryMassKg(tankPart, cncCaps)).toBe(Math.round(baseTankMass * 0.76));
+
+    // N2: deliverMaterials immediately reactivates awaiting-materials lines and completed lines hide Pause
+    let factory = createInitialFactoryState();
+    factory = assignProductionLine(factory, {
+      id: 'line-one', designId: 'k1a-sustainer', designName: 'K-1A Sustainer Engine', kind: 'engine',
+      proven: true, targetUnits: 1, baseCostFunds: 85_000, baseBuildDays: 10,
+      materialsPerUnit: { aluminumKg: 100, steelKg: 100 },
+    });
+    expect(factory.productionLines[0]?.status).toBe('awaiting-materials');
+    factory = deliverMaterials(factory, { aluminumKg: 100, steelKg: 100 });
+    expect(factory.productionLines[0]?.status).toBe('active');
+    expect(factory.productionLines[0]?.missingMaterials).toEqual([]);
+
+    const completed = advanceFactoryDays(factory, 15).state;
+    expect(completed.productionLines[0]?.status).toBe('completed');
+    const completedHtml = renderLabFactoryPanel(new LabFactoryController({
+      factoryPort: createLocalFactoryPort(500_000, completed),
+    }));
+    expect(completedHtml).not.toContain('data-factory-pause=');
   });
 });
