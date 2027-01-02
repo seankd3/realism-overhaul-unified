@@ -7,10 +7,13 @@ const output = new URL('../../artifacts/playtest/', import.meta.url);
 const viewport = { width: 1600, height: 900 };
 const sampleCount = 120;
 const allowFallback = process.env.KARMAN_ALLOW_WEBGL_FALLBACK === '1';
+const headed = process.env.KARMAN_HEADED === '1';
+const pacingOnly = process.env.KARMAN_PACING_ONLY === '1';
 const p95BudgetMs = 25;
 const report = {
   startedAt: new Date().toISOString(),
-  viewport, p95BudgetMs, mode: allowFallback ? 'fallback-smoke' : 'webgpu-acceptance',
+  viewport, p95BudgetMs,
+  mode: allowFallback ? 'fallback-smoke' : headed ? 'webgpu-visual-xvfb' : pacingOnly ? 'webgpu-pacing' : 'webgpu-acceptance',
   passed: false,
   scenarios: [
     '?scene=gallery&time=day',
@@ -82,7 +85,7 @@ async function capture(page, run, name) {
   const png = await page.screenshot({ path: fileURLToPath(new URL(file, output)), timeout: 15_000 });
   const stats = await page.evaluate(inspectPng, png.toString('base64'));
   run.captures.push({ file, ...stats });
-  check(run, file + ' has visible detail', stats.lumaSpread > 5);
+  if (!pacingOnly) check(run, file + ' has visible detail', stats.lumaSpread > 5);
   return stats;
 }
 
@@ -148,7 +151,7 @@ async function scenario(page, run) {
   check(run, 'rendered frames advancing', run.pacing.samples === sampleCount && run.pacing.fps > 0);
   console.log(run.backend, run.pacing.samples, 'frames, mean', run.pacing.meanMs.toFixed(2),
     'ms, p95', run.pacing.p95Ms.toFixed(2), 'ms, budget', p95BudgetMs, 'ms');
-  check(run, 'p95 frame time within ' + p95BudgetMs + ' ms', run.pacing.p95Ms <= p95BudgetMs);
+  if (!headed) check(run, 'p95 frame time within ' + p95BudgetMs + ' ms', run.pacing.p95Ms <= p95BudgetMs);
   if (route.scene === 'flight') {
     check(run, 'Worker progresses during real-time playback', run.flight.workerTicks > initialTicks);
     check(run, 'one ground departure across all physics ticks', run.flight.groundTransitions === 1);
@@ -159,7 +162,7 @@ async function scenario(page, run) {
     if (route.time === 'day') daylight = image.meanRgb;
     else {
       run.lightingDelta = Math.max(...image.meanRgb.map((c, i) => Math.abs(c - daylight[i])));
-      check(run, 'twilight lighting differs from day', run.lightingDelta > 3);
+      if (!pacingOnly) check(run, 'twilight lighting differs from day', run.lightingDelta > 3);
     }
   }
 }
@@ -178,7 +181,6 @@ try {
   if (!process.env.KARMAN_URL) server = await serveDist();
   base = process.env.KARMAN_URL || server.url;
   const { chromium } = await import('playwright');
-  const headed = process.env.KARMAN_HEADED === '1';
   browser = await chromium.launch({
     headless: !headed, executablePath: process.env.CHROME_PATH || undefined,
     channel: process.env.CHROME_PATH ? undefined : 'chromium',
