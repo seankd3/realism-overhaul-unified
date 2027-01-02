@@ -100,6 +100,12 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         capabilities: session.getCapabilities(),
         certifiedEngines: session.getSnapshot().certifiedEngines,
         qualifiedSeconds: session.getProgramState().qualifiedSeconds,
+        getEngineMaturity: (design) => getSession().getEngineMaturity(design),
+        onMaturityChange(maturity) {
+          const active = getSession();
+          active.setEngineMaturity(maturity);
+          saveSession(active);
+        },
         onRecordBurn(event) {
           const active = getSession();
           const result = active.recordTestStandRun(
@@ -150,6 +156,7 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
         capabilities: session.getCapabilities(),
         siteId: initial.mode === 'vab' ? 'cape' : 'desert',
         getKnowledge: () => getSession().getKnowledge(),
+        getEngineMaturity: (design) => getSession().getEngineMaturity(design),
         onSaveCraft(bp, mode) {
           saveVabCraft(getSession(), bp, mode);
         },
@@ -222,6 +229,8 @@ export async function mountScene(ctx: SceneMountContext): Promise<MountedScene> 
     case 'workbench':
     case 'heritage':
     case 'contracts':
+    case 'frontier':
+    case 'lunar':
       return mountSlice2Scene(ctx);
   }
 }

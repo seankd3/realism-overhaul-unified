@@ -4,7 +4,7 @@ import type { ControlSurface } from './airfoils.ts';
 import { buildProceduralEngineMesh, type ProceduralEngineMesh } from './engineMesh.ts';
 import { group } from './geometry.ts';
 import {
-  addAirfoil, addCockpit, addGear, addIntakes, addJetEngine, addNose, addRocketEngine, addSection,
+  addAirfoil, addCockpit, addGear, addIntakes, addJetEngine, addLanderLegs, addNose, addRocketEngine, addSection,
 } from './parts.ts';
 import { buildPayloadMesh, type PayloadMeshArchetype } from './payloadMesh.ts';
 
@@ -116,6 +116,7 @@ export function buildVesselMesh(blueprint: VesselBlueprint, options?: BuildVesse
         addIntakes(node, part.radiusM, part.lengthM);
         addSection(node, part);
         break;
+      case 'capsule':
       case 'interstage':
       case 'tank':
         addSection(node, part);
@@ -125,7 +126,8 @@ export function buildVesselMesh(blueprint: VesselBlueprint, options?: BuildVesse
         root.controlSurfaces.push(...addAirfoil(node, part, rocket, radius));
         break;
       case 'gear':
-        root.gearStruts.push(...addGear(node, part, blueprint.gearHeightM));
+        if (rocket) addLanderLegs(node, part, blueprint.gearHeightM);
+        else root.gearStruts.push(...addGear(node, part, blueprint.gearHeightM));
         break;
       case 'engine': {
         const anchorPos = new THREE.Vector3();

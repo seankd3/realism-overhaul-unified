@@ -140,3 +140,34 @@ export function addGear(parent: THREE.Group, part: PartBlueprint, height: number
   }
   return legs;
 }
+
+/** Quad wide-stance crushable landing legs + circular footpads for vertical lunar landers. */
+export function addLanderLegs(parent: THREE.Group, part: PartBlueprint, height: number) {
+  const footRadius = Math.max(1.6, part.radiusM);
+  const attachRadius = Math.min(footRadius * 0.62, 1.75);
+  const topZ = Math.max(0.5, part.lengthM * 0.52);
+  const midZ = part.lengthM * 0.12;
+  const footZ = -Math.max(0.6, Math.min(part.lengthM * 0.48, height * 0.48));
+
+  for (let i = 0; i < 4; i++) {
+    const a = (i + 0.5) * (TAU / 4);
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const top: [number, number, number] = [ca * attachRadius, sa * attachRadius, topZ];
+    const foot: [number, number, number] = [ca * footRadius, sa * footRadius, footZ];
+    const knee: [number, number, number] = [
+      THREE.MathUtils.lerp(top[0], foot[0], 0.58),
+      THREE.MathUtils.lerp(top[1], foot[1], 0.58),
+      THREE.MathUtils.lerp(top[2], foot[2], 0.58),
+    ];
+    pipe(parent, part.materialId, 0.068, top, knee);
+    pipe(parent, 'mli-gold', 0.048, knee, foot);
+    for (const side of [-1, 1]) {
+      const b = a + side * 0.42;
+      const brace: [number, number, number] = [Math.cos(b) * attachRadius * 0.94, Math.sin(b) * attachRadius * 0.94, midZ];
+      pipe(parent, 'al-bare', 0.032, brace, knee);
+    }
+    const pad = shell(parent, 'mli-gold', [[0, footZ - 0.06], [0.44, footZ - 0.04], [0.48, footZ + 0.06], [0.22, footZ + 0.09], [0, footZ + 0.09]], 0, TAU, 16);
+    pad.position.set(foot[0], foot[1], 0);
+  }
+  batchRigid(parent);
+}

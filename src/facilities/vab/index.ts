@@ -1,9 +1,11 @@
 import type { PerspectiveCamera, Scene } from 'three/webgpu';
-import type { VesselBlueprint } from '../../contracts/hardware.ts';
+import type { EngineDesign } from '../../contracts/engine.ts';
+import { partStage, stageCount, type VesselBlueprint } from '../../contracts/hardware.ts';
 import type { SceneId, VabMode } from '../../contracts/scenes.ts';
 import type { CertifiedEngineEntry } from '../../contracts/session.ts';
 import type { SiteId } from '../../contracts/world.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
+import type { EngineMaturity } from '../../program/hardwareFaults.ts';
 import { createInitialKnowledgeState, type KnowledgeState } from '../../program/simFidelity.ts';
 import { createSimulatorModal, type SimulatorWorkspaceHandle } from '../simulator/index.ts';
 import { VabEditor } from './vabEditor.ts';
@@ -27,6 +29,7 @@ export interface VabWorkspaceOptions {
   readonly capabilities?: ProgramCapabilities;
   readonly siteId?: SiteId;
   readonly getKnowledge?: () => KnowledgeState;
+  readonly getEngineMaturity?: (design: EngineDesign) => EngineMaturity | undefined;
   readonly onSaveCraft?: (blueprint: VesselBlueprint, mode: VabMode) => void;
   readonly onLaunchCraft?: (blueprint: VesselBlueprint, mode: VabMode) => void;
   readonly onNavigate?: (scene: SceneId) => void;
@@ -91,11 +94,17 @@ export function createVabWorkspace(options: VabWorkspaceOptions): VabWorkspace {
       onBlueprintSim: () => {
         simulator?.dispose();
         const mode = editor.getMode();
+        const bp = editor.getBlueprint();
+        const total = stageCount(bp);
+        const engineDesign = bp.parts.find(p => p.kind === 'engine' && p.engineDesign && partStage(p, total) === 1)?.engineDesign
+          ?? bp.parts.find(p => p.kind === 'engine' && p.engineDesign)?.engineDesign;
+        const engineMaturity = engineDesign ? options.getEngineMaturity?.(engineDesign) : undefined;
         simulator = createSimulatorModal({
           root: options.root,
-          blueprint: editor.getBlueprint(),
+          blueprint: bp,
           siteId: mode === 'vab' ? 'cape' : (options.siteId ?? 'desert'),
           knowledge: options.getKnowledge?.() ?? createInitialKnowledgeState(),
+          ...(engineMaturity ? { engineMaturity } : {}),
           onClose: () => { simulator?.dispose(); simulator = null; },
         });
       },

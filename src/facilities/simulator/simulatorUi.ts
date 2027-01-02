@@ -2,6 +2,7 @@ import type { VesselBlueprint } from '../../contracts/hardware.ts';
 import { formatSceneRoute, type SceneId, type SceneRoute } from '../../contracts/scenes.ts';
 import type { SiteId } from '../../contracts/world.ts';
 import { LAUNCH_SITES } from '../../data/worlds.ts';
+import type { EngineMaturity } from '../../program/hardwareFaults.ts';
 import {
   getRegimeSummary,
   type KnowledgeState,
@@ -21,6 +22,7 @@ export interface SimulatorWorkspaceOptions {
   readonly blueprint: VesselBlueprint;
   readonly siteId: SiteId;
   readonly knowledge: KnowledgeState;
+  readonly engineMaturity?: EngineMaturity;
   readonly onClose?: () => void;
   readonly onNavigate?: (scene: SceneId, route: SceneRoute) => void;
   readonly onRunComplete?: (report: BlueprintSimReport) => void;
@@ -28,7 +30,7 @@ export interface SimulatorWorkspaceOptions {
 }
 
 export interface SimulatorWorkspaceHandle {
-  update(next: Partial<Pick<SimulatorWorkspaceOptions, 'blueprint' | 'siteId' | 'knowledge'>>): void;
+  update(next: Partial<Pick<SimulatorWorkspaceOptions, 'blueprint' | 'siteId' | 'knowledge' | 'engineMaturity'>>): void;
   runSimulation(): BlueprintSimReport;
   getReport(): BlueprintSimReport | null;
   dispose(): void;
@@ -192,6 +194,7 @@ function mountSimulator(
   let blueprint = options.blueprint;
   let siteId = options.siteId;
   let knowledge = options.knowledge;
+  let engineMaturity = options.engineMaturity;
   let report: BlueprintSimReport | null = null;
 
   const getNavTargets = (): readonly { readonly label: string; readonly route: SceneRoute }[] => [
@@ -280,6 +283,7 @@ function mountSimulator(
           <div class="km-sim-title-row">
             <h1>${escapeHtml(blueprint.name)}</h1>
             <span class="km-sim-site">${escapeHtml(siteName)}</span>
+            ${report?.engineUncertainty ? `<span class="km-sim-site" data-field="engine-maturity">Engine: ${report.engineUncertainty.maturityLabel} ±${(report.engineUncertainty.thrustSpreadFrac * 100).toFixed(1)}%</span>` : ''}
             ${verdictBadge}
           </div>
         </div>
@@ -313,7 +317,7 @@ function mountSimulator(
   };
 
   const runSimulation = (): BlueprintSimReport => {
-    report = runBlueprintSim(blueprint, siteId, knowledge);
+    report = runBlueprintSim(blueprint, siteId, knowledge, engineMaturity ? { engineMaturity } : {});
     render();
     options.onRunComplete?.(report);
     return report;
@@ -357,6 +361,7 @@ function mountSimulator(
       if (next.blueprint) blueprint = next.blueprint;
       if (next.siteId) siteId = next.siteId;
       if (next.knowledge) knowledge = next.knowledge;
+      if ('engineMaturity' in next) engineMaturity = next.engineMaturity;
       if (report) runSimulation();
       else render();
     },

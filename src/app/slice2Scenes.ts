@@ -1,15 +1,19 @@
 import type { SceneMountContext, MountedScene } from './scenes.ts';
+import { summarizeBlueprintMass, XPLANE_0 } from '../data/craft.ts';
 import {
   createContractsWorkspace,
   ORBITER_FAIRING_DIAMETER_M,
   ORBITER_FAIRING_LENGTH_M,
 } from '../facilities/contracts/index.ts';
+import { createFrontierWorkspace } from '../facilities/frontier/index.ts';
 import { createHeritageWorkspace } from '../facilities/heritage/index.ts';
 import {
   createSpaceportBuilderWorkspace, planPlacement,
 } from '../facilities/spaceportBuilder/index.ts';
 import { createWorkbenchWorkspace } from '../facilities/workbench/index.ts';
 import { checkFairingFit, getPayloadContract } from '../program/payloads.ts';
+import { deriveAircraftPerformanceSpec } from '../program/sessionWave6.ts';
+import { mountLunarScene } from './lunarScene.ts';
 import { navigate, routeForScene, saveSession } from './sessionHost.ts';
 
 const noFlight = {
@@ -20,6 +24,84 @@ const noFlight = {
 
 export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
   const { route, root, canvas, scene, camera, getSession } = ctx;
+
+  if (route.scene === 'lunar') {
+    return mountLunarScene(ctx);
+  }
+
+  if (route.scene === 'frontier') {
+    const resolveAircraftBlueprint = () => {
+      const active = getSession();
+      const current = active.getActiveCraft();
+      if (current.mode === 'hangar' || current.blueprint.initialOrientation === 'horizontal-runway') {
+        return current.blueprint;
+      }
+      const hangar = [...active.getSnapshot().savedCraft].reverse().find(c => c.mode === 'hangar');
+      return hangar?.blueprint ?? XPLANE_0;
+    };
+    const workspace = createFrontierWorkspace({
+      root,
+      getState() {
+        const active = getSession();
+        const snap = active.getSnapshot();
+        const aircraft = resolveAircraftBlueprint();
+        return {
+          frontier: active.getFrontier(),
+          funds: snap.funds,
+          calendarDate: snap.calendarDate,
+          avionicsTier: active.getCapabilities().flightComputerTier,
+          aircraftSpec: deriveAircraftPerformanceSpec(aircraft),
+          agencyName: snap.agencyName,
+        };
+      },
+      onProveRoute(leg) {
+        const active = getSession();
+        const aircraft = resolveAircraftBlueprint();
+        const { wetMassKg } = summarizeBlueprintMass(aircraft);
+        active.proveFrontierRoute({
+          aircraftBlueprintId: aircraft.customId ?? aircraft.id,
+          originId: leg.fromId,
+          destinationId: leg.toId,
+          manualTakeoff: true,
+          reachedCruise: true,
+          manualLanding: true,
+          landedSafely: true,
+          payloadKg: Math.max(500, Math.round(wetMassKg * 0.15)),
+          fuelBurnKg: Math.max(40, Math.round(leg.distanceKm * 1.8)),
+          flightDurationSec: Math.max(600, Math.round(leg.distanceKm * 14)),
+          epochSec: active.getProgramState().epochSec,
+          distanceFlownKm: leg.distanceKm,
+        });
+        saveSession(active);
+      },
+      onDispatchSortie(routeId, payloadKg) {
+        const active = getSession();
+        active.dispatchFrontierSortie(routeId, payloadKg);
+        saveSession(active);
+      },
+      onFlyRoute(leg) {
+        const aircraft = resolveAircraftBlueprint();
+        navigate({
+          scene: 'flight',
+          site: leg.fromId === 'cape' ? 'cape' : 'desert',
+          craft: 'xplane-0',
+          time: route.time,
+          autostart: false,
+          ...(aircraft.customId ? { customCraftId: aircraft.customId } : {}),
+        });
+      },
+      onNavigate(_scene, nextRoute) {
+        navigate({ ...nextRoute, time: route.time });
+      },
+    });
+    return {
+      ...noFlight,
+      render3d: false,
+      workspace,
+      update() { return true; },
+      dispose() { workspace.dispose(); },
+    };
+  }
 
   if (route.scene === 'spaceport') {
     const workspace = createSpaceportBuilderWorkspace({

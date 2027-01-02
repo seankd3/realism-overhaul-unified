@@ -5,12 +5,12 @@ import type {
   CertifiedEngineEntry, CustomCraftEntry, FlightDebriefSummary, GameSessionSnapshot, SavedComponentEntry,
 } from '../contracts/session.ts';
 import { SOUNDING_0, XPLANE_0 } from '../data/craft.ts';
-import { DISCIPLINES, TECH_TREE, type ProgramCapabilities } from '../data/tech.ts';
-import { analyzeEngine, designKey, runStaticFire } from './engineArchitect.ts';
+import { DISCIPLINES, type ProgramCapabilities } from '../data/tech.ts';
+import { analyzeEngine, designKey } from './engineArchitect.ts';
 import { assignCrewToMission, retireCraftToHall, type HeritageState, type RetireCraftInput } from './crew.ts';
 import {
   createInitialProgramState, investigateAnomaly, masteryPoints, recordDiscovery, recordFlight,
-  recordStaticFire, research, resolveCapabilities, scientificDiscovery,
+  resolveCapabilities, scientificDiscovery,
   type Anomaly, type ProgramState, type StaticFireRecord,
 } from './progression.ts';
 import type { KnowledgeState } from './simFidelity.ts';
@@ -23,14 +23,24 @@ import {
   applySlice2FlightUpdates, assertRunnable, classifyAnomaly,
   createInitialHeritageState, createInitialKnowledgeState,
   DAY_SEC, engineDesignToSpec, evaluateContractForDebrief, formatDate, isAirborneSample, isObj,
-  isValidProgramState, isValidSpaceportState, LAB_COST, MILESTONES, masteryDelta,
+  isValidSpaceportState, MILESTONES, masteryDelta,
   migrateContractState, migrateHeritageState, migrateSavedComponents, normalizeSavedComponent,
-  parseTechTarget, qualificationFor, SCHEMA_VERSION, slugify, STARTER_ENGINES,
+  qualificationFor, SCHEMA_VERSION, slugify, STARTER_ENGINES,
   hitAtmoMach, unlockedTechIdsFor,
   type FlightDebriefInput, type TechUnlockResult, type TestStandOutcome, type TestStandRunResult,
 } from './sessionState.ts';
 import { getAvailableContracts } from './payloads.ts';
 import type { WorkbenchDesign } from '../contracts/workbench.ts';
+import {
+  createInitialFrontierState, type AutomatedSortieResult, type FrontierFlightReport,
+  type FrontierNetworkState, type ProveFrontierRouteResult,
+} from './frontierAviation.ts';
+import type { EngineMaturity, HardwareFaultId } from './hardwareFaults.ts';
+import {
+  applyFrontierProve, applyFrontierSortie, applySessionTestStandRun, evaluateSessionTechUnlock,
+  fixEngineFault, migrateEngineMaturities, migrateFrontierState, parseSessionJson,
+  resolveEngineMaturity, storeEngineMaturity,
+} from './sessionWave6.ts';
 
 export {
   engineDesignToSpec, STARTER_ENGINES,
@@ -52,6 +62,8 @@ export class GameSession {
   private savedComponents: SavedComponentEntry[] = [];
   private activeContractId: string | null = null;
   private completedContractIds: string[] = [];
+  private frontier: FrontierNetworkState = createInitialFrontierState();
+  private engineMaturities: Record<string, EngineMaturity> = {};
 
   constructor(agencyName = 'Karman Aerospace') {
     this.programState = createInitialProgramState(agencyName);
@@ -82,6 +94,35 @@ export class GameSession {
   getSavedComponents(): readonly SavedComponentEntry[] { return structuredClone(this.savedComponents); }
   getActiveContractId(): string | null { return this.activeContractId; }
   getCompletedContractIds(): readonly string[] { return [...this.completedContractIds]; }
+  getFrontier(): FrontierNetworkState { return structuredClone(this.frontier); }
+
+  proveFrontierRoute(report: FrontierFlightReport): ProveFrontierRouteResult {
+    const out = applyFrontierProve(this.frontier, this.programState, report);
+    this.frontier = out.frontier;
+    this.programState = out.programState;
+    if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
+    return out.result;
+  }
+
+  dispatchFrontierSortie(routeId: string, payloadKg: number): AutomatedSortieResult {
+    const out = applyFrontierSortie(this.frontier, this.programState, routeId, payloadKg);
+    this.frontier = out.frontier;
+    this.programState = out.programState;
+    if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
+    return out.result;
+  }
+
+  getEngineMaturity(design: EngineDesign): EngineMaturity {
+    return resolveEngineMaturity(this.engineMaturities, design);
+  }
+
+  setEngineMaturity(maturity: EngineMaturity): EngineMaturity {
+    return storeEngineMaturity(this.engineMaturities, maturity);
+  }
+
+  applyEngineFaultFix(design: EngineDesign, faultId: HardwareFaultId): EngineMaturity {
+    return fixEngineFault(this.engineMaturities, design, faultId);
+  }
 
   acceptContract(contractId: string): boolean {
     if (this.completedContractIds.includes(contractId)) return false;
@@ -175,38 +216,10 @@ export class GameSession {
     name: string, design: EngineDesign, burnSec: number, outcome: TestStandOutcome,
     anomalyCause?: string, failureKind?: NonNullable<StaticFireRecord['failure']>,
   ): TestStandRunResult {
-    if (!Number.isFinite(burnSec) || burnSec < 0) throw new RangeError('Invalid static-fire burn duration');
-    if (outcome === 'completed' && burnSec <= 0) throw new RangeError('Completed static-fire requires positive burn duration');
-    const before = this.programState;
-    const pre = assertRunnable(before, design);
-    let next = before;
-    let recordedBurnSec = burnSec;
-    let anomaly: Anomaly | null = null;
-    if (outcome === 'completed' || (outcome === 'aborted' && burnSec > 0)) {
-      next = runStaticFire(before, design, { durationSec: burnSec, startupRoll: 0, burnRoll: 0 }).state;
-    } else if (outcome === 'aborted') {
-      recordedBurnSec = 0;
-    } else {
-      const fallback: NonNullable<StaticFireRecord['failure']> = burnSec <= 0 ? 'ignition'
-        : pre.kind === 'jet' ? (design.kind === 'jet' && design.cycle === 'ramjet' ? 'pressure-loss' : 'turbine')
-        : pre.thermalMargin < pre.pressureMargin ? 'burn-through' : 'pressure-loss';
-      const raw = failureKind ?? classifyAnomaly(anomalyCause, fallback, design.kind === 'jet');
-      const failure: NonNullable<StaticFireRecord['failure']> = raw === 'guidance' || raw === 'recovery' ? fallback : raw;
-      anomaly = failure;
-      recordedBurnSec = failure === 'ignition' ? 0 : Math.max(0.1, burnSec);
-      const operatingPoint: StaticFireRecord['operatingPoint'] = pre.kind === 'rocket'
-        ? { kind: 'rocket', chamberPressureBar: pre.chamberPressureBar }
-        : { kind: 'jet', turbineInletTempK: pre.turbineInletTempK };
-      next = recordStaticFire(before, { durationSec: recordedBurnSec, operatingPoint, failure });
-    }
-    this.programState = next;
-    if (outcome !== 'aborted' || recordedBurnSec > 0) this.advanceDays(1);
-    const analysis = analyzeEngine(this.programState, design);
-    return {
-      name: name.trim() || 'Test Article', outcome, burnSec: recordedBurnSec, anomaly, analysis,
-      startupReliability: analysis.startupReliability, burnReliability120S: analysis.burnReliability120S,
-      failureProbability120S: analysis.failureProbability120S, masteryEarned: masteryDelta(before, this.programState),
-    };
+    const out = applySessionTestStandRun(this.programState, name, design, burnSec, outcome, anomalyCause, failureKind);
+    this.programState = out.programState;
+    if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
+    return out.result;
   }
 
   certifyEngine(name: string, design: EngineDesign, totalBurnSec: number, testRuns: number): CertifiedEngineEntry {
@@ -309,33 +322,10 @@ export class GameSession {
   }
 
   unlockTech(nodeId: string): TechUnlockResult {
-    const target = parseTechTarget(nodeId);
-    if (!target) return { ok: false, reason: `Unknown tech node: ${nodeId}` };
-    const { discipline, tierIndex } = target;
-    const failReason = (state: ProgramState, fallback: string) =>
-      state.funds < LAB_COST ? `Insufficient funds ($${LAB_COST.toLocaleString()} required)` : fallback;
-    if (tierIndex === undefined) {
-      const next = research(this.programState, discipline);
-      if (next === this.programState) return { ok: false, reason: failReason(this.programState, 'Need more hardware test or flight telemetry before further lab analysis') };
-      this.programState = next; this.advanceDays(3);
-      return { ok: true };
-    }
-    const unlockedCount = this.programState.masteryLevels[discipline] - 1;
-    if (tierIndex < unlockedCount) return { ok: false, reason: 'Tech node already unlocked' };
-    if (tierIndex > unlockedCount) return { ok: false, reason: 'Unlock prerequisite tier first' };
-    const node = TECH_TREE[discipline][tierIndex]!;
-    if (node.flight && !this.programState.evidence.includes(node.flight)) return { ok: false, reason: `Requires ${node.flight} flight telemetry` };
-    let candidate = this.programState;
-    while (candidate.masteryLevels[discipline] <= tierIndex + 1) {
-      const stepped = research(candidate, discipline);
-      if (stepped === candidate) break;
-      candidate = stepped;
-    }
-    if (candidate.masteryLevels[discipline] > tierIndex + 1) {
-      this.programState = candidate; this.advanceDays(5);
-      return { ok: true };
-    }
-    return { ok: false, reason: failReason(candidate, `Need more hardware test or flight telemetry to reach ${node.mastery} ${discipline} mastery`) };
+    const out = evaluateSessionTechUnlock(this.programState, nodeId);
+    this.programState = out.programState;
+    if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
+    return out.result;
   }
 
   investigatePendingAnomaly(anomaly: Anomaly): boolean {
@@ -352,39 +342,33 @@ export class GameSession {
       spaceport: this.spaceport, knowledge: this.knowledge, heritage: this.heritage,
       savedComponents: this.savedComponents,
       activeContractId: this.activeContractId, completedContractIds: this.completedContractIds,
+      frontier: this.frontier, engineMaturities: this.engineMaturities,
     });
   }
 
   static fromJSON(json: string): GameSession {
-    try {
-      const p: unknown = JSON.parse(json);
-      if (!isObj(p) || p.version !== SCHEMA_VERSION || !isValidProgramState(p.programState)) return new GameSession();
-      if (!Array.isArray(p.certifiedEngines) || !Array.isArray(p.savedCraft) || !p.savedCraft.length) return new GameSession();
-      const okCraft = p.savedCraft.every((c) => isObj(c) && typeof c.id === 'string' && typeof c.name === 'string'
-        && (c.mode === 'hangar' || c.mode === 'vab') && isObj(c.blueprint) && Array.isArray(c.blueprint.parts));
-      const okEng = p.certifiedEngines.every((e) => isObj(e) && typeof e.id === 'string' && typeof e.name === 'string'
-        && isObj(e.design) && (e.design.kind === 'rocket' || e.design.kind === 'jet') && isObj(e.analysis) && isObj(e.spec));
-      if (!okCraft || !okEng) return new GameSession();
-      const s = new GameSession(p.programState.agencyName);
-      s.programState = structuredClone(p.programState);
-      s.certifiedEngines = structuredClone(p.certifiedEngines as CertifiedEngineEntry[]);
-      s.savedCraft = structuredClone(p.savedCraft as CustomCraftEntry[]);
-      const rawActive = typeof p.activeCraftId === 'string' ? p.activeCraftId : '';
-      s.activeCraftId = s.savedCraft.some((c) => c.id === rawActive) ? rawActive : s.savedCraft[0]!.id;
-      s.lastDebrief = isObj(p.lastDebrief) && typeof p.lastDebrief.id === 'string'
-        ? structuredClone(p.lastDebrief as unknown as FlightDebriefSummary) : null;
-      s.achievedMilestones = new Set(Array.isArray(p.achievedMilestones) ? p.achievedMilestones.filter((m): m is string => typeof m === 'string') : []);
-      s.flightCount = typeof p.flightCount === 'number' && Number.isInteger(p.flightCount) && p.flightCount >= 0 ? p.flightCount : 0;
-      s.spaceport = isValidSpaceportState(p.spaceport) ? structuredClone(p.spaceport) : createStarterCapeSpaceport();
-      s.knowledge = migrateKnowledgeState(p.knowledge);
-      s.heritage = migrateHeritageState(p.heritage);
-      s.savedComponents = migrateSavedComponents(p.savedComponents);
-      const contracts = migrateContractState(p.activeContractId, p.completedContractIds);
-      s.activeContractId = contracts.activeContractId;
-      s.completedContractIds = contracts.completedContractIds;
-      return s;
-    } catch {
-      return new GameSession();
-    }
+    const parsed = parseSessionJson(json);
+    if (!parsed) return new GameSession();
+    const { raw: p, programState, certifiedEngines, savedCraft } = parsed;
+    const s = new GameSession(programState.agencyName);
+    s.programState = programState;
+    s.certifiedEngines = certifiedEngines;
+    s.savedCraft = savedCraft;
+    const rawActive = typeof p.activeCraftId === 'string' ? p.activeCraftId : '';
+    s.activeCraftId = s.savedCraft.some((c) => c.id === rawActive) ? rawActive : s.savedCraft[0]!.id;
+    s.lastDebrief = isObj(p.lastDebrief) && typeof p.lastDebrief.id === 'string'
+      ? structuredClone(p.lastDebrief as unknown as FlightDebriefSummary) : null;
+    s.achievedMilestones = new Set(Array.isArray(p.achievedMilestones) ? p.achievedMilestones.filter((m): m is string => typeof m === 'string') : []);
+    s.flightCount = typeof p.flightCount === 'number' && Number.isInteger(p.flightCount) && p.flightCount >= 0 ? p.flightCount : 0;
+    s.spaceport = isValidSpaceportState(p.spaceport) ? structuredClone(p.spaceport) : createStarterCapeSpaceport();
+    s.knowledge = migrateKnowledgeState(p.knowledge);
+    s.heritage = migrateHeritageState(p.heritage);
+    s.savedComponents = migrateSavedComponents(p.savedComponents);
+    const contracts = migrateContractState(p.activeContractId, p.completedContractIds);
+    s.activeContractId = contracts.activeContractId;
+    s.completedContractIds = contracts.completedContractIds;
+    s.frontier = migrateFrontierState(p.frontier);
+    s.engineMaturities = migrateEngineMaturities(p.engineMaturities);
+    return s;
   }
 }

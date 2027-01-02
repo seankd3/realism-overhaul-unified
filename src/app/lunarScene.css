@@ -1,0 +1,237 @@
+.km-lunar {
+  --ln-ink: #f4efe2;
+  --ln-dim: #b4b9c2;
+  --ln-cyan: #7ec8e3;
+  --ln-amber: #ffc477;
+  --ln-green: #89e8bc;
+  --ln-red: #ff8584;
+  --ln-mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  color: var(--ln-ink);
+  font: 500 12px/1.35 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.km-lunar *, .km-lunar *::before, .km-lunar *::after {
+  box-sizing: border-box;
+}
+
+.km-lunar-panel {
+  background: linear-gradient(170deg, rgb(22 28 36 / 90%), rgb(11 14 20 / 88%));
+  border: 1px solid rgb(186 212 240 / 22%);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 52%), inset 0 1px rgb(255 255 255 / 8%);
+  backdrop-filter: blur(8px);
+}
+
+.km-lunar-topbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  pointer-events: auto;
+}
+
+.km-lunar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.km-lunar-tag {
+  font: 700 12px var(--ln-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ln-amber);
+}
+
+.km-lunar-sub {
+  font: 600 11px var(--ln-mono);
+  color: var(--ln-dim);
+  padding-left: 10px;
+  border-left: 1px solid rgb(186 212 240 / 22%);
+}
+
+.km-lunar-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.km-lunar-nav a {
+  text-decoration: none;
+  color: var(--ln-ink);
+  font: 500 12px/1.2 system-ui, sans-serif;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.km-lunar-nav a:hover {
+  background: rgb(126 200 227 / 14%);
+  border-color: rgb(126 200 227 / 42%);
+  color: var(--ln-cyan);
+}
+
+.km-lunar-nav a[aria-current="page"] {
+  background: rgb(255 196 119 / 16%);
+  border-color: rgb(255 196 119 / 52%);
+  color: var(--ln-amber);
+}
+
+.km-lunar-brief {
+  position: absolute;
+  top: 72px;
+  left: 14px;
+  width: 304px;
+  padding: 12px 14px;
+  pointer-events: auto;
+}
+
+.km-lunar-eyebrow {
+  display: block;
+  font: 700 10px var(--ln-mono);
+  letter-spacing: 0.11em;
+  color: var(--ln-cyan);
+  text-transform: uppercase;
+  margin-bottom: 3px;
+}
+
+.km-lunar-brief h2 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ln-ink);
+}
+
+.km-lunar-summary {
+  margin: 0 0 10px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgb(126 200 227 / 10%);
+  border: 1px solid rgb(126 200 227 / 28%);
+  font: 700 11.5px var(--ln-mono);
+  color: var(--ln-amber);
+}
+
+.km-lunar-brief-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 10px;
+  margin: 0;
+}
+
+.km-lunar-brief-grid dt {
+  font: 600 9.5px var(--ln-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ln-dim);
+}
+
+.km-lunar-brief-grid dd {
+  margin: 1px 0 0;
+  font: 600 12px var(--ln-mono);
+  color: var(--ln-ink);
+}
+
+.km-lunar-bottom {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  pointer-events: auto;
+}
+
+.km-lunar-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 0;
+  flex-wrap: nowrap;
+}
+
+.km-lunar-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 82px;
+}
+
+.km-lunar-cell dt {
+  font: 600 9.5px var(--ln-mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ln-dim);
+}
+
+.km-lunar-cell dd {
+  margin: 2px 0 0;
+  font: 700 14px var(--ln-mono);
+  color: var(--ln-ink);
+}
+
+.km-lunar-cell dd[data-phase="landed"] {
+  color: var(--ln-green);
+}
+
+.km-lunar-cell dd[data-phase="braking"],
+.km-lunar-cell dd[data-phase="approach"],
+.km-lunar-cell dd[data-phase="terminal"] {
+  color: var(--ln-amber);
+}
+
+.km-lunar-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.km-lunar-controls button {
+  appearance: none;
+  border: 1px solid rgb(186 212 240 / 28%);
+  border-radius: 6px;
+  background: rgb(255 255 255 / 6%);
+  color: var(--ln-ink);
+  font: 600 12px/1.2 var(--ln-mono);
+  padding: 7px 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.km-lunar-controls button:hover {
+  background: rgb(126 200 227 / 16%);
+  border-color: rgb(126 200 227 / 55%);
+  color: var(--ln-cyan);
+}
+
+.km-lunar-controls button[aria-pressed="true"] {
+  background: rgb(255 196 119 / 18%);
+  border-color: rgb(255 196 119 / 65%);
+  color: var(--ln-amber);
+}
+
+.km-lunar-controls button[data-lunar-action="touchdown"] {
+  background: rgb(137 232 188 / 14%);
+  border-color: rgb(137 232 188 / 55%);
+  color: var(--ln-green);
+}
+
+.km-lunar-controls button[data-lunar-action="touchdown"]:hover {
+  background: rgb(137 232 188 / 24%);
+}

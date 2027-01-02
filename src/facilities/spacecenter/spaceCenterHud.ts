@@ -81,6 +81,9 @@ export class SpaceCenterHud {
           `<button type="button" data-facility="${id}">${FACILITIES[id].shortLabel}</button>`,
         ).join('')}
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
+        <button type="button" data-facility="frontier">Frontier Aviation</button>
+        <button type="button" data-facility="lunar">Cinder Moon</button>
+        <span class="km-sc-dock-sep" aria-hidden="true"></span>
         <button type="button" data-facility="orbital-pad">Orbital Pad</button>
         <button type="button" data-facility="contracts">Contracts</button>
         <span class="km-sc-dock-sep" aria-hidden="true"></span>
@@ -145,7 +148,7 @@ export class SpaceCenterHud {
       () => options.onOpenShowroom(),
       { signal },
     );
-    for (const scene of ['spaceport', 'workbench', 'heritage', 'contracts'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
+    for (const scene of ['spaceport', 'workbench', 'heritage', 'contracts', 'frontier', 'lunar'] as const satisfies readonly SpaceCenterSlice2Scene[]) {
       this.element.querySelector(`button[data-facility="${scene}"]`)!.addEventListener(
         'click',
         () => options.onNavigate(resolveSlice2Route(scene, options.time)),
