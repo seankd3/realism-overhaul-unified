@@ -320,6 +320,8 @@ export class CinderSurfaceScene extends Group {
 
   dispose(): void {
     this.removeFromParent();
+    this.boulders.dispose();
+    this.sunLight.dispose();
     for (const geo of this.ownedGeometries) geo.dispose();
     for (const mat of this.ownedMaterials) mat.dispose();
     for (const tex of this.ownedTextures) tex.dispose();

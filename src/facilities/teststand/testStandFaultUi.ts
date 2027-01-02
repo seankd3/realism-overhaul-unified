@@ -26,14 +26,15 @@ export class TestStandFaultPanel {
   ) {
     this.cardsEl.addEventListener('click', (event) => {
       const target = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-apply-fix]');
-      const faultId = target?.dataset.applyFix as HardwareFaultId | undefined;
+      if (!target || target.disabled) return;
+      const faultId = target.dataset.applyFix as HardwareFaultId | undefined;
       if (faultId) this.onApplyFix(faultId);
     });
   }
 
-  update(maturity: EngineMaturity, activeFaults: readonly EngineFaultState[]): void {
+  update(maturity: EngineMaturity, activeFaults: readonly EngineFaultState[], firing = false): void {
     this.renderBadge(maturity);
-    this.renderFaults(maturity, activeFaults);
+    this.renderFaults(maturity, activeFaults, firing);
   }
 
   private renderBadge(maturity: EngineMaturity): void {
@@ -70,11 +71,12 @@ export class TestStandFaultPanel {
       </div>`;
   }
 
-  private renderFaults(maturity: EngineMaturity, activeFaults: readonly EngineFaultState[]): void {
+  private renderFaults(maturity: EngineMaturity, activeFaults: readonly EngineFaultState[], firing: boolean): void {
     const discovered = maturity.faults.filter((f) => f.status === 'discovered');
     const resolved = maturity.faults.filter((f) => f.status === 'resolved');
     const key = [
       maturity.designKey,
+      String(firing),
       activeFaults.map((f) => f.id).join(','),
       discovered.map((f) => f.id).join(','),
       resolved.map((f) => f.id).join(','),
@@ -117,8 +119,10 @@ export class TestStandFaultPanel {
           <div class="ts-fault-copy"><span>Root Cause:</span> ${escapeHtml(fault.rootCause)}</div>
           <div class="ts-fault-copy"><span>Fix Principle:</span> ${escapeHtml(fault.fixPrinciple)}</div>
           <div class="ts-fault-actions">
-            <button type="button" class="ts-btn ts-btn-fix" data-apply-fix="${fault.id}">
-              Apply Fix: Add ${escapeHtml(fault.fixName)} (+${fault.fixMassKg} kg dry mass · +${marginPct}% margin)
+            <button type="button" class="ts-btn ts-btn-fix" data-apply-fix="${fault.id}"${firing ? ' disabled' : ''}>
+              ${firing
+                ? 'Finish or abort burn to install fix'
+                : `Apply Fix: Add ${escapeHtml(fault.fixName)} (+${fault.fixMassKg} kg dry mass · +${marginPct}% margin)`}
             </button>
           </div>
         </article>`;

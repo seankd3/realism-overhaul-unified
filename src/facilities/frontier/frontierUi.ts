@@ -49,68 +49,41 @@ const NAV_DESTINATIONS: readonly { readonly label: string; readonly route: Scene
 ];
 
 const CARGO_LABELS: Readonly<Record<FrontierCargoKind, string>> = {
-  'radar-equipment': 'Radar Equipment',
-  'cryo-plumbing': 'Cryo Plumbing',
-  'mining-rig': 'Mining Rig',
-  'weather-sensors': 'Weather Sensors',
-  'launch-hardware': 'Launch Hardware',
+  'radar-equipment': 'Radar Equipment', 'cryo-plumbing': 'Cryo Plumbing',
+  'mining-rig': 'Mining Rig', 'weather-sensors': 'Weather Sensors', 'launch-hardware': 'Launch Hardware',
 };
 
-const RATING_LABELS: Readonly<Record<AirfieldFitRating, string>> = {
-  clear: 'CLEAR',
-  marginal: 'MARGINAL',
-  overweight: 'OVERWEIGHT',
-};
-
-const escapeHtml = (text: string): string =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const RATING_LABELS: Readonly<Record<AirfieldFitRating, string>> = { clear: 'CLEAR', marginal: 'MARGINAL', overweight: 'OVERWEIGHT' };
+const INTERACTIVE_SEL = '[data-nav-idx], [data-pick-mode], [data-action], [data-milestone-id], [data-airfield-id]';
+const escapeHtml = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 function formatFunds(funds: number): string {
-  const abs = Math.abs(funds);
-  const sign = funds < 0 ? '-' : '';
+  const abs = Math.abs(funds), sign = funds < 0 ? '-' : '';
   if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `${sign}$${Math.round(abs / 1_000)}k`;
-  return `${sign}$${Math.round(abs)}`;
+  return abs >= 1_000 ? `${sign}$${Math.round(abs / 1_000)}k` : `${sign}$${Math.round(abs)}`;
 }
 
 const signedMeters = (v: number): string => `${Math.round(v) >= 0 ? '+' : ''}${Math.round(v)} m`;
 const signedWind = (v: number): string => `${v >= 0 ? '+' : ''}${v.toFixed(1)} m/s`;
 const runwayNumber = (deg: number): string => String(Math.round((((deg % 360) + 360) % 360) / 10) || 36).padStart(2, '0');
 
-export function classifyAirfieldFit(
-  fit: AirfieldFitEvaluation,
-  aircraftSpec: AircraftPerformanceSpec,
-): AirfieldFitRating {
+export function classifyAirfieldFit(fit: AirfieldFitEvaluation, aircraftSpec: AircraftPerformanceSpec): AirfieldFitRating {
   if (!fit.feasible) return 'overweight';
-  const tightTakeoff = fit.takeoffMarginM < fit.runwayLengthM * 0.2;
-  const tightLanding = fit.landingMarginM < fit.runwayLengthM * 0.2;
+  const tightRoll = fit.takeoffMarginM < fit.runwayLengthM * 0.2 || fit.landingMarginM < fit.runwayLengthM * 0.2;
   const tightCrosswind = aircraftSpec.maxCrosswindMS > 0 && fit.crosswindMarginMS < aircraftSpec.maxCrosswindMS * 0.2;
-  return tightTakeoff || tightLanding || tightCrosswind ? 'marginal' : 'clear';
+  return tightRoll || tightCrosswind ? 'marginal' : 'clear';
 }
 
 export function evaluateLegCruiseWarpPreview(leg: RouteLeg, avionicsTier: number): CruiseWarpEvaluation {
-  const origin = getFrontierAirfield(leg.fromId);
-  const dest = getFrontierAirfield(leg.toId);
-  return evaluateCruiseWarp(
-    {
-      latDeg: (origin.latDeg + dest.latDeg) * 0.5,
-      lonDeg: (origin.lonDeg + dest.lonDeg) * 0.5,
-      airborne: true,
-      altitudeAglM: 1800,
-      pitchDeg: 0,
-      bankDeg: 0,
-      climbRateMS: 0,
-    },
-    avionicsTier,
-    leg.fromId === leg.toId ? null : leg,
-  );
+  const origin = getFrontierAirfield(leg.fromId), dest = getFrontierAirfield(leg.toId);
+  return evaluateCruiseWarp({
+    latDeg: (origin.latDeg + dest.latDeg) * 0.5, lonDeg: (origin.lonDeg + dest.lonDeg) * 0.5,
+    airborne: true, altitudeAglM: 1800, pitchDeg: 0, bankDeg: 0, climbRateMS: 0,
+  }, avionicsTier, leg.fromId === leg.toId ? null : leg);
 }
 
 function findMatchingProvenRoute(
-  routes: readonly ProvenFrontierRoute[],
-  originId: FrontierAirfieldId,
-  destinationId: FrontierAirfieldId,
-  blueprintId?: string,
+  routes: readonly ProvenFrontierRoute[], originId: FrontierAirfieldId, destinationId: FrontierAirfieldId, blueprintId?: string,
 ): ProvenFrontierRoute | null {
   const matching = routes.filter(r => r.originId === originId && r.destinationId === destinationId);
   if (matching.length === 0) return null;
@@ -210,7 +183,11 @@ export function createFrontierWorkspace(options: FrontierWorkspaceOptions): Fron
     }
 
     const canFly = originId !== destinationId;
+    const canProve = canFly && originFit.feasible && destFit.feasible;
     const canDispatch = canFly && provenRoute !== null;
+    const proveDisabledReason = !canFly
+      ? 'Select distinct origin and destination airfields'
+      : 'Aircraft exceeds runway length or crosswind limit';
     const warpText = warp.eligible
       ? `${CRUISE_WARP_FACTOR}× Cruise Warp Ready`
       : warp.blockers.includes('avionics-locked')
@@ -297,7 +274,7 @@ export function createFrontierWorkspace(options: FrontierWorkspaceOptions): Fron
           </div>
           <div class="km-fr-actions">
             <button type="button" class="km-fr-btn is-primary" data-action="fly-route" ${canFly ? '' : 'disabled'}>Fly Route Manually (Prove It Once)</button>
-            ${onProveRoute ? `<button type="button" class="km-fr-btn is-secondary" data-action="prove-route" ${canFly ? '' : 'disabled'}>Log Proving Flight</button>` : ''}
+            ${onProveRoute ? `<button type="button" class="km-fr-btn is-secondary" data-action="prove-route"${canProve ? '' : ` disabled title="${escapeHtml(proveDisabledReason)}"`}>Log Proving Flight</button>` : ''}
             <button type="button" class="km-fr-btn is-auto" data-action="dispatch-sortie" ${canDispatch ? '' : 'disabled'}>Dispatch Automated Cargo Sortie${provenRoute ? ` (${provenRoute.maxPayloadKg.toLocaleString('en-US')} kg)` : ''}</button>
           </div>
         </aside>
@@ -312,7 +289,7 @@ export function createFrontierWorkspace(options: FrontierWorkspaceOptions): Fron
 
   const handleInteraction = (target: EventTarget | null, event: Event) => {
     if (!target || typeof (target as Element).closest !== 'function') return;
-    const el = (target as Element).closest('[data-nav-idx], [data-pick-mode], [data-action], [data-milestone-id], [data-airfield-id]');
+    const el = (target as Element).closest(INTERACTIVE_SEL);
     if (!el) return;
 
     const navIdx = el.getAttribute('data-nav-idx');
@@ -343,6 +320,8 @@ export function createFrontierWorkspace(options: FrontierWorkspaceOptions): Fron
       return;
     }
     if (action === 'prove-route' && onProveRoute && originId !== destinationId) {
+      const { aircraftSpec } = getState();
+      if (!evaluateAirfieldFit(aircraftSpec, originId).feasible || !evaluateAirfieldFit(aircraftSpec, destinationId).feasible) return;
       onProveRoute(computeRouteLeg(originId, destinationId));
       render();
       return;
@@ -363,7 +342,14 @@ export function createFrontierWorkspace(options: FrontierWorkspaceOptions): Fron
   container.addEventListener('click', event => handleInteraction(event.target, event), { signal: events.signal });
   container.addEventListener('keydown', event => {
     const key = (event as KeyboardEvent).key;
-    if (key === 'Enter' || key === ' ') handleInteraction(event.target, event);
+    if (key !== 'Enter' && key !== ' ') return;
+    const target = event.target as Element | null;
+    const el = target && typeof target.closest === 'function' ? target.closest(INTERACTIVE_SEL) : null;
+    if (!el) return;
+    const tag = el.tagName.toUpperCase();
+    if (tag === 'BUTTON' || tag === 'A') return;
+    event.preventDefault();
+    handleInteraction(el, event);
   }, { signal: events.signal });
 
   render();

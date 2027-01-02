@@ -105,9 +105,10 @@ export class TestStandRunner {
   setSpeedMultiplier(multiplier: 1 | 4): void { this.speedMultiplier = multiplier; }
   setThrottle(value: number): void { this.throttle = clamp(Number.isFinite(value) ? value : 0, 0, 1); }
 
-  applyFaultFix(faultId: HardwareFaultId): EngineMaturity {
+  applyFaultFix(faultId: HardwareFaultId): EngineMaturity | null {
+    if (this.state === 'igniting' || this.state === 'firing') return null;
     const next = applyRootCauseFix(this.maturity, faultId);
-    if (next === this.maturity) return this.maturity;
+    if (next === this.maturity) return null;
     this.maturity = next;
     this.burnStartMaturity = next;
     if (this.lastEvaluation) {

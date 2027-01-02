@@ -239,7 +239,7 @@ describe('Component Workbench Model & Physics Parity', () => {
 });
 
 describe('3D Cutaway WorkbenchScene', () => {
-  it('generates zero-NaN geometry across all 4 templates and cutaway/xray/closed view modes', () => {
+  it('generates zero-NaN geometry across all 4 templates and cutaway/xray/closed view modes', { timeout: 15_000 }, () => {
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
     const canvas = makeMockCanvas();

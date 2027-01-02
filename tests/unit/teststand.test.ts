@@ -18,6 +18,7 @@ import { createVerifiedKnowledgeState } from '../../src/program/simFidelity.ts';
 import {
   DEFAULT_JET_DESIGN,
   DEFAULT_ROCKET_DESIGN,
+  TestStandFaultPanel,
   TestStandRunner,
   TestStandScene,
   analyzeForStand,
@@ -370,9 +371,10 @@ describe('TestStand hardware uncertainty, live fault discovery & simulator integ
 
     // Apply permanent root-cause fix: Injector Baffle Plate (+4 kg dry mass, +4% margin)
     const fixedMaturity = runner.applyFaultFix('combustion-instability');
-    const fixedFault = fixedMaturity.faults.find((f) => f.id === 'combustion-instability')!;
+    expect(fixedMaturity).not.toBeNull();
+    const fixedFault = fixedMaturity!.faults.find((f) => f.id === 'combustion-instability')!;
     expect(fixedFault.status).toBe('resolved');
-    const fixedMetrics = getEngineMaturityMetrics(fixedMaturity);
+    const fixedMetrics = getEngineMaturityMetrics(fixedMaturity!);
     expect(fixedMetrics.addedDryMassKg).toBe(HARDWARE_FAULT_CATALOG['combustion-instability'].fixMassKg);
     expect(fixedMetrics.marginBonus).toBeCloseTo(HARDWARE_FAULT_CATALOG['combustion-instability'].marginDelta, 4);
     expect(fixedMetrics.openFaultCount).toBe(0);
@@ -404,8 +406,9 @@ describe('TestStand hardware uncertainty, live fault discovery & simulator integ
     expect(step3.burnEvaluation?.newlyDiscovered.map((f) => f.id)).toEqual(['thermal-soakback']);
 
     const allFixed = runner.applyFaultFix('thermal-soakback');
-    expect(allFixed.faults.find((f) => f.id === 'thermal-soakback')!.status).toBe('resolved');
-    expect(getEngineMaturityMetrics(allFixed).addedDryMassKg).toBe(
+    expect(allFixed).not.toBeNull();
+    expect(allFixed!.faults.find((f) => f.id === 'thermal-soakback')!.status).toBe('resolved');
+    expect(getEngineMaturityMetrics(allFixed!).addedDryMassKg).toBe(
       HARDWARE_FAULT_CATALOG['combustion-instability'].fixMassKg
       + HARDWARE_FAULT_CATALOG['thermal-soakback'].fixMassKg,
     );
@@ -454,5 +457,45 @@ describe('TestStand hardware uncertainty, live fault discovery & simulator integ
     expect(testedReport.apogeeBand.spread).toBeGreaterThan(provenReport.apogeeBand.spread);
     expect(protoReport.peakHeatingBand.spread).toBeGreaterThan(provenReport.peakHeatingBand.spread);
     expect(provenReport.apogeeBand.spreadPct).toBeLessThan(6);
+  });
+
+  it('refuses applyFaultFix while firing mid-burn and succeeds cleanly after abort/cutoff', () => {
+    const analysis = analyzeForStand(DEFAULT_ROCKET_DESIGN, BASE_CAPABILITIES);
+    const runner = new TestStandRunner(DEFAULT_ROCKET_DESIGN, analysis, BASE_CAPABILITIES, 30);
+    expect(runner.ignite()).toBe(true);
+
+    // Step past T+16s so combustion-instability triggers while still firing
+    for (let i = 0; i < 40; i++) {
+      runner.step(0.5);
+      const snap = runner.getState();
+      if (snap.state === 'firing' && snap.activeFaults.some((f) => f.id === 'combustion-instability')) break;
+    }
+    const midBurn = runner.getState();
+    expect(midBurn.state).toBe('firing');
+    expect(midBurn.activeFaults.some((f) => f.id === 'combustion-instability')).toBe(true);
+
+    // Mid-burn applyFaultFix must return null without mutating committed maturity
+    expect(runner.applyFaultFix('combustion-instability')).toBeNull();
+    expect(runner.getMaturity().faults.find((f) => f.id === 'combustion-instability')!.status).toBe('hidden');
+
+    // Fault panel disables [data-apply-fix] with clear prompt while firing, and unlocks once burn ends
+    const mkEl = () => Object.assign(new EventTarget(), { innerHTML: '', hidden: false, dataset: {} as Record<string, string> }) as unknown as HTMLElement;
+    const badgeEl = mkEl(), alertEl = mkEl(), cardsEl = mkEl();
+    const panel = new TestStandFaultPanel(badgeEl, alertEl, cardsEl, () => {});
+    panel.update(midBurn.maturity, midBurn.activeFaults, true);
+    expect(cardsEl.innerHTML).toContain('disabled');
+    expect(cardsEl.innerHTML).toContain('Finish or abort burn to install fix');
+
+    // Abort burn commits discovered fault; panel unlocks and applyFaultFix succeeds cleanly
+    expect(runner.abort()).toBe(true);
+    const abortedSnap = runner.getState();
+    expect(abortedSnap.state).toBe('aborted');
+    panel.update(abortedSnap.maturity, abortedSnap.activeFaults, false);
+    expect(cardsEl.innerHTML).not.toContain('disabled');
+    expect(cardsEl.innerHTML).toContain('Apply Fix:');
+
+    const fixed = runner.applyFaultFix('combustion-instability');
+    expect(fixed).not.toBeNull();
+    expect(fixed!.faults.find((f) => f.id === 'combustion-instability')!.status).toBe('resolved');
   });
 });

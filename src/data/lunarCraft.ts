@@ -1,4 +1,4 @@
-import type { EngineSpec, PartBlueprint, VesselBlueprint } from '../contracts/hardware.ts';
+import { partStage, stageCount, type EngineSpec, type PartBlueprint, type VesselBlueprint } from '../contracts/hardware.ts';
 import { summarizeBlueprintMass } from './craft.ts';
 import { orbitalPeriodSec, packBody, surfaceGravityMS2, WORLD_PACKS, type BodyPhysics } from './karmanSystem.ts';
 import { MOON_BODY, STANDARD_GRAVITY_MS2 } from './worlds.ts';
@@ -320,8 +320,9 @@ export function computeLanderDeltaV(blueprint: VesselBlueprint = CINDER_LANDER_1
   let descentEngine: EngineSpec | undefined;
   let ascentEngine: EngineSpec | undefined;
 
+  const totalStages = stageCount(blueprint);
   for (const p of blueprint.parts) {
-    if ((p.stage ?? 2) === 1) {
+    if (partStage(p, totalStages) === 1) {
       descentDryMassKg += p.dryMassKg;
       descentPropellantKg += p.propellantCapacityKg;
       if (p.engine) descentEngine = p.engine;

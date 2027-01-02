@@ -10,13 +10,13 @@ import { KarmanAudioEngine } from '../../experience/audio.ts';
 import { designKey } from '../../program/engineArchitect.ts';
 import {
   createEngineMaturity,
-  getEngineMaturityMetrics,
   type BurnEvaluationResult,
   type EngineMaturity,
   type HardwareFaultId,
 } from '../../program/hardwareFaults.ts';
 import type { StaticFireRecord } from '../../program/progression.ts';
 import { engineDesignToSpec } from '../../program/session.ts';
+import { applyMaturityToAnalysis } from '../../program/sessionWave6.ts';
 import { DEFAULT_ROCKET_DESIGN, analyzeForStand } from './testStandConfig.ts';
 import { formatMaturityBadgeText, TestStandFaultPanel } from './testStandFaultUi.ts';
 import { TestStandRunner, type TestStandRunnerSnapshot } from './testStandRunner.ts';
@@ -87,7 +87,7 @@ export interface TestStandWorkspace {
   update(dtSec: number): void;
   getRunnerState(): TestStandRunnerSnapshot;
   getEngineMaturity(): EngineMaturity;
-  applyFaultFix(faultId: HardwareFaultId): EngineMaturity;
+  applyFaultFix(faultId: HardwareFaultId): EngineMaturity | null;
   dispose(): void;
 }
 
@@ -194,15 +194,12 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
         const totalBurnSec = currentQualifiedSec();
         const runs = Math.max(1, currentRuns());
         const id = `eng-${slugify(engineName)}`;
-        const rawSpec = engineDesignToSpec(id, engineName, design, analysis);
-        const fixMassKg = getEngineMaturityMetrics(runner.getMaturity()).addedDryMassKg;
-        const spec = fixMassKg > 0
-          ? { ...rawSpec, dryMassKg: Math.round((rawSpec.dryMassKg + fixMassKg) * 100) / 100 }
-          : rawSpec;
+        const adjusted = applyMaturityToAnalysis(analysis, runner.getMaturity());
+        const spec = engineDesignToSpec(id, engineName, design, adjusted);
         const created = options.onCertifyEngine?.({
           name: engineName,
           design,
-          analysis,
+          analysis: adjusted,
           spec,
           totalTestBurnSec: totalBurnSec,
           testRuns: runs,
@@ -211,11 +208,11 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
           id,
           name: engineName,
           revision: 1,
-          qualification: totalBurnSec >= 10 && analysis.designMargin >= 0 ? 'flight-certified' : 'prototype',
+          qualification: totalBurnSec >= 10 && adjusted.designMargin >= 0 ? 'flight-certified' : 'prototype',
           totalTestBurnSec: totalBurnSec,
           testRuns: runs,
           design: structuredClone(design),
-          analysis,
+          analysis: adjusted,
           spec,
         };
         const idx = certifiedList.findIndex(e => e.id === entry.id);
@@ -242,8 +239,9 @@ export function createTestStandWorkspace(options: TestStandWorkspaceOptions): Te
     },
   );
 
-  function applyFix(faultId: HardwareFaultId): EngineMaturity {
+  function applyFix(faultId: HardwareFaultId): EngineMaturity | null {
     const updated = runner.applyFaultFix(faultId);
+    if (!updated) return null;
     commitMaturity(updated);
     ui.updateAnalysis(analysis, canCertifyCurrent(), isAlreadyCertified(), certifiedList.length, updated);
     ui.updateTelemetry(runner.getState(), analysis.unlocked);

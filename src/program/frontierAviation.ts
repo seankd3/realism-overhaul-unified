@@ -270,7 +270,11 @@ function applyCargoDelivery(state: FrontierNetworkState, destinationId: Frontier
 }
 
 /** Validate a manual takeoff -> cruise -> safe landing flight and certify the automated corridor. */
-export function proveFrontierRoute(state: FrontierNetworkState, report: FrontierFlightReport): ProveFrontierRouteResult {
+export function proveFrontierRoute(
+  state: FrontierNetworkState,
+  report: FrontierFlightReport,
+  aircraftSpec?: AircraftPerformanceSpec,
+): ProveFrontierRouteResult {
   const rejectionReasons: string[] = [];
   const blueprintId = report.aircraftBlueprintId.trim();
   if (!blueprintId) rejectionReasons.push('Aircraft blueprint ID is required.');
@@ -292,6 +296,12 @@ export function proveFrontierRoute(state: FrontierNetworkState, report: Frontier
   if (leg && report.distanceFlownKm !== undefined
     && (!Number.isFinite(report.distanceFlownKm) || report.distanceFlownKm < leg.distanceKm * 0.95)) {
     rejectionReasons.push('Flown distance is shorter than the corridor great-circle arc.');
+  }
+  if (aircraftSpec && origin && dest) {
+    const originFit = evaluateAirfieldFit(aircraftSpec, origin.id);
+    if (!originFit.feasible) rejectionReasons.push(...originFit.reasons.map(r => `Origin (${origin.name}): ${r}`));
+    const destFit = evaluateAirfieldFit(aircraftSpec, dest.id);
+    if (!destFit.feasible) rejectionReasons.push(...destFit.reasons.map(r => `Destination (${dest.name}): ${r}`));
   }
   if (rejectionReasons.length > 0 || !leg) {
     return { qualified: false, newlyCertified: false, state, newlyUnlockedMilestones: [], rejectionReasons };

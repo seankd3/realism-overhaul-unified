@@ -32,14 +32,15 @@ import {
 import { getAvailableContracts } from './payloads.ts';
 import type { WorkbenchDesign } from '../contracts/workbench.ts';
 import {
-  createInitialFrontierState, type AutomatedSortieResult, type FrontierFlightReport,
-  type FrontierNetworkState, type ProveFrontierRouteResult,
+  createInitialFrontierState, type AircraftPerformanceSpec, type AutomatedSortieResult,
+  type FrontierFlightReport, type FrontierNetworkState, type ProveFrontierRouteResult,
 } from './frontierAviation.ts';
 import type { EngineMaturity, HardwareFaultId } from './hardwareFaults.ts';
 import {
-  applyFrontierProve, applyFrontierSortie, applySessionTestStandRun, evaluateSessionTechUnlock,
-  fixEngineFault, migrateEngineMaturities, migrateFrontierState, parseSessionJson,
-  resolveEngineMaturity, storeEngineMaturity,
+  applyFrontierProve, applyFrontierSortie, applyMaturityToAnalysis, applySessionTestStandRun,
+  evaluateSessionTechUnlock, fixEngineFault, migrateEngineMaturities, migrateFrontierState,
+  parseSessionJson, resolveCraftAircraftSpec, resolveEngineMaturity, seedStarterEngineMaturities,
+  storeEngineMaturity, syncCertifiedEnginesForMaturity,
 } from './sessionWave6.ts';
 
 export {
@@ -67,8 +68,9 @@ export class GameSession {
 
   constructor(agencyName = 'Karman Aerospace') {
     this.programState = createInitialProgramState(agencyName);
+    this.engineMaturities = seedStarterEngineMaturities();
     this.certifiedEngines = STARTER_ENGINES.map((p) => {
-      const analysis = analyzeEngine(this.programState, p.design);
+      const analysis = applyMaturityToAnalysis(analyzeEngine(this.programState, p.design), this.getEngineMaturity(p.design));
       return {
         id: p.id, name: p.name, revision: 1, qualification: 'flight-certified', totalTestBurnSec: 60, testRuns: 2,
         design: structuredClone(p.design), analysis, spec: engineDesignToSpec(p.id, p.name, p.design, analysis),
@@ -96,8 +98,9 @@ export class GameSession {
   getCompletedContractIds(): readonly string[] { return [...this.completedContractIds]; }
   getFrontier(): FrontierNetworkState { return structuredClone(this.frontier); }
 
-  proveFrontierRoute(report: FrontierFlightReport): ProveFrontierRouteResult {
-    const out = applyFrontierProve(this.frontier, this.programState, report);
+  proveFrontierRoute(report: FrontierFlightReport, aircraftSpec?: AircraftPerformanceSpec): ProveFrontierRouteResult {
+    const spec = aircraftSpec ?? resolveCraftAircraftSpec(this.savedCraft, report.aircraftBlueprintId);
+    const out = applyFrontierProve(this.frontier, this.programState, report, spec);
     this.frontier = out.frontier;
     this.programState = out.programState;
     if (out.advanceDays > 0) this.advanceDays(out.advanceDays);
@@ -117,11 +120,15 @@ export class GameSession {
   }
 
   setEngineMaturity(maturity: EngineMaturity): EngineMaturity {
-    return storeEngineMaturity(this.engineMaturities, maturity);
+    const stored = storeEngineMaturity(this.engineMaturities, maturity);
+    syncCertifiedEnginesForMaturity(this.certifiedEngines, this.programState, stored);
+    return stored;
   }
 
   applyEngineFaultFix(design: EngineDesign, faultId: HardwareFaultId): EngineMaturity {
-    return fixEngineFault(this.engineMaturities, design, faultId);
+    const updated = fixEngineFault(this.engineMaturities, design, faultId);
+    syncCertifiedEnginesForMaturity(this.certifiedEngines, this.programState, updated);
+    return updated;
   }
 
   acceptContract(contractId: string): boolean {
@@ -228,7 +235,7 @@ export class GameSession {
     if (!Number.isFinite(totalBurnSec) || totalBurnSec < 0 || !Number.isFinite(testRuns) || testRuns < 0) {
       throw new RangeError('Invalid certification test totals');
     }
-    const analysis = assertRunnable(this.programState, design);
+    const analysis = applyMaturityToAnalysis(assertRunnable(this.programState, design), this.getEngineMaturity(design));
     const slug = `eng-${slugify(trimmed)}`;
     const idx = this.certifiedEngines.findIndex((e) => e.id === slug || e.name.toLowerCase() === trimmed.toLowerCase());
     const existing = idx >= 0 ? this.certifiedEngines[idx] : undefined;
@@ -368,7 +375,7 @@ export class GameSession {
     s.activeContractId = contracts.activeContractId;
     s.completedContractIds = contracts.completedContractIds;
     s.frontier = migrateFrontierState(p.frontier);
-    s.engineMaturities = migrateEngineMaturities(p.engineMaturities);
+    s.engineMaturities = { ...seedStarterEngineMaturities(), ...migrateEngineMaturities(p.engineMaturities) };
     return s;
   }
 }

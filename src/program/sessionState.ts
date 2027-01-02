@@ -11,6 +11,7 @@ import type { ScienceRegimeId } from '../data/science.ts';
 import { DISCIPLINES, TECH_TREE, type Discipline } from '../data/tech.ts';
 import { EARTH_BODY, STANDARD_GRAVITY_MS2 } from '../data/worlds.ts';
 import { analyzeEngine } from './engineArchitect.ts';
+import { getEngineMaturityMetrics, type EngineMaturity } from './hardwareFaults.ts';
 import {
   createInitialHeritageState, deserializeHeritageState, recordCrewFlightOutcome,
   type HeritageState,
@@ -82,6 +83,23 @@ export const STARTER_ENGINES: readonly StarterEnginePreset[] = [
   { id: 'starter-turbojet-1', name: 'J-51 Axial Turbojet', design: {
     kind: 'jet', cycle: 'turbojet', airFlowKgS: 78, pressureRatio: 7.5, turbineInletTempK: 1060 } },
 ];
+
+export function applyMaturityToAnalysis(analysis: EngineAnalysis, maturity?: EngineMaturity): EngineAnalysis {
+  if (!maturity) return analysis;
+  const { addedDryMassKg, marginBonus } = getEngineMaturityMetrics(maturity);
+  if (addedDryMassKg === 0 && marginBonus === 0) return analysis;
+  const dryMassKg = analysis.dryMassKg + addedDryMassKg;
+  const designMargin = analysis.designMargin + marginBonus;
+  const weightN = dryMassKg * STANDARD_GRAVITY_MS2;
+  if (analysis.kind === 'rocket') {
+    return {
+      ...analysis, dryMassKg, designMargin,
+      thrustWeightRatio: weightN > 0 ? analysis.maxThrustSLN / weightN : 0,
+      vacuumThrustWeightRatio: weightN > 0 ? analysis.maxThrustVacN / weightN : 0,
+    };
+  }
+  return { ...analysis, dryMassKg, designMargin, thrustWeightRatio: weightN > 0 ? analysis.thrustN / weightN : 0 };
+}
 
 export function engineDesignToSpec(id: string, name: string, design: EngineDesign, analysis: EngineAnalysis): EngineSpec {
   if (design.kind !== analysis.kind) throw new TypeError('Engine design kind does not match analysis kind');

@@ -1,21 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Mesh, PerspectiveCamera, Scene } from 'three/webgpu';
 import { formatSceneRoute, parseSceneRoute } from '../../src/contracts/scenes.ts';
-import { SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
+import { ORBITER_1, SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
 import { MATERIAL_IDS } from '../../src/data/materials.ts';
 import { resolveSlice2Route } from '../../src/facilities/spacecenter/catalog.ts';
 import { DEFAULT_ROCKET_DESIGN } from '../../src/facilities/teststand/testStandConfig.ts';
 import { runBlueprintSim } from '../../src/facilities/simulator/index.ts';
 import { getMaterial } from '../../src/hardware/materials.ts';
-import { designKey } from '../../src/program/engineArchitect.ts';
+import { analyzeEngine, designKey } from '../../src/program/engineArchitect.ts';
 import {
   evaluateBurnTelemetry,
   getEngineMaturityMetrics,
+  HARDWARE_FAULT_CATALOG,
 } from '../../src/program/hardwareFaults.ts';
-import { GameSession } from '../../src/program/session.ts';
+import { GameSession, STARTER_ENGINES } from '../../src/program/session.ts';
 import { deriveAircraftPerformanceSpec } from '../../src/program/sessionWave6.ts';
 import { createVerifiedKnowledgeState } from '../../src/program/simFidelity.ts';
 import { mountLunarScene, type LunarWorkspaceHandle } from '../../src/app/lunarScene.ts';
+import { saveVabCraft } from '../../src/app/sessionHost.ts';
 
 class StubElement extends EventTarget {
   className = '';
@@ -129,11 +131,11 @@ describe('Wave 6 live routing, GameSession persistence & Lunar scene wiring', ()
     const startFunds = session.getSnapshot().funds;
     const startPrestige = session.getSnapshot().prestige;
 
-    // Rejected report does not advance calendar or mutate frontier
+    // Rejected report (non-manual takeoff) does not advance calendar or mutate frontier
     const bad = session.proveFrontierRoute({
       aircraftBlueprintId: 'xplane-0',
-      originId: 'desert',
-      destinationId: 'red-mesa-radar',
+      originId: 'cape',
+      destinationId: 'saltwater-dock',
       manualTakeoff: false,
       reachedCruise: true,
       manualLanding: true,
@@ -146,16 +148,37 @@ describe('Wave 6 live routing, GameSession persistence & Lunar scene wiring', ()
     expect(bad.qualified).toBe(false);
     expect(session.getSnapshot().calendarDate).toBe(startDate);
 
-    // Proving flight qualifies route and advances calendar by 1 day
+    // OVERWEIGHT XPLANE_0 is rejected at unfeasible STOL strips (canyon-ore & red-mesa-radar)
+    for (const dest of ['canyon-ore', 'red-mesa-radar'] as const) {
+      const overweight = session.proveFrontierRoute({
+        aircraftBlueprintId: 'xplane-0',
+        originId: 'desert',
+        destinationId: dest,
+        manualTakeoff: true,
+        reachedCruise: true,
+        manualLanding: true,
+        landedSafely: true,
+        payloadKg: 1500,
+        fuelBurnKg: 180,
+        flightDurationSec: 1200,
+        epochSec: 100,
+      });
+      expect(overweight.qualified).toBe(false);
+      expect(overweight.rejectionReasons.length).toBeGreaterThan(0);
+    }
+    expect(session.getSnapshot().calendarDate).toBe(startDate);
+    expect(session.getFrontier().provenRoutes).toEqual([]);
+
+    // Feasible cape -> saltwater-dock route qualifies with XPLANE_0 and advances calendar by 1 day
     const proven = session.proveFrontierRoute({
       aircraftBlueprintId: 'xplane-0',
-      originId: 'desert',
-      destinationId: 'red-mesa-radar',
+      originId: 'cape',
+      destinationId: 'saltwater-dock',
       manualTakeoff: true,
       reachedCruise: true,
       manualLanding: true,
       landedSafely: true,
-      payloadKg: 1500,
+      payloadKg: 2500,
       fuelBurnKg: 180,
       flightDurationSec: 1200,
       epochSec: 100,
@@ -165,9 +188,9 @@ describe('Wave 6 live routing, GameSession persistence & Lunar scene wiring', ()
     expect(session.getSnapshot().calendarDate).toBe('1951-01-02');
     expect(session.getFrontier().provenRoutes).toHaveLength(1);
 
-    // Automated sortie completes the 3,000 kg Red Mesa milestone -> awards prestige & funds!
-    const sortie = session.dispatchFrontierSortie(proven.route!.id, 1500);
-    expect(sortie.newlyUnlockedMilestones.map((m) => m.id)).toEqual(['red-mesa-radar-online']);
+    // Automated sortie completes the 4,500 kg Saltwater Dock milestone -> awards prestige & funds!
+    const sortie = session.dispatchFrontierSortie(proven.route!.id, 2000);
+    expect(sortie.newlyUnlockedMilestones.map((m) => m.id)).toEqual(['saltwater-cryo-dock-active']);
     expect(session.getSnapshot().calendarDate).toBe('1951-01-03');
     expect(session.getSnapshot().funds).toBeGreaterThan(startFunds);
     expect(session.getSnapshot().prestige).toBeGreaterThan(startPrestige);
@@ -223,6 +246,65 @@ describe('Wave 6 live routing, GameSession persistence & Lunar scene wiring', ()
     const protoReport = runBlueprintSim(SOUNDING_0, 'cape', knowledge, { engineMaturity: initial });
     const testedReport = runBlueprintSim(SOUNDING_0, 'cape', knowledge, { engineMaturity: reloadedMaturity });
     expect(testedReport.apogeeBand.spread).toBeLessThan(protoReport.apogeeBand.spread);
+  });
+
+  it('applies fixMassKg and marginBonus cleanly in certifyEngine, re-syncs certified engines on later fixes, seeds starters as TESTED, and survives corrupt maturity JSON', () => {
+    const session = new GameSession();
+
+    // Starter engines are seeded as TESTED (60s / 2 runs) on Day 1
+    for (const starter of STARTER_ENGINES) {
+      const m = session.getEngineMaturity(starter.design);
+      expect(m.totalBurnSec).toBe(60);
+      expect(m.burnRuns).toBe(2);
+      expect(getEngineMaturityMetrics(m).maturityLabel).toBe('TESTED');
+    }
+
+    // 1) Apply root-cause fix BEFORE certifyEngine -> cert.spec.dryMassKg preserves +fixMassKg
+    const baseAnalysis = analyzeEngine(session.getProgramState(), DEFAULT_ROCKET_DESIGN);
+    const burn1 = evaluateBurnTelemetry(session.getEngineMaturity(DEFAULT_ROCKET_DESIGN), {
+      burnDurationSec: 20, throttle: 1.0, environment: 'sea-level', source: 'test-stand',
+    }).maturity;
+    session.setEngineMaturity(burn1);
+    session.applyEngineFaultFix(DEFAULT_ROCKET_DESIGN, 'combustion-instability');
+
+    const fix1Mass = HARDWARE_FAULT_CATALOG['combustion-instability'].fixMassKg;
+    const fix1Margin = HARDWARE_FAULT_CATALOG['combustion-instability'].marginDelta;
+    const cert1 = session.certifyEngine('K-1 Fixed', DEFAULT_ROCKET_DESIGN, 20, 1);
+    expect(cert1.spec.dryMassKg).toBeCloseTo(baseAnalysis.dryMassKg + fix1Mass, 5);
+    expect(cert1.analysis.dryMassKg).toBeCloseTo(baseAnalysis.dryMassKg + fix1Mass, 5);
+    expect(cert1.analysis.designMargin).toBeCloseTo(baseAnalysis.designMargin + fix1Margin, 5);
+    expect(cert1.analysis.thrustWeightRatio).toBeLessThan(baseAnalysis.thrustWeightRatio);
+
+    // 2) Discover and fix a SECOND fault AFTER certification -> already-certified engine re-syncs automatically
+    const burn2 = evaluateBurnTelemetry(session.getEngineMaturity(DEFAULT_ROCKET_DESIGN), {
+      burnDurationSec: 30, throttle: 0.7, environment: 'sea-level', source: 'test-stand',
+    }).maturity;
+    session.setEngineMaturity(burn2);
+    session.applyEngineFaultFix(DEFAULT_ROCKET_DESIGN, 'thermal-soakback');
+
+    const fix2Mass = HARDWARE_FAULT_CATALOG['thermal-soakback'].fixMassKg;
+    const fix2Margin = HARDWARE_FAULT_CATALOG['thermal-soakback'].marginDelta;
+    const synced = session.getSnapshot().certifiedEngines.find(e => e.id === cert1.id)!;
+    expect(synced.spec.dryMassKg).toBeCloseTo(baseAnalysis.dryMassKg + fix1Mass + fix2Mass, 5);
+    expect(synced.analysis.designMargin).toBeCloseTo(baseAnalysis.designMargin + fix1Margin + fix2Margin, 5);
+
+    // 3) Corrupt engineMaturities JSON entries (unknown propellant / invalid parameters) never throw
+    const corrupt = JSON.parse(session.toJSON()) as Record<string, unknown>;
+    corrupt.engineMaturities = {
+      badProp: {
+        design: { kind: 'rocket', propellant: 'unobtanium', cycle: 'pressure-fed', cooling: 'film', nozzleAlloy: 'stainless', chamberPressureBar: 20, throatDiameterM: 0.15, expansionRatio: 5 },
+        totalBurnSec: 10,
+      },
+      badRange: {
+        design: { kind: 'rocket', propellant: 'kerolox', cycle: 'expander', cooling: 'film', nozzleAlloy: 'stainless', chamberPressureBar: 9999, throatDiameterM: 0.15, expansionRatio: 5 },
+        totalBurnSec: 10,
+      },
+    };
+    expect(() => GameSession.fromJSON(JSON.stringify(corrupt))).not.toThrow();
+
+    // 4) Multi-stage VAB craft preserves orbiter-1 launch framing in saveVabCraft
+    const savedMulti = saveVabCraft(session, ORBITER_1, 'vab');
+    expect(savedMulti.craft).toBe('orbiter-1');
   });
 
   it('mounts ?scene=lunar with CinderSurfaceScene, CINDER_LANDER_1, stepToTouchdown, WebGL fallback, and clean disposal', () => {

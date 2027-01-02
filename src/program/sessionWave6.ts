@@ -5,6 +5,8 @@ import { summarizeBlueprintMass } from '../data/craft.ts';
 import {
   FRONTIER_AIRFIELDS, type FrontierAirfieldId, type OutpostMilestone,
 } from '../data/frontierNetwork.ts';
+import { PROPELLANTS } from '../data/propellants.ts';
+import { TECH_TREE } from '../data/tech.ts';
 import { analyzeEngine, designKey, runStaticFire } from './engineArchitect.ts';
 import {
   createInitialFrontierState, proveFrontierRoute, runAutomatedFrontierSortie,
@@ -12,18 +14,19 @@ import {
   type FrontierNetworkState, type ProveFrontierRouteResult, type ProvenFrontierRoute,
 } from './frontierAviation.ts';
 import {
-  applyRootCauseFix, createEngineMaturity, type EngineFaultState, type EngineMaturity,
-  type FaultStatus, type HardwareFaultId,
+  applyRootCauseFix, createEngineMaturity,
+  type EngineFaultState, type EngineMaturity, type FaultStatus, type HardwareFaultId,
 } from './hardwareFaults.ts';
 import {
   recordStaticFire, research, type Anomaly, type ProgramState, type StaticFireRecord,
 } from './progression.ts';
-import { TECH_TREE } from '../data/tech.ts';
 import {
-  assertRunnable, classifyAnomaly, isObj, isValidProgramState, LAB_COST, masteryDelta,
-  parseTechTarget, SCHEMA_VERSION,
-  type TechUnlockResult, type TestStandOutcome, type TestStandRunResult,
+  applyMaturityToAnalysis, assertRunnable, classifyAnomaly, engineDesignToSpec, isObj,
+  isValidProgramState, LAB_COST, masteryDelta, parseTechTarget, qualificationFor, SCHEMA_VERSION,
+  STARTER_ENGINES, type TechUnlockResult, type TestStandOutcome, type TestStandRunResult,
 } from './sessionState.ts';
+
+export { applyMaturityToAnalysis };
 
 export const OUTPOST_UNLOCK_PRESTIGE = 20;
 export const OUTPOST_UNLOCK_FUNDS_PER_KG = 60;
@@ -55,21 +58,16 @@ export function applyFrontierProve(
   frontier: FrontierNetworkState,
   programState: ProgramState,
   report: FrontierFlightReport,
+  aircraftSpec?: AircraftPerformanceSpec,
 ): {
-  readonly result: ProveFrontierRouteResult;
-  readonly frontier: FrontierNetworkState;
-  readonly programState: ProgramState;
-  readonly advanceDays: number;
+  readonly result: ProveFrontierRouteResult; readonly frontier: FrontierNetworkState;
+  readonly programState: ProgramState; readonly advanceDays: number;
 } {
-  const result = proveFrontierRoute(frontier, report);
-  if (!result.qualified) {
-    return { result, frontier, programState, advanceDays: 0 };
-  }
+  const result = proveFrontierRoute(frontier, report, aircraftSpec);
+  if (!result.qualified) return { result, frontier, programState, advanceDays: 0 };
   return {
-    result,
-    frontier: result.state,
-    programState: applyOutpostRewards(programState, result.newlyUnlockedMilestones),
-    advanceDays: 1,
+    result, frontier: result.state,
+    programState: applyOutpostRewards(programState, result.newlyUnlockedMilestones), advanceDays: 1,
   };
 }
 
@@ -79,17 +77,13 @@ export function applyFrontierSortie(
   routeId: string,
   payloadKg: number,
 ): {
-  readonly result: AutomatedSortieResult;
-  readonly frontier: FrontierNetworkState;
-  readonly programState: ProgramState;
-  readonly advanceDays: number;
+  readonly result: AutomatedSortieResult; readonly frontier: FrontierNetworkState;
+  readonly programState: ProgramState; readonly advanceDays: number;
 } {
   const result = runAutomatedFrontierSortie(frontier, routeId, payloadKg);
   return {
-    result,
-    frontier: result.state,
-    programState: applyOutpostRewards(programState, result.newlyUnlockedMilestones),
-    advanceDays: 1,
+    result, frontier: result.state,
+    programState: applyOutpostRewards(programState, result.newlyUnlockedMilestones), advanceDays: 1,
   };
 }
 
@@ -133,7 +127,17 @@ export function migrateFrontierState(raw: unknown): FrontierNetworkState {
 }
 
 function isEngineDesign(v: unknown): v is EngineDesign {
-  return isObj(v) && (v.kind === 'rocket' || v.kind === 'jet');
+  if (!isObj(v)) return false;
+  if (v.kind === 'jet') {
+    return (v.cycle === 'turbojet' || v.cycle === 'afterburner' || v.cycle === 'turbofan' || v.cycle === 'ramjet')
+      && isFinitePos(v.airFlowKgS);
+  }
+  if (v.kind !== 'rocket' || typeof v.propellant !== 'string' || !(v.propellant in PROPELLANTS)) return false;
+  const chem = PROPELLANTS[v.propellant as keyof typeof PROPELLANTS];
+  const propOk = v.cycle === 'solid' ? v.propellant === 'composite-solid' : chem.kind === 'liquid';
+  return propOk && typeof v.cycle === 'string' && typeof v.cooling === 'string'
+    && (v.nozzleAlloy === 'stainless' || v.nozzleAlloy === 'nozzle-alloy')
+    && isFinitePos(v.chamberPressureBar) && isFinitePos(v.throatDiameterM) && isFinitePos(v.expansionRatio);
 }
 
 const isFaultStatus = (v: unknown): v is FaultStatus =>
@@ -142,7 +146,12 @@ const isFaultStatus = (v: unknown): v is FaultStatus =>
 function migrateMaturityEntry(raw: unknown): EngineMaturity | null {
   if (!isObj(raw) || !isEngineDesign(raw.design)) return null;
   const design = structuredClone(raw.design);
-  const baseline = createEngineMaturity(design);
+  let baseline: EngineMaturity;
+  try {
+    baseline = createEngineMaturity(design);
+  } catch {
+    return null;
+  }
   const rawFaultById = new Map<string, Record<string, unknown>>();
   if (Array.isArray(raw.faults)) {
     for (const f of raw.faults) {
@@ -178,6 +187,42 @@ export function migrateEngineMaturities(raw: unknown): Record<string, EngineMatu
     if (migrated) result[migrated.designKey] = migrated;
   }
   return result;
+}
+
+export function seedStarterEngineMaturities(): Record<string, EngineMaturity> {
+  const map: Record<string, EngineMaturity> = {};
+  for (const preset of STARTER_ENGINES) {
+    const base = createEngineMaturity(structuredClone(preset.design));
+    map[base.designKey] = { ...base, totalBurnSec: 60, staticFireSec: 60, burnRuns: 2 };
+  }
+  return map;
+}
+
+export function syncCertifiedEnginesForMaturity(
+  certifiedEngines: CertifiedEngineEntry[],
+  programState: ProgramState,
+  maturity: EngineMaturity,
+): void {
+  for (let i = 0; i < certifiedEngines.length; i++) {
+    const entry = certifiedEngines[i]!;
+    if (designKey(entry.design) !== maturity.designKey) continue;
+    const analysis = applyMaturityToAnalysis(analyzeEngine(programState, entry.design), maturity);
+    certifiedEngines[i] = {
+      ...entry,
+      analysis,
+      spec: engineDesignToSpec(entry.id, entry.name, entry.design, analysis),
+      qualification: qualificationFor(analysis, entry.totalTestBurnSec, entry.testRuns),
+    };
+  }
+}
+
+export function resolveCraftAircraftSpec(
+  savedCraft: readonly CustomCraftEntry[],
+  blueprintId: string,
+): AircraftPerformanceSpec | undefined {
+  const id = blueprintId.trim();
+  const match = savedCraft.find(c => c.id === id || c.blueprint.customId === id || c.blueprint.id === id);
+  return match ? deriveAircraftPerformanceSpec(match.blueprint) : undefined;
 }
 
 export function resolveEngineMaturity(

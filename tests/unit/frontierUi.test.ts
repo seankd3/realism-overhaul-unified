@@ -364,4 +364,64 @@ describe('Frontier Aviation Dispatch Workspace UI', () => {
     workspace.dispose();
     expect(root.children).toHaveLength(0);
   });
+
+  it('disables Log Proving Flight on OVERWEIGHT strips and avoids keyboard double-fire on native buttons while activating SVG nodes with preventDefault', () => {
+    const root = installMockDocument();
+    const onProveRoute = vi.fn();
+    const onFlyRoute = vi.fn();
+    let state: FrontierWorkspaceState = {
+      frontier: createInitialFrontierState(),
+      funds: 1_000_000,
+      calendarDate: '1954-08-10',
+      avionicsTier: 1,
+      aircraftSpec: REGIONAL_JET_CARGO,
+    };
+
+    const workspace = createFrontierWorkspace({
+      root: root as unknown as HTMLElement,
+      getState: () => state,
+      onProveRoute,
+      onDispatchSortie: vi.fn(),
+      onFlyRoute,
+      onNavigate: vi.fn(),
+    });
+
+    const main = root.children[0]!;
+
+    // Default desert -> red-mesa-radar is OVERWEIGHT for REGIONAL_JET_CARGO -> prove-route disabled
+    const disabledProve = queryRenderedElement(main, 'data-action', 'prove-route', 'button');
+    expect(disabledProve).not.toBeNull();
+    expect(disabledProve!.hasAttribute('disabled')).toBe(true);
+    expect(disabledProve!.getAttribute('title')).toContain('runway length or crosswind');
+    dispatchClick(main, disabledProve!);
+    expect(onProveRoute).not.toHaveBeenCalled();
+
+    // Selecting feasible cape -> saltwater-dock enables Log Proving Flight
+    workspace.selectRoute('cape', 'saltwater-dock');
+    const enabledProve = queryRenderedElement(main, 'data-action', 'prove-route', 'button')!;
+    expect(enabledProve.hasAttribute('disabled')).toBe(false);
+
+    // Native <button> keydown Enter/Space does NOT synthetically invoke onProveRoute (native click fires once)
+    for (const key of ['Enter', ' ']) {
+      const kd = new Event('keydown', { cancelable: true });
+      Object.defineProperty(kd, 'key', { value: key });
+      Object.defineProperty(kd, 'target', { value: enabledProve, configurable: true });
+      main.dispatchEvent(kd);
+      expect(kd.defaultPrevented).toBe(false);
+    }
+    expect(onProveRoute).not.toHaveBeenCalled();
+    dispatchClick(main, enabledProve);
+    expect(onProveRoute).toHaveBeenCalledTimes(1);
+
+    // Non-native SVG <g role="button"> activates on Space/Enter AND calls preventDefault()
+    const canyonSvgNode = queryRenderedElement(main, 'data-airfield-id', 'canyon-ore', 'g')!;
+    const svgKey = new Event('keydown', { cancelable: true });
+    Object.defineProperty(svgKey, 'key', { value: ' ' });
+    Object.defineProperty(svgKey, 'target', { value: canyonSvgNode, configurable: true });
+    main.dispatchEvent(svgKey);
+    expect(svgKey.defaultPrevented).toBe(true);
+    expect(workspace.getSelectedRoute().destinationId).toBe('canyon-ore');
+
+    workspace.dispose();
+  });
 });

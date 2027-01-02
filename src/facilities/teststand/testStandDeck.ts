@@ -2,7 +2,8 @@ import type {
   Cooling, EngineAnalysis, EngineDesign, JetCycle, LiquidPropellantId, RocketCycle,
 } from '../../contracts/engine.ts';
 import type { ProgramCapabilities } from '../../data/tech.ts';
-import { getEngineMaturityMetrics, type EngineMaturity } from '../../program/hardwareFaults.ts';
+import type { EngineMaturity } from '../../program/hardwareFaults.ts';
+import { applyMaturityToAnalysis } from '../../program/sessionWave6.ts';
 import {
   COOLING_OPTIONS, JET_CYCLES, LIQUID_PROPELLANTS, NOZZLE_ALLOYS, ROCKET_CYCLES,
   jetIspS, requirementForAlloy, requirementForCooling, requirementForCycle, requirementForPropellant,
@@ -256,36 +257,31 @@ export function renderSpecGrid(
   analysis: EngineAnalysis,
   maturity?: EngineMaturity,
 ): void {
-  const metrics = maturity ? getEngineMaturityMetrics(maturity) : null;
-  const addedMass = metrics?.addedDryMassKg ?? 0;
-  const effectiveMargin = analysis.designMargin + (metrics?.marginBonus ?? 0);
-  const effectiveMassKg = analysis.dryMassKg + addedMass;
-  const effectiveTwr = addedMass > 0 && effectiveMassKg > 0
-    ? analysis.thrustWeightRatio * (analysis.dryMassKg / effectiveMassKg)
-    : analysis.thrustWeightRatio;
-  const marginPct = Math.round(effectiveMargin * 100);
-  const marginTone = effectiveMargin < 0 ? 'critical' : effectiveMargin < 0.12 ? 'caution' : 'normal';
-  const marginText = `${marginPct >= 0 ? '+' : ''}${marginPct}% ${effectiveMargin < 0 ? 'OVERLIMIT' : effectiveMargin < 0.12 ? 'TIGHT' : 'SAFE'}`;
+  const adjusted = applyMaturityToAnalysis(analysis, maturity);
+  const addedMass = Math.round((adjusted.dryMassKg - analysis.dryMassKg) * 100) / 100;
+  const marginPct = Math.round(adjusted.designMargin * 100);
+  const marginTone = adjusted.designMargin < 0 ? 'critical' : adjusted.designMargin < 0.12 ? 'caution' : 'normal';
+  const marginText = `${marginPct >= 0 ? '+' : ''}${marginPct}% ${adjusted.designMargin < 0 ? 'OVERLIMIT' : adjusted.designMargin < 0.12 ? 'TIGHT' : 'SAFE'}`;
   const massText = addedMass > 0
-    ? `${Math.round(effectiveMassKg)} kg (+${addedMass})`
-    : `${Math.round(analysis.dryMassKg)} kg`;
+    ? `${Math.round(adjusted.dryMassKg)} kg (+${addedMass})`
+    : `${Math.round(adjusted.dryMassKg)} kg`;
 
-  const cells: [string, string, string?][] = analysis.kind === 'rocket'
+  const cells: [string, string, string?][] = adjusted.kind === 'rocket'
     ? [
-        ['SL / Vac Thrust', `${(analysis.maxThrustSLN / 1000).toFixed(1)} / ${(analysis.maxThrustVacN / 1000).toFixed(1)} kN`],
-        ['SL / Vac ISP', `${Math.round(analysis.ispSLS)} / ${Math.round(analysis.ispVacS)} s`],
-        ['SL TWR', `${effectiveTwr.toFixed(1)}`],
+        ['SL / Vac Thrust', `${(adjusted.maxThrustSLN / 1000).toFixed(1)} / ${(adjusted.maxThrustVacN / 1000).toFixed(1)} kN`],
+        ['SL / Vac ISP', `${Math.round(adjusted.ispSLS)} / ${Math.round(adjusted.ispVacS)} s`],
+        ['SL TWR', `${adjusted.thrustWeightRatio.toFixed(1)}`],
         ['Dry Mass', massText],
         ['Design Margin', marginText, marginTone],
-        ['Flow Status', analysis.flowSeparation ? 'SEPARATED' : 'ATTACHED', analysis.flowSeparation ? 'caution' : 'normal'],
+        ['Flow Status', adjusted.flowSeparation ? 'SEPARATED' : 'ATTACHED', adjusted.flowSeparation ? 'caution' : 'normal'],
       ]
     : [
-        ['Static Thrust', `${(analysis.thrustN / 1000).toFixed(1)} kN`],
-        ['Specific Impulse', `${Math.round(jetIspS(analysis))} s`],
-        ['TWR', `${effectiveTwr.toFixed(1)}`],
+        ['Static Thrust', `${(adjusted.thrustN / 1000).toFixed(1)} kN`],
+        ['Specific Impulse', `${Math.round(jetIspS(adjusted))} s`],
+        ['TWR', `${adjusted.thrustWeightRatio.toFixed(1)}`],
         ['Dry Mass', massText],
         ['Design Margin', marginText, marginTone],
-        ['Operability', analysis.operable ? 'NOMINAL' : 'NO-LIGHT', analysis.operable ? 'normal' : 'critical'],
+        ['Operability', adjusted.operable ? 'NOMINAL' : 'NO-LIGHT', adjusted.operable ? 'normal' : 'critical'],
       ];
   specsEl.innerHTML = cells.map(([label, val, tone]) =>
     `<div class="ts-spec"><span>${label}</span><strong${tone ? ` data-tone="${tone}"` : ''}>${val}</strong></div>`,

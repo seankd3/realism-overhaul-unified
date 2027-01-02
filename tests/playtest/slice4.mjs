@@ -168,7 +168,8 @@ try {
     await page.click('button[data-speed]');
     await page.click('button[data-ignite]');
     await page.waitForSelector('.ts-fault-card [data-apply-fix]', { state: 'visible', timeout: 25_000 });
-    check(currentStep, 'Root-Cause Engineering Fix Card appears after 4x static fire', await page.locator('.ts-fault-card').count() >= 1);
+    await page.waitForSelector('.ts-fault-card [data-apply-fix]:not([disabled])', { state: 'visible', timeout: 25_000 });
+    check(currentStep, 'Root-Cause Engineering Fix Card appears and unlocks after static fire completes', await page.locator('.ts-fault-card [data-apply-fix]:not([disabled])').count() >= 1);
     await assertNoHudOverlap(page, currentStep, ['.ts-topbar', '.ts-deck', '.ts-console-wrap']);
     await capture(page, currentStep, 'teststand-faults', true);
     currentStep.status = 'passed';

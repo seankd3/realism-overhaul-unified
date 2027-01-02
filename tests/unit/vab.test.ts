@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three/webgpu';
-import { partStage, stageCount } from '../../src/contracts/hardware.ts';
+import { partStage, stageCount, type VesselBlueprint } from '../../src/contracts/hardware.ts';
 import type { EngineDesign } from '../../src/contracts/engine.ts';
 import type { CertifiedEngineEntry } from '../../src/contracts/session.ts';
 import { ORBITER_1, SOUNDING_0, XPLANE_0 } from '../../src/data/craft.ts';
@@ -12,6 +12,7 @@ import { isOrbitalCapable, totalDeltaVVac } from '../../src/sim/staging.ts';
 import { evaluateWindTunnel } from '../../src/facilities/vab/windTunnel.ts';
 import { maxTankPropellantKg, VabEditor } from '../../src/facilities/vab/vabEditor.ts';
 import { VabScene } from '../../src/facilities/vab/vabScene.ts';
+import { syncBlueprintStages } from '../../src/facilities/vab/vabStaging.ts';
 
 const ADVANCED_CAPS: ProgramCapabilities = {
   ...BASE_CAPABILITIES,
@@ -398,6 +399,23 @@ describe('VAB / Hangar Headless Blueprint Editor', () => {
 
     expect(orbiter.undo()).toBe(true);
     expect(orbiter.getBlueprint().parts.find(p => p.id === 'o1-s1-engine')!.offsetBodyM[2]).toBe(s1EngineBefore);
+  });
+
+  it('preserves 2 stages in syncBlueprintStages when upper-stage parts omit explicit stage property', () => {
+    const implicitTwoStage: VesselBlueprint = {
+      ...ORBITER_1,
+      parts: ORBITER_1.parts.map(p => (p.stage === 2 ? (({ stage: _s, ...rest }) => rest)(p) : p)),
+    };
+    const synced = syncBlueprintStages(implicitTwoStage);
+    expect(stageCount(synced)).toBe(2);
+    expect(synced.stages).toHaveLength(2);
+
+    // Swapping Stage 1 engine on an implicit-top-stage 2-stage blueprint must not collapse it to 1 stage
+    const editor = new VabEditor({ initialCraft: implicitTwoStage, mode: 'vab', capabilities: ADVANCED_CAPS });
+    editor.selectPart('o1-s1-engine');
+    expect(editor.swapEngine(makeCertifiedRocketEntry())).toBe(true);
+    expect(editor.getSummary().stageCount).toBe(2);
+    expect(editor.getBlueprint().stages).toHaveLength(2);
   });
 });
 

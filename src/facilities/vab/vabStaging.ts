@@ -67,7 +67,8 @@ export interface VehicleSummary extends StackSummary {
 
 /** Keeps `blueprint.stages` aligned with the highest stage assigned on its parts. */
 export function syncBlueprintStages(bp: VesselBlueprint): VesselBlueprint {
-  const maxStage = bp.parts.reduce((m, p) => Math.max(m, p.stage ?? 1), 1);
+  const total = stageCount(bp);
+  const maxStage = bp.parts.reduce((m, p) => Math.max(m, partStage(p, total)), 1);
   if (maxStage <= 1) {
     if (!bp.stages && !bp.parts.some(p => p.stage !== undefined)) return bp;
     const { stages: _unused, ...rest } = bp;

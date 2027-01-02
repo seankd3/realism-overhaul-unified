@@ -57,8 +57,9 @@ export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
       onProveRoute(leg) {
         const active = getSession();
         const aircraft = resolveAircraftBlueprint();
+        const aircraftSpec = deriveAircraftPerformanceSpec(aircraft);
         const { wetMassKg } = summarizeBlueprintMass(aircraft);
-        active.proveFrontierRoute({
+        const result = active.proveFrontierRoute({
           aircraftBlueprintId: aircraft.customId ?? aircraft.id,
           originId: leg.fromId,
           destinationId: leg.toId,
@@ -71,8 +72,8 @@ export function mountSlice2Scene(ctx: SceneMountContext): MountedScene {
           flightDurationSec: Math.max(600, Math.round(leg.distanceKm * 14)),
           epochSec: active.getProgramState().epochSec,
           distanceFlownKm: leg.distanceKm,
-        });
-        saveSession(active);
+        }, aircraftSpec);
+        if (result.qualified) saveSession(active);
       },
       onDispatchSortie(routeId, payloadKg) {
         const active = getSession();

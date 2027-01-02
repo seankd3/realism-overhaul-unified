@@ -77,6 +77,7 @@ export class TestStandUi {
   private engineName: string;
   private canCertify = false;
   private alreadyCertified = false;
+  private firing = false;
   private lastActiveFaults: readonly EngineFaultState[] = [];
 
   constructor(
@@ -261,7 +262,7 @@ export class TestStandUi {
     this.alreadyCertified = alreadyCertified;
     this.certifiedPill.textContent = `Certified: ${certifiedCount}`;
     renderSpecGrid(this.specsEl, analysis, maturity);
-    if (maturity) this.faultPanel.update(maturity, this.lastActiveFaults);
+    if (maturity) this.faultPanel.update(maturity, this.lastActiveFaults, this.firing);
     this.lockNoteEl.hidden = analysis.unlocked;
     if (!analysis.unlocked) {
       this.lockNoteEl.textContent = 'Design uses locked hardware — select unlocked options or research in Engineering Lab.';
@@ -271,6 +272,7 @@ export class TestStandUi {
 
   updateTelemetry(state: TestStandRunnerSnapshot, unlocked: boolean): void {
     const active = state.state === 'igniting' || state.state === 'firing';
+    this.firing = active;
     this.lastActiveFaults = state.activeFaults;
     this.lampEl.textContent = STATE_LABELS[state.state];
     this.lampEl.dataset.state = state.state;
@@ -281,7 +283,7 @@ export class TestStandUi {
     this.speedBtn.setAttribute('aria-pressed', String(state.speedMultiplier === 4));
     this.speedBtn.textContent = state.speedMultiplier === 4 ? '4x SPEED' : '1x SPEED';
     this.charts.update(state);
-    this.faultPanel.update(state.maturity, state.activeFaults);
+    this.faultPanel.update(state.maturity, state.activeFaults, active);
     this.syncCertifyButton();
   }
 

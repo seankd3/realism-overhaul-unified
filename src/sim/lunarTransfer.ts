@@ -1,4 +1,4 @@
-import type { EngineSpec, VesselBlueprint } from '../contracts/hardware.ts';
+import { partStage, stageCount, type EngineSpec, type VesselBlueprint } from '../contracts/hardware.ts';
 import type { FlightPhase, OrbitalElements, SimSnapshot } from '../contracts/sim.ts';
 import {
   CINDER_BODY, CINDER_DESCENT_ENGINE, CINDER_LANDER_1, cinderElevationM, type CinderBodyProfile,
@@ -97,9 +97,10 @@ export interface LunarDescentSnapshot extends SimSnapshot {
 function extractDescentStage(blueprint: VesselBlueprint) {
   let dryTotal = 0, upperProp = 0, descentProp = 0;
   let engine: EngineSpec | undefined;
+  const totalStages = stageCount(blueprint);
   for (const p of blueprint.parts) {
     dryTotal += p.dryMassKg;
-    if ((p.stage ?? 2) === 1) {
+    if (partStage(p, totalStages) === 1) {
       descentProp += p.propellantCapacityKg;
       if (p.engine) engine = p.engine;
     } else upperProp += p.propellantCapacityKg;

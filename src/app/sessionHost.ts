@@ -1,6 +1,7 @@
 import {
   formatSceneRoute,
   parseSceneRoute,
+  stageCount,
   type CraftId,
   type SceneId,
   type SceneRoute,
@@ -80,7 +81,7 @@ export function routeForScene(scene: SceneId, current: SceneRoute, session: Game
   }
   if (scene === 'flight') {
     const active = session.getActiveCraft();
-    const isOrbiter = active.id === 'orbiter-1' || active.blueprint.id === 'orbiter-1';
+    const isOrbiter = active.id === 'orbiter-1' || active.blueprint.id === 'orbiter-1' || stageCount(active.blueprint) > 1;
     const isVab = isOrbiter || active.mode === 'vab' || active.blueprint.initialOrientation === 'vertical-pad';
     return {
       scene: 'flight',
@@ -118,7 +119,9 @@ export function saveVabCraft(
   blueprint: VesselBlueprint,
   mode: VabMode,
 ): SavedVabCraft {
-  const craft: CraftId = mode === 'vab' ? 'sounding-0' : 'xplane-0';
+  const craft: CraftId = mode === 'vab'
+    ? (stageCount(blueprint) > 1 ? 'orbiter-1' : 'sounding-0')
+    : 'xplane-0';
   const site: SiteId = mode === 'vab' ? 'cape' : 'desert';
   const existingCustom = blueprint.customId && !STOCK_CRAFT_IDS.has(blueprint.customId)
     ? blueprint.customId
